@@ -91,13 +91,19 @@ Token do Git Credential Manager giữ trong kho mật khẩu Windows. App không
 ## 7. Cấu trúc
 
 ```
-app/          React + TypeScript + Vite + Tailwind (giống một dự án khác) [Đề xuất]
-src-tauri/    Rust
+app/src/      React + TypeScript + Vite + Tailwind + shadcn
+  App.tsx       trạng thái, làm mới, chạy từng thao tác
+  actions.ts    các thao tác Git, menu và hộp xác nhận của chúng
+  graph.ts      xếp làn, màu tuyến theo nhánh
+  diff.ts       đọc diff thành từng đoạn có số dòng
+src-tauri/src/  Rust
   git.rs        chạy git.exe: thư mục, tham số, stdin; trả stdout/stderr/mã thoát
-  parse.rs      đọc kết quả status, log, danh sách nhánh, stash
+  read.rs       đọc: status, log, nhánh, tag, stash, diff
+  patch.rs      cắt diff thành từng đoạn để stage riêng
+  ops.rs        ghi: stage, commit, nhánh, merge, rebase, stash, push…
   accounts.rs   mục 6
   repos.rs      danh sách repo đã thêm (file JSON, chỉ chứa đường dẫn)
-  commands.rs   các lệnh giao diện được gọi
+  lib.rs        các lệnh giao diện được gọi
 ```
 
 - Giao diện chỉ gọi được các hành động có tên (`commit`, `push`…), không gửi được lệnh Git tùy ý.
@@ -114,13 +120,13 @@ src-tauri/    Rust
 - **Push:** nhánh chưa có upstream thì tạo cùng tên trên remote. Bị từ chối thì báo cần pull trước.
 - **Amend:** cảnh báo nếu commit cuối đã được push.
 - **Stash:** đặt được tên; có ô chọn gồm cả file chưa được Git theo dõi, mặc định bật.
-- **Từng đoạn:** nếu file đã đổi so với lúc hiện diff thì báo và không làm gì. Không có nút theo đoạn cho file mới, file đổi tên, file nhị phân, diff bị cắt.
+- **Từng đoạn:** nếu file đã đổi so với lúc hiện diff thì báo và không làm gì. Không có nút theo đoạn cho file mới, file đổi tên, file nhị phân, file xung đột, và đoạn bị cắt không hiện hết.
 - **Xóa nhánh:** hộp xác nhận ghi số commit chỉ có trên nhánh đó, tức là sẽ mất.
 - **Force push:** dùng `--force-with-lease --force-if-includes`, nên không ghi đè được commit của người khác mà bạn chưa gộp.
 - **Cherry-pick, revert một commit merge:** tính theo cha thứ nhất, giống phần diff.
 - **Hỏi xác nhận, có ghi tên file/nhánh, trước khi:** bỏ thay đổi, reset hard, xóa stash, xóa nhánh/tag, rebase, force push, hủy thao tác đang dở. File chưa được Git theo dõi khi bỏ sẽ bị xóa hẳn, hộp thoại nói rõ điều đó.
-- **Đang merge dở:** hiện thanh báo với nút "Hủy merge"; xử lý hết xung đột thì commit để kết thúc. Stash pop bị xung đột thì chỉ hiện file xung đột, stash vẫn còn.
-- **Lỗi:** hiện nguyên văn thông báo của Git. Riêng "Repository not found" thì thêm gợi ý đổi tài khoản.
+- **Đang làm dở:** hiện thanh báo nói rõ bước tiếp theo. Merge: xử lý hết xung đột thì commit để kết thúc. Rebase, cherry-pick, revert: bấm Tiếp tục, app dùng lại nội dung commit cũ. Stash pop bị xung đột thì chỉ hiện file xung đột, stash vẫn còn.
+- **Lỗi:** hiện nguyên văn thông báo của Git. Riêng lỗi do sai tài khoản thì nói rõ là không có quyền và có nút đổi tài khoản. Dừng vì xung đột thì thanh báo thay cho câu của Git.
 - **Thao tác mạng:** có nút Hủy.
 - **Không tìm thấy Git:** hiện màn hình báo cần cài Git.
 - **Repo chưa có commit nào:** mở được và commit lần đầu được.
@@ -128,7 +134,8 @@ src-tauri/    Rust
 ## 9. Kiểm thử
 
 - Rust: test với Git thật trên repo tạm; dùng bare repo trên đĩa làm remote để thử push, pull, push bị từ chối, merge xung đột, stash.
-- TypeScript: test thuật toán xếp nhánh của sơ đồ.
+- TypeScript: test thuật toán xếp nhánh, màu tuyến, đọc diff, và các luồng chính trên giao diện với Git giả.
+- App thật: script bấm chuột qua các luồng trên repo mẫu và bản clone, sáng và tối.
 - Tài khoản: kiểm tay trên 4 repo thật, chỉ dùng thao tác đọc (fetch, ls-remote).
 
 **Xong khi:**
