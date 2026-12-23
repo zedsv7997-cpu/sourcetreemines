@@ -9,11 +9,17 @@ import { Changes, type Draft } from './Changes'
 import { AccountDialog, BranchDialog, CloneDialog, ConfirmDialog, ResetDialog, StashDialog, TagDialog, type Confirm } from './Dialogs'
 import { branchColors, line, lineName } from './graph'
 import { History, StashView } from './History'
+import { RearrangeDialog } from './Rearrange'
 import { Sidebar, type View } from './Sidebar'
+import { known, lang, LANGS, speak, t, type Job, type Lang } from './text'
 import { TitleBar } from './TitleBar'
-import { errorText, menuAt, PointerMenu, Split, type MenuItem, type MenuState } from './ui'
+import { ErrorBody, menuAt, PointerMenu, rawError, Split, TextMenu, type MenuItem, type MenuState } from './ui'
 
-export interface Data { repo: string; status: Status; branches: Branch[]; tags: Tag[]; stashes: Stash[]; commits: Commit[]; account: Account }
+export interface Data {
+  repo: string; status: Status; branches: Branch[]; tags: Tag[]; stashes: Stash[]; commits: Commit[]; account: Account
+  /** Có thể còn commit cũ chưa tải. */
+  more: boolean
+}
 
 export type Ask =
   | { kind: 'account'; then?: () => void }
@@ -21,11 +27,12 @@ export type Ask =
   | { kind: 'branch'; start: string; from: string }
   | { kind: 'tag'; id: string; from: string }
   | { kind: 'reset'; commit: Commit; branch: string }
+  /** `unpushed`: số commit trên cùng chưa có trên remote. */
+  | { kind: 'rearrange'; branch: string; commits: Commit[]; unpushed: number }
   | { kind: 'stash' }
   | { kind: 'confirm'; confirm: Confirm }
 
-/** `name` là tên việc, dùng cho cả ba câu "Đang …", "Đã …" và "Không … được". */
-export type Run = (name: string, action: () => Promise<void>, options?: { quiet?: boolean; done?: (d: Data) => string }) => Promise<boolean>
+export type Run = (job: Job, action: () => Promise<void>, options?: { quiet?: boolean; done?: (d: Data) => string }) => Promise<boolean>
 
 const folder = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
 
@@ -40,7 +47,7 @@ export function App() {
   const [repo, setRepo] = useState<string | null>(null)
   const [data, setData] = useState<Data | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<{ title: string; text: string; account: boolean } | null>(null)
+  const [error, setError] = useState<{ title: string; text: string } | null>(null)
   const [noGit, setNoGit] = useState(false)
   const [view, setView] = useState<View>('changes')
   const [commitId, setCommitId] = useState<string | null>(null)
@@ -49,17 +56,18 @@ export function App() {
   const [dialog, setDialog] = useState<Ask | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({})
+  const [, setLang] = useState(lang)
 
   const repoRef = useRef<string | null>(null)
   const busyRef = useRef(false)
   const loadId = useRef(0)
   const pages = useRef(1)
 
-  const fail = useCallback(async (e: unknown, title = 'Git báo lỗi') => {
-    const text = errorText(e)
+  const fail = useCallback((e: unknown, title = t.gitError) => {
+    const text = rawError(e)
     if (text === 'CANCELLED') return
     if (text === 'GIT_NOT_FOUND') return setNoGit(true)
-    setError({ title, text, account: await api.accountHint(text) })
+    setError({ title, text })
   }, [])
 
   /** Lần tải sau luôn thắng lần trước, và chỉ nhận dữ liệu của repo đang mở. */
@@ -73,11 +81,11 @@ export function App() {
         ...Array.from({ length: pages.current }, (_, i) => api.log(repo, i * PAGE)),
       ])
       if (id !== loadId.current) return null
-      const data = { repo, status, branches, tags, stashes, account, commits: log.flat() }
+      const data = { repo, status, branches, tags, stashes, account, commits: log.flat(), more: log.at(-1)!.length === PAGE }
       setData(data)
       return data
     } catch (e) {
-      if (id === loadId.current) await fail(e)
+      if (id === loadId.current) fail(e)
       return null
     }
   }, [fail])
@@ -93,13 +101,15 @@ export function App() {
     await refresh()
   }, [refresh])
 
-  const openRepo = useCallback(async (path: string) => {
+  const openRepo = useCallback(async (path: string, listed = false) => {
     try {
       const root = await api.openRepo(path)
       setRepos(list => list.includes(root) ? list : [...list, root])
       await show(root)
     } catch (e) {
-      await fail(e, 'Không mở repo được')
+      // Thư mục đã mất thì vẫn chuyển sang repo đó, có vậy mới gỡ được nó khỏi danh sách.
+      if (listed) await show(path)
+      fail(e, t.repoNotOpened)
     }
   }, [show, fail])
 
@@ -112,9 +122,11 @@ export function App() {
   }, [show, fail])
 
   useEffect(() => {
-    const focus = () => { if (!busyRef.current) refresh() }
-    addEventListener('focus', focus)
-    return () => removeEventListener('focus', focus)
+    const again = () => { if (!busyRef.current) refresh() }
+    const key = (e: KeyboardEvent) => { if (e.key === 'F5') again() }
+    addEventListener('focus', again)
+    addEventListener('keydown', key)
+    return () => { removeEventListener('focus', again); removeEventListener('keydown', key) }
   }, [refresh])
 
   const loaded = data?.repo === repo ? data : null
@@ -124,7 +136,7 @@ export function App() {
   const primary = line(colors.get(branch ?? '') ?? 0)
   useEffect(() => document.documentElement.style.setProperty('--primary', primary), [primary])
 
-  const work = async (network: boolean, name: string, action: () => Promise<void>, { quiet, done }: Parameters<Run>[2] = {}) => {
+  const work = async (network: boolean, job: Job, action: () => Promise<void>, { quiet, done }: Parameters<Run>[2] = {}) => {
     if (busyRef.current) return false
     busyRef.current = true
     setBusy(true)
@@ -133,24 +145,24 @@ export function App() {
     let note: string | number | undefined
     // Việc nhanh thì không báo "Đang…", để khỏi nhấp nháy.
     const timer = setTimeout(() => {
-      note = toast.loading(`Đang ${name}…`, network ? { action: { label: 'Hủy', onClick: () => api.cancel() } } : undefined)
+      note = toast.loading(job.doing, network ? { action: { label: t.stop, onClick: () => api.cancel() } } : undefined)
     }, network ? 0 : 400)
     let error: unknown
-    try { await action() } catch (e) { error = errorText(e) }
+    try { await action() } catch (e) { error = rawError(e) }
     const data = await refresh()
     clearTimeout(timer)
     toast.dismiss(note)
     busyRef.current = false
     setBusy(false)
     if (error === undefined) {
-      if (!quiet) toast.success(data && done ? done(data) : `Đã ${name}`)
+      if (!quiet) toast.success(data && done ? done(data) : job.done)
       return true
     }
     // Dừng giữa chừng thì phần Thay đổi có thanh chỉ cách đi tiếp. Dừng vì xung đột hoặc vì không còn gì
     // để thêm thì thanh đó nói rõ hơn câu của Git.
     const stopped = data?.status.state && data.status
     if (stopped) setView('changes')
-    if (!stopped || (stopped.files.length > 0 && !String(error).includes('CONFLICT'))) await fail(error, `Không ${name} được`)
+    if (!stopped || (stopped.files.length > 0 && !String(error).includes('CONFLICT'))) fail(error, job.failed)
     return false
   }
   const run: Run = (...args) => work(false, ...args)
@@ -169,7 +181,7 @@ export function App() {
     setView('history')
     setCommitId(id)
     let d = loaded
-    while (d && !d.commits.some(c => c.id === id) && d.commits.length === pages.current * PAGE) {
+    while (d && !d.commits.some(c => c.id === id) && d.more) {
       pages.current *= 2
       d = await refresh()
     }
@@ -186,17 +198,16 @@ export function App() {
       const last = await api.lastCommit(repo)
       setDrafts(all => ({ ...all, [repo]: { amend: true, pushed: last.pushed, text: all[repo]?.text.trim() ? all[repo].text : last.message } }))
     } catch (e) {
-      await fail(e)
+      fail(e)
     }
   }
 
   const commit = async (message: string, amend: boolean) => {
-    const name = amend ? 'sửa commit cuối' : `commit${branch ? ` vào ${branch}` : ''}`
-    if (repo && await run(name, () => api.commit(repo, message, amend))) setDrafts(all => ({ ...all, [repo]: undefined }))
+    if (repo && await run(amend ? t.jobs.amend : t.jobs.commit(branch ?? null), () => api.commit(repo, message, amend))) setDrafts(all => ({ ...all, [repo]: undefined }))
   }
 
   const add = async () => {
-    const path = await open({ directory: true, title: 'Chọn thư mục repo' })
+    const path = await open({ directory: true, title: t.pickRepo })
     if (path) await openRepo(path)
   }
 
@@ -206,8 +217,16 @@ export function App() {
       setRepos(r.repos)
       await show(r.repos[0] ?? null)
     } catch (e) {
-      await fail(e)
+      fail(e)
     }
+  }
+
+  const changeLang = (to: Lang) => {
+    toast.dismiss()
+    speak(to)
+    setLang(to)
+    setError(null)
+    refresh()
   }
 
   const close = () => setDialog(null)
@@ -225,55 +244,55 @@ export function App() {
         onBranchMenu={(e, b) => openMenu(e, act.branchMenu(b))} onTagMenu={(e, t) => openMenu(e, act.tagMenu(t))}
         onStashMenu={(e, s) => openMenu(e, act.stashMenu(s))} />
       {view === 'history'
-        ? <History key={repo} repo={repo} commits={loaded.commits} names={colors} selected={commitId} jump={jump} onSelect={setCommitId}
+        ? <History key={repo} repo={repo} commits={loaded.commits} more={loaded.more} names={colors} selected={commitId} jump={jump} onSelect={setCommitId}
             onMenu={(e, c) => openMenu(e, act.commitMenu(c))} onMore={() => { pages.current++; refresh() }} />
         : stash ? <StashView key={stash.id} repo={repo} stash={stash} onOp={act.stashOp} />
         : <Changes key={repo} repo={repo} status={status} draft={draft} onDraft={setDraft} onAmend={setAmend}
-            onStage={p => run('stage', () => api.stage(repo, p), { quiet: true })}
-            onUnstage={p => run('bỏ stage', () => api.unstage(repo, p), { quiet: true })}
+            onStage={p => run(t.jobs.stage, () => api.stage(repo, p), { quiet: true })}
+            onUnstage={p => run(t.jobs.unstage, () => api.unstage(repo, p), { quiet: true })}
             onDiscard={act.discard} onHunk={act.hunk} onStep={act.resume} onCommit={commit}
             onEdit={p => api.editConflict(repo, p).catch(fail)} />}
     </Split>
   )
 
+  // Đổi `key` để phần đã ghi nhớ cũng được vẽ lại bằng thứ tiếng mới.
   return (
-    <div className="flex h-full flex-col">
+    <TextMenu key={lang} className="flex h-full flex-col">
       <TitleBar repo={repo} busy={busy} open={loaded}
         repoMenu={[
-          ...repos.filter(r => r !== repo).map(r => ({ label: folder(r), run: () => { openRepo(r) } })),
+          ...repos.filter(r => r !== repo).map(r => ({ label: folder(r), run: () => { openRepo(r, true) } })),
           ...(repos.length > 1 ? ['-' as const] : []),
-          { label: 'Thêm repo có sẵn…', run: add },
-          { label: 'Clone repo…', run: clone },
-          ...(repo ? ['-' as const, { label: `Gỡ ${folder(repo)} khỏi danh sách (không xóa file)`, run: remove }] : []),
+          { label: t.addRepo, run: add },
+          { label: t.cloneRepo, run: clone },
+          ...(repo ? ['-' as const, { label: t.removeRepo(folder(repo)), run: remove }] : []),
+          '-', { label: t.language, items: LANGS.map(([l, label]) => ({ label, checked: l === lang, run: () => changeLang(l) })) },
         ]}
-        onFetch={() => online('fetch', () => api.fetch(repo!), {
-          done: d => d.status.behind ? `Đã fetch, có ${d.status.behind} commit mới để pull` : 'Đã fetch, không có gì mới để pull',
-        })}
-        onPull={() => online('pull', () => api.pull(repo!))}
-        onPush={() => online(`push ${branch ?? ''}`.trim(), () => api.push(repo!, false))}
-        pushMenu={act?.forcePush ? [{ label: 'Force push…', danger: true, run: act.forcePush }] : []}
+        onFetch={() => online(t.jobs.fetch, () => api.fetch(repo!), { done: d => t.fetched(d.status.behind) })}
+        onPull={() => online(t.jobs.pull, () => api.pull(repo!))}
+        onPush={() => online(t.jobs.push(branch ?? null), () => api.push(repo!, false))}
+        pushMenu={act?.forcePush ? [{ label: t.forcePush, danger: true, run: act.forcePush }] : []}
         onStash={() => setDialog({ kind: 'stash' })} onAccount={() => setDialog({ kind: 'account' })} />
 
       {error && (
         <div role="alert" className="flex shrink-0 items-start gap-3 border-b bg-del/10 py-2.5 pr-2.5 pl-4">
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-del">{error.title}</p>
-            <pre className="mt-1 max-h-40 overflow-y-auto font-mono text-[12px] whitespace-pre-wrap select-text">{error.text}</pre>
+            <ErrorBody error={error.text} />
           </div>
-          {error.account && loaded?.account.needed && <Button variant="outline" onClick={() => setDialog({ kind: 'account' })}>Đổi tài khoản</Button>}
-          <Button variant="ghost" onClick={() => setError(null)}>Đóng</Button>
+          {known(error.text) === 'account' && loaded?.account.needed && <Button variant="outline" onClick={() => setDialog({ kind: 'account' })}>{t.switchAccount}</Button>}
+          <Button variant="ghost" onClick={() => setError(null)}>{t.dismiss}</Button>
         </div>
       )}
 
       <div className="min-h-0 flex-1">
         <fieldset disabled={busy} className="contents">
-          {noGit ? <Center title="Không tìm thấy Git trên máy"><p className="text-muted-foreground">Cài Git for Windows từ git-scm.com rồi mở lại app.</p></Center>
-          : page || (repo ? <Center title={error ? `Không mở được ${folder(repo)}` : 'Đang mở repo…'} /> : (
-            <Center title="Thêm repo đầu tiên">
-              <p className="max-w-80 text-muted-foreground">Chọn thư mục repo đang có trên máy, hoặc clone một repo về.</p>
+          {noGit ? <Center title={t.noGit}><p className="text-muted-foreground">{t.noGitHelp}</p></Center>
+          : page || (repo ? <Center title={error ? t.notOpened(folder(repo)) : t.opening} /> : (
+            <Center title={t.firstRepo}>
+              <p className="max-w-80 text-muted-foreground">{t.firstRepoHelp}</p>
               <div className="mt-2 flex gap-2">
-                <Button size="lg" onClick={add}>Thêm repo có sẵn…</Button>
-                <Button size="lg" variant="outline" onClick={clone}>Clone repo…</Button>
+                <Button size="lg" onClick={add}>{t.addRepo}</Button>
+                <Button size="lg" variant="outline" onClick={clone}>{t.cloneRepo}</Button>
               </div>
             </Center>
           ))}
@@ -287,20 +306,23 @@ export function App() {
       )}
       {dialog?.kind === 'clone' && <CloneDialog onClose={close} onDone={path => { close(); openRepo(path) }} />}
       {dialog?.kind === 'branch' && (
-        <BranchDialog from={dialog.from} onClose={close} onRun={n => run(`tạo nhánh ${n}`, () => api.createBranch(repo!, n, dialog.start))} />
+        <BranchDialog from={dialog.from} onClose={close} onRun={n => run(t.jobs.createBranch(n), () => api.createBranch(repo!, n, dialog.start))} />
       )}
       {dialog?.kind === 'tag' && (
         <TagDialog from={dialog.from} remote={!!loaded?.branches.some(b => b.remote)} onClose={close} onRun={async (n, message, push) => {
-          if (await run(`tạo tag ${n}`, () => api.createTag(repo!, n, dialog.id, message)) && push) online(`push tag ${n}`, () => api.pushTag(repo!, n))
+          if (await run(t.jobs.createTag(n), () => api.createTag(repo!, n, dialog.id, message)) && push) online(t.jobs.pushTag(n), () => api.pushTag(repo!, n))
         }} />
       )}
       {dialog?.kind === 'reset' && (
         <ResetDialog branch={dialog.branch} commit={dialog.commit} onClose={close}
-          onRun={m => run(`reset ${dialog.branch} về ${dialog.commit.id.slice(0, 7)}`, () => api.reset(repo!, dialog.commit.id, m))} />
+          onRun={m => run(t.jobs.reset(dialog.branch, dialog.commit.id.slice(0, 7)), () => api.reset(repo!, dialog.commit.id, m))} />
       )}
-      {dialog?.kind === 'stash' && <StashDialog onClose={close} onRun={(m, u) => run('stash thay đổi', () => api.stashPush(repo!, m, u))} />}
+      {dialog?.kind === 'stash' && <StashDialog onClose={close} onRun={(m, u) => run(t.jobs.stash, () => api.stashPush(repo!, m, u))} />}
+      {dialog?.kind === 'rearrange' && (
+        <RearrangeDialog {...dialog} onClose={close} onRun={todo => run(t.jobs.rearrange(dialog.branch), () => api.rearrange(repo!, todo))} />
+      )}
       {dialog?.kind === 'confirm' && <ConfirmDialog confirm={dialog.confirm} onClose={close} />}
-      <Toaster position="bottom-right" />
-    </div>
+      <Toaster position="bottom-right" containerAriaLabel={t.notices} />
+    </TextMenu>
   )
 }

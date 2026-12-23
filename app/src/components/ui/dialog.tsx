@@ -1,6 +1,7 @@
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
+import { t } from "@/text"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
@@ -70,7 +71,7 @@ function DialogContent({
           >
             <XIcon
             />
-            <span className="sr-only">Đóng</span>
+            <span className="sr-only">{t.cancel}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>
@@ -108,7 +109,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close render={<Button variant="outline" />}>
-          Đóng
+          {t.cancel}
         </DialogPrimitive.Close>
       )}
     </div>

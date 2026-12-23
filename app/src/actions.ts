@@ -1,11 +1,13 @@
 import { api, type Branch, type Commit, type FileChange, type HunkOp, type Stash, type StashOp, type Step, type Tag } from './api'
 import type { Ask, Data, Run } from './App'
 import type { Confirm } from './Dialogs'
+import type { Hunk } from './diff'
 import { lineName, reach } from './graph'
+import { t } from './text'
 import { stashName, type MenuItem } from './ui'
 
 /** Các thao tác Git và menu của chúng. `online` là `run` cho thao tác cần mạng, `fail` báo lỗi. */
-export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void, fail: (e: unknown) => void) {
+export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void, fail: (e: unknown, title?: string) => void) {
   const { repo, status, commits } = data
   const { state } = status
   const here = status.branch
@@ -13,132 +15,135 @@ export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void
   const title = (c: Commit) => `${c.id.slice(0, 7)} ${c.subject}`
 
   const checkout = (b: Branch) => {
-    if (!b.current) run(`chuyển sang ${lineName(b.name, b.remote)}`, () => api.checkout(repo, b.name, b.remote))
+    if (!b.current) run(t.jobs.checkout(lineName(b.name, b.remote)), () => api.checkout(repo, b.name, b.remote))
   }
 
   const rebase = (b: Branch) => confirm({
-    title: `Rebase ${here} lên ${b.name}?`,
-    note: `Các commit riêng của ${here} được viết lại, đặt sau ${b.name}.${status.upstream ? ` Phần đã push thì sau đó phải force push.` : ''}`,
-    action: 'Rebase', safe: true,
-  }, () => run(`rebase ${here} lên ${b.name}`, () => api.rebase(repo, b.name)))
+    title: t.rebaseTitle(here!, b.name), note: t.rebaseHelp(here!, b.name, !!status.upstream), action: t.rebase, safe: true,
+  }, () => run(t.jobs.rebase(here!, b.name), () => api.rebase(repo, b.name)))
 
   const deleteBranch = async (b: Branch) => {
     try {
       const lost = await api.onlyOn(repo, b.name, b.remote)
+      const job = t.jobs.deleteBranch(b.name, b.remote)
       confirm({
-        title: `Xóa nhánh ${b.name}${b.remote ? ' trên remote' : ''}?`,
-        note: (lost ? `${lost} commit chỉ có trên nhánh này và sẽ mất.` : 'Không mất commit nào: chúng đều còn ở nhánh khác.')
-          + (b.remote ? ' Mọi người dùng chung repo sẽ không còn thấy nhánh này.' : ''),
-        action: 'Xóa nhánh', safe: !lost && !b.remote,
-      }, () => b.remote
-        ? online(`xóa nhánh ${b.name} trên remote`, () => api.deleteRemoteBranch(repo, b.name))
-        : run(`xóa nhánh ${b.name}`, () => api.deleteBranch(repo, b.name)))
+        title: t.deleteBranchTitle(b.name, b.remote), note: t.deleteBranchHelp(lost, b.remote), action: t.deleteBranchRun, safe: !lost && !b.remote,
+      }, () => b.remote ? online(job, () => api.deleteRemoteBranch(repo, b.name)) : run(job, () => api.deleteBranch(repo, b.name)))
     } catch (e) {
       fail(e)
     }
   }
 
   const createAt = (id: string, from: string): MenuItem[] => [
-    { label: 'Tạo nhánh từ đây…', run: () => ask({ kind: 'branch', start: id, from }) },
-    { label: 'Tạo tag tại đây…', run: () => ask({ kind: 'tag', id, from }) },
+    { label: t.branchHere, run: () => ask({ kind: 'branch', start: id, from }) },
+    { label: t.tagHere, run: () => ask({ kind: 'tag', id, from }) },
   ]
 
   const branchMenu = (b: Branch): MenuItem[] => b.current ? createAt(b.id, b.name) : [
-    { label: 'Checkout', run: () => checkout(b) },
+    { label: t.checkout, run: () => checkout(b) },
     ...(here ? [
-      { label: `Merge vào ${here}`, run: () => { run(`merge ${b.name} vào ${here}`, () => api.merge(repo, b.name)) } },
-      { label: `Rebase ${here} lên nhánh này…`, run: () => rebase(b) },
+      { label: t.mergeInto(here), run: () => { run(t.jobs.merge(b.name, here), () => api.merge(repo, b.name)) } },
+      { label: t.rebaseOnto(here), run: () => rebase(b) },
     ] : []),
     '-', ...createAt(b.id, b.name), '-',
-    { label: b.remote ? 'Xóa nhánh trên remote…' : 'Xóa nhánh…', danger: true, run: () => { deleteBranch(b) } },
+    { label: b.remote ? t.deleteRemoteBranch : t.deleteBranch, danger: true, run: () => { deleteBranch(b) } },
   ]
 
-  const tagMenu = (t: Tag): MenuItem[] => [
-    { label: 'Push tag', run: () => { online(`push tag ${t.name}`, () => api.pushTag(repo, t.name)) } },
-    { label: 'Tạo nhánh từ đây…', run: () => ask({ kind: 'branch', start: t.id, from: t.name }) },
+  const tagMenu = (tag: Tag): MenuItem[] => [
+    { label: t.pushTag, run: () => { online(t.jobs.pushTag(tag.name), () => api.pushTag(repo, tag.name)) } },
+    { label: t.branchHere, run: () => ask({ kind: 'branch', start: tag.id, from: tag.name }) },
     '-',
     {
-      label: 'Xóa tag…', danger: true, run: () => confirm(
-        { title: `Xóa tag ${t.name}?`, note: 'Chỉ xóa trên máy. Nếu đã push thì tag trên remote vẫn còn.', action: 'Xóa tag', safe: true },
-        () => run(`xóa tag ${t.name}`, () => api.deleteTag(repo, t.name))),
+      label: t.deleteTag, danger: true, run: () => confirm(
+        { title: t.deleteTagTitle(tag.name), note: t.deleteTagHelp, action: t.deleteTagRun, safe: true },
+        () => run(t.jobs.deleteTag(tag.name), () => api.deleteTag(repo, tag.name))),
     },
   ]
+
+  /** Rebase interactive từ `c` tới đầu nhánh. Có commit merge ở giữa thì không làm, vì viết lại sẽ mất merge đó. */
+  const rearrange = (c: Commit): MenuItem => {
+    const byId = new Map(commits.map(c => [c.id, c]))
+    const list: Commit[] = []
+    let at = byId.get(status.oid!)
+    while (at && at.parents.length < 2 && list.at(-1) !== c) {
+      list.push(at)
+      at = byId.get(at.parents[0])
+    }
+    if (list.at(-1) !== c) return { label: t.rearrangeBlocked, disabled: true }
+    return {
+      label: t.rearrange, run: () => status.files.some(f => !f.untracked) ? fail('DIRTY', t.jobs.rearrange(here!).failed)
+        : ask({ kind: 'rearrange', branch: here!, commits: list, unpushed: status.upstream ? status.ahead : list.length }),
+    }
+  }
 
   const commitMenu = (c: Commit): MenuItem[] => {
     const refs = [
       ...data.branches.filter(b => b.id === c.id && !b.current).map(b => ({ label: b.name, items: branchMenu(b) })),
-      ...data.tags.filter(t => t.id === c.id).map(t => ({ label: t.name, items: tagMenu(t) })),
+      ...data.tags.filter(tag => tag.id === c.id).map(tag => ({ label: tag.name, items: tagMenu(tag) })),
     ]
     const id = c.id.slice(0, 7)
     return [
       ...refs, ...(refs.length ? ['-' as const] : []), ...createAt(c.id, title(c)),
       ...(here ? [
         '-' as const,
-        reach(commits, status.oid).has(c.id)
-          ? { label: 'Revert commit này', run: () => { run(`revert ${id}`, () => api.revert(repo, c.id)) } }
-          : { label: `Cherry-pick vào ${here}`, run: () => { run(`cherry-pick ${id} vào ${here}`, () => api.cherryPick(repo, c.id)) } },
+        ...(reach(commits, status.oid).has(c.id)
+          ? [{ label: t.revert, run: () => { run(t.jobs.revert(id), () => api.revert(repo, c.id)) } }, rearrange(c)]
+          : [{ label: t.cherryPick(here), run: () => { run(t.jobs.cherryPick(id, here), () => api.cherryPick(repo, c.id)) } }]),
         '-' as const,
-        { label: `Reset ${here} về đây…`, danger: true, run: () => ask({ kind: 'reset', commit: c, branch: here }) },
+        { label: t.resetHere(here), danger: true, run: () => ask({ kind: 'reset', commit: c, branch: here }) },
       ] : []),
     ]
   }
 
   const stashOp = (s: Stash, op: StashOp) => {
-    const go = () => run(op === 'drop' ? 'xóa stash' : `${op} stash`, () => api.stashOp(repo, s, op))
+    const go = () => run(t.jobs.stashOp(op), () => api.stashOp(repo, s, op))
     if (op !== 'drop') go()
-    else confirm({ title: 'Xóa stash này?', items: [stashName(s.message)], note: 'Các thay đổi trong stash sẽ mất.', action: 'Xóa stash' }, go)
+    else confirm({ title: t.dropStashTitle, items: [stashName(s.message)], note: t.dropStashHelp, action: t.dropStashRun }, go)
   }
   const stashMenu = (s: Stash): MenuItem[] => [
-    { label: 'Apply (giữ lại stash)', run: () => stashOp(s, 'apply') },
-    { label: 'Pop (lấy ra rồi xóa stash)', run: () => stashOp(s, 'pop') },
+    { label: t.applyKeep, run: () => stashOp(s, 'apply') },
+    { label: t.popDelete, run: () => stashOp(s, 'pop') },
     '-',
-    { label: 'Xóa stash…', danger: true, run: () => stashOp(s, 'drop') },
+    { label: t.dropStash, danger: true, run: () => stashOp(s, 'drop') },
   ]
 
-  const discard = (files: FileChange[]) => {
-    const gone = files.filter(f => f.untracked).length
-    confirm({
-      title: files.length > 1 ? `Bỏ thay đổi ở ${files.length} file?` : 'Bỏ thay đổi ở file này?',
-      items: files.map(f => f.untracked ? `${f.path} (xóa hẳn file)` : f.path),
-      note: gone ? `Không lấy lại được. ${gone} file chưa được Git theo dõi sẽ bị xóa khỏi ổ đĩa.` : 'Không lấy lại được các thay đổi này.',
-      action: 'Bỏ thay đổi',
-    }, () => run('bỏ thay đổi', () => api.discard(repo, files.map(f => f.path))))
-  }
+  const discard = (files: FileChange[]) => confirm({
+    title: t.discardTitle(files.length),
+    items: files.map(f => f.untracked ? t.discardUntracked(f.path) : f.path),
+    note: t.discardHelp(files.filter(f => f.untracked).length),
+    action: t.discardRun,
+  }, () => run(t.jobs.discard, () => api.discard(repo, files.map(f => f.path))))
 
-  const hunk = (path: string, id: string, op: HunkOp, title: string) => {
-    const name = { stage: 'stage đoạn này', unstage: 'bỏ stage đoạn này', discard: 'bỏ đoạn này' }[op]
-    const go = () => run(name, () => api.hunk(repo, path, id, op), { quiet: op !== 'discard' })
+  /** `lines` rỗng là cả đoạn. */
+  const hunk = (path: string, id: string, h: Hunk, lines: number[], op: HunkOp) => {
+    const n = lines.length
+    const go = () => run(t.jobs.part(op, n), () => api.hunk(repo, path, id, n ? lines : null, op), { quiet: op !== 'discard' })
     if (op !== 'discard') go()
-    else confirm({ title: 'Bỏ đoạn thay đổi này?', items: [`${path}, ${title.toLowerCase()}`], note: 'Không lấy lại được đoạn này.', action: 'Bỏ đoạn' }, go)
+    else confirm({
+      title: t.discardPartTitle(n), note: t.discardPartHelp, action: t.discardRun,
+      items: n ? lines.map(i => `${h.lines[i].mark} ${h.lines[i].text}`) : [`${path}, ${h.title.toLowerCase()}`],
+    }, go)
   }
 
   const resume = (step: Step) => {
-    const name = { continue: `tiếp tục ${state}`, skip: 'bỏ qua commit này', abort: `hủy ${state}` }[step]
-    const go = () => run(name, () => api.resume(repo, step))
+    const go = () => run(t.jobs.resume(step, state!), () => api.resume(repo, step))
     if (step === 'continue' || (step === 'skip' && !status.files.length)) return go()
+    const abort = step === 'abort'
     confirm({
-      title: step === 'abort' ? `Hủy ${state} đang dở?` : 'Bỏ qua commit này?',
-      items: status.files.map(f => f.path),
-      note: step === 'abort' ? `Mọi thứ trở về như trước khi ${state}. Phần xung đột đã sửa sẽ mất.`
-        : state === 'rebase' ? 'Commit này sẽ không còn trên nhánh sau khi rebase xong.' : 'Phần đã sửa cho commit này sẽ mất.',
-      action: step === 'abort' ? `Hủy ${state}` : 'Bỏ qua',
+      title: abort ? t.abortTitle(state!) : t.skipTitle, items: status.files.map(f => f.path),
+      note: abort ? t.abortHelp(state!) : t.skipHelp(state!), action: abort ? t.abortRun(state!) : t.skipRun,
     }, go)
   }
 
   /** Nhánh trên remote sẽ bị ghi đè. Chưa gắn upstream thì push vào nhánh cùng tên. */
   const target = data.branches.find(b => b.remote && (status.upstream ? b.name === status.upstream : lineName(b.name, true) === here))
-  const forcePush = target && (() => {
+  const forcePush = target && here && (() => {
     const mine = reach(commits, status.oid)
     const theirs = reach(commits, target.id)
     const lost = commits.filter(c => theirs.has(c.id) && !mine.has(c.id))
     confirm({
-      title: `Force push ${here}?`,
-      items: lost.map(title),
-      note: lost.length
-        ? `${lost.length} commit dưới đây trên ${target.name} sẽ bị thay bằng nhánh trên máy. Git sẽ từ chối nếu ở đó có commit bạn chưa từng lấy về.`
-        : `Không có commit nào trên ${target.name} bị mất.`,
-      action: 'Force push', safe: !lost.length,
-    }, () => online(`force push ${here}`, () => api.push(repo, true)))
+      title: t.forceTitle(here), items: lost.map(title), note: t.forceHelp(lost.length, target.name), action: t.forceRun, safe: !lost.length,
+    }, () => online(t.jobs.forcePush(here), () => api.push(repo, true)))
   })
 
   return { checkout, branchMenu, tagMenu, commitMenu, stashOp, stashMenu, discard, hunk, resume, forcePush }

@@ -2,9 +2,10 @@ import { Tag as TagIcon } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { api, PAGE, type Commit, type CommitFile, type RefLabel, type Stash, type StashOp } from './api'
+import { api, type Commit, type CommitFile, type RefLabel, type Stash, type StashOp } from './api'
 import { DiffView } from './DiffView'
 import { commitColors, edgePath, layout, line, lineName } from './graph'
+import { t } from './text'
 import { errorText, FilePath, formatDate, Letter, List, Split, stashName } from './ui'
 
 const ROW = 28
@@ -92,7 +93,7 @@ function Detail({ repo, id, files: read, children }: { repo: string; id: string;
       <div className="flex h-full flex-col">
         <div className="max-h-[55%] shrink-0 overflow-y-auto border-b px-4 py-3 select-text">{children}</div>
         {files?.id === id && files.error && <p className="p-4 text-del">{files.error}</p>}
-        <List className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="File trong commit">
+        <List className="min-h-0 flex-1 overflow-y-auto p-2" aria-label={t.commitFiles}>
           {list.map(f => (
             <div key={f.path} role="option" className="row" aria-selected={f === file} onClick={() => setPath(f.path)}>
               <FilePath path={f.path} orig={f.orig} /><Letter code={f.status} />
@@ -105,8 +106,10 @@ function Detail({ repo, id, files: read, children }: { repo: string; id: string;
   )
 }
 
-export function History({ repo, commits, names, selected, jump, onSelect, onMore, onMenu }: {
+export function History({ repo, commits, more, names, selected, jump, onSelect, onMore, onMenu }: {
   repo: string; commits: Commit[]; names: Map<string, number>; selected: string | null
+  /** Có thể còn commit cũ chưa tải. */
+  more: boolean
   /** Đổi giá trị là cuộn tới commit đang chọn. */
   jump: number
   onSelect: (id: string) => void; onMore: () => void; onMenu: (e: MouseEvent, c: Commit) => void
@@ -121,8 +124,8 @@ export function History({ repo, commits, names, selected, jump, onSelect, onMore
   const commit = commits.find(c => c.id === selected) ?? commits.find(isHead) ?? commits[0]
   if (!commit) return (
     <div className="grid h-full place-content-center gap-1 text-center">
-      <p className="text-sm font-semibold">Repo chưa có commit nào</p>
-      <p className="text-muted-foreground">Stage vài file ở phần Thay đổi rồi commit lần đầu.</p>
+      <p className="text-sm font-semibold">{t.noCommits}</p>
+      <p className="text-muted-foreground">{t.noCommitsHelp}</p>
     </div>
   )
 
@@ -133,13 +136,13 @@ export function History({ repo, commits, names, selected, jump, onSelect, onMore
   }
   return (
     <Split id="history" vertical fixed={1} size="50%" min={180}>
-      <List ref={list} className="@container h-full overflow-x-hidden overflow-y-auto" aria-label="Lịch sử commit" onContextMenu={open}
+      <List ref={list} className="@container h-full overflow-x-hidden overflow-y-auto" aria-label={t.commitList} onContextMenu={open}
         onClick={e => { const id = at(e); if (id) onSelect(id) }}>
         <div className="relative">
           {commits.map(c => <Row key={c.id} commit={c} selected={c === commit} pad={width} names={names} />)}
           <Graph commits={commits} colors={colors} width={width} rows={rows} />
         </div>
-        {commits.length % PAGE === 0 && <Button variant="outline" className="sticky left-4 my-3 ml-4" onClick={onMore}>Tải thêm commit cũ hơn</Button>}
+        {more && <Button variant="outline" className="sticky left-4 my-3 ml-4" onClick={onMore}>{t.loadMore}</Button>}
       </List>
       <Detail repo={repo} id={commit.id} files={api.commitFiles}>
         <p className="text-sm/snug font-semibold">{commit.subject}</p>
@@ -155,11 +158,11 @@ export function StashView({ repo, stash, onOp }: { repo: string; stash: Stash; o
   return (
     <Detail repo={repo} id={stash.id} files={api.stashFiles}>
       <p className="text-sm/snug font-semibold">{stashName(stash.message)}</p>
-      <p className="mt-2 text-muted-foreground">Cất lúc {formatDate(stash.date)}</p>
+      <p className="mt-2 text-muted-foreground">{t.stashedAt(formatDate(stash.date))}</p>
       <div className="mt-3 flex gap-2">
-        <Button title="Lấy ra và giữ lại stash" onClick={() => onOp(stash, 'apply')}>Apply</Button>
-        <Button variant="outline" title="Lấy ra rồi xóa stash" onClick={() => onOp(stash, 'pop')}>Pop</Button>
-        <Button variant="ghost" className="text-del" onClick={() => onOp(stash, 'drop')}>Xóa…</Button>
+        <Button title={t.applyTitle} onClick={() => onOp(stash, 'apply')}>{t.apply}</Button>
+        <Button variant="outline" title={t.popTitle} onClick={() => onOp(stash, 'pop')}>{t.pop}</Button>
+        <Button variant="ghost" className="text-del" onClick={() => onOp(stash, 'drop')}>{t.deleteStash}</Button>
       </div>
     </Detail>
   )

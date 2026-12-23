@@ -22,6 +22,8 @@ export type ResetMode = 'soft' | 'mixed' | 'hard'
 export type StashOp = 'apply' | 'pop' | 'drop'
 export type HunkOp = 'stage' | 'unstage' | 'discard'
 export type Step = 'continue' | 'skip' | 'abort'
+/** Một dòng của danh sách rebase. Có `message` thì làm xong dòng này sẽ đặt lại nội dung commit. */
+export interface Todo { id: string; action: 'pick' | 'fixup' | 'drop'; message: string | null }
 
 /** Số commit mỗi trang, khớp với PAGE trong read.rs. */
 export const PAGE = 500
@@ -46,12 +48,15 @@ export const api = {
   stage: (repo: string, paths: string[]) => invoke<void>('stage', { repo, paths }),
   unstage: (repo: string, paths: string[]) => invoke<void>('unstage', { repo, paths }),
   discard: (repo: string, paths: string[]) => invoke<void>('discard', { repo, paths }),
-  hunk: (repo: string, path: string, id: string, op: HunkOp) => invoke<void>('hunk', { repo, path, id, op }),
+  /** `lines`: chỉ làm với các dòng này của đoạn, đếm từ 0. */
+  hunk: (repo: string, path: string, id: string, lines: number[] | null, op: HunkOp) => invoke<void>('hunk', { repo, path, id, lines, op }),
   commit: (repo: string, message: string, amend: boolean) => invoke<void>('commit', { repo, message, amend }),
   createBranch: (repo: string, name: string, start: string) => invoke<void>('create_branch', { repo, name, start }),
   checkout: (repo: string, name: string, remote: boolean) => invoke<void>('checkout', { repo, name, remote }),
   merge: (repo: string, branch: string) => invoke<void>('merge', { repo, branch }),
   rebase: (repo: string, onto: string) => invoke<void>('rebase', { repo, onto }),
+  /** `todo` xếp từ commit cũ tới mới. */
+  rearrange: (repo: string, todo: Todo[]) => invoke<void>('rearrange', { repo, todo }),
   cherryPick: (repo: string, id: string) => invoke<void>('cherry_pick', { repo, id }),
   revert: (repo: string, id: string) => invoke<void>('revert', { repo, id }),
   resume: (repo: string, step: Step) => invoke<void>('resume', { repo, step }),
@@ -73,6 +78,5 @@ export const api = {
   listAccounts: () => invoke<string[]>('list_accounts'),
   login: () => invoke<void>('login'),
   setAccount: (repo: string, username: string) => invoke<void>('set_account', { repo, username }),
-  accountHint: (error: string) => invoke<boolean>('account_hint', { error }),
   cancel: () => invoke<void>('cancel'),
 }
