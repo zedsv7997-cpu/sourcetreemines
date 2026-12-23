@@ -95,12 +95,15 @@ test('push khi chưa có tài khoản mở hộp chọn, chọn xong mới push'
 test('chọn nhầm tài khoản: báo lỗi trong hộp, không push', async () => {
   handlers.account = () => ({ needed: true, username: null })
   handlers.set_account = () => { throw 'remote: Repository not found.' }
+  handlers.account_hint = () => true
   render(<App />)
   fireEvent.click(await button('Push'))
   expect((await button('Dùng tài khoản này')).disabled).toBe(true)
   fireEvent.click(await screen.findByText('khac'))
   fireEvent.click(await button('Dùng tài khoản này'))
-  await within(screen.getByRole('dialog')).findByText('remote: Repository not found.')
+  const alert = await within(screen.getByRole('dialog')).findByRole('alert')
+  expect(alert.textContent).toContain('khac không có quyền vào repo này')
+  expect(alert.textContent).toContain('remote: Repository not found.')
   expect(called('push')).toEqual([])
 })
 

@@ -80,10 +80,17 @@ export function AccountDialog({ repo, current, onDone, onClose }: {
   const { work, error, start } = useWork()
   const reload = async () => setNames(await api.listAccounts())
   useEffect(() => { start('Đang lấy danh sách tài khoản…', reload) }, [])
+  const use = async () => {
+    try { await api.setAccount(repo, name) } catch (e) {
+      // GitHub trả "not found" cho repo mà tài khoản không được vào, dễ hiểu nhầm là mất repo.
+      throw await api.accountHint(errorText(e)) ? `${name} không có quyền vào repo này, hãy chọn tài khoản khác.\n\n${errorText(e)}` : e
+    }
+    onDone()
+  }
   return (
     <Modal title="Repo này dùng tài khoản GitHub nào?" note="App thử kết nối trước, được mới lưu. Terminal cũng sẽ dùng tài khoản này cho repo."
       onClose={() => { if (!work) onClose() }}
-      onSubmit={() => { if (name) start(`Đang thử kết nối bằng ${name}…`, async () => { await api.setAccount(repo, name); onDone() }) }}>
+      onSubmit={() => { if (name) start(`Đang thử kết nối bằng ${name}…`, use) }}>
       {names && names.length > 0 && <Accounts names={names} value={name} current={current} disabled={!!work} onChange={setName} />}
       {names?.length === 0 && <p>Chưa có tài khoản GitHub nào trên máy. Bấm Thêm tài khoản để đăng nhập.</p>}
       {work && <Working label={work} />}
