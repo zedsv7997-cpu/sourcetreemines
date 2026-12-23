@@ -61,7 +61,7 @@ function Item({ icon, label, title, bold, selected, onClick, onDouble, onMenu }:
       <button type="button" className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pr-2 pl-2 text-left" title={title} onClick={onClick} onDoubleClick={onDouble}>
         {icon}<span className="truncate">{label}</span>
       </button>
-      <Button variant="ghost" size="icon-sm" className="absolute right-0.5 bg-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+      <Button variant="ghost" size="icon-sm" className="absolute right-0.5 bg-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-0"
         aria-label={`Thao tác với ${label}`} onClick={onMenu}><Ellipsis /></Button>
     </div>
   )

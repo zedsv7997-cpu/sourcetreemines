@@ -125,7 +125,7 @@ export function Changes(p: Props) {
         </>}
       </Head>
       {unstaged.map(f => row(f, false, (
-        <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" title="Bỏ thay đổi…"
+        <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-0" title="Bỏ thay đổi…"
           aria-label={`Bỏ thay đổi ${f.path}`} onClick={click(() => p.onDiscard([f]))}><Undo2 /></Button>
       )))}
     </List>

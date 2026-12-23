@@ -34,21 +34,24 @@ export function DiffView({ id, load, actions }: {
   if (!parsed.hunks.length) return <Note>{parsed.note}</Note>
   const gutter = gutters(parsed.hunks)
   return (
-    <div key={shown.id} className="@container h-full overflow-auto" tabIndex={0}>
-      {diff.cut && <p className="sticky left-0 w-[100cqw] bg-warn-soft px-4 py-1.5 text-warn">Thay đổi quá dài nên chỉ hiện một phần.</p>}
-      <div className="w-max min-w-full pb-4">
-        {parsed.hunks.map((h, n) => (
-          <section key={n}>
-            <header className="sticky top-0 left-0 z-10 flex h-8 w-[100cqw] items-center gap-3 border-y bg-sidebar pr-2 pl-4 text-[12px] text-muted-foreground">
-              <span className="font-medium whitespace-nowrap tabular-nums">{h.title}</span>
-              <span className="min-w-0 flex-1 truncate font-mono">{h.context}</span>
-              {diff.hunks[n] && actions?.(diff.hunks[n], h.title)}
-            </header>
-            <div className="font-mono text-[12.5px] leading-5 whitespace-pre select-text [tab-size:4]">
-              {h.lines.map((l, i) => <div key={i} data-n={gutter(l)} className={cn(LINE, STYLE[l.kind])}>{l.text}</div>)}
-            </div>
-          </section>
-        ))}
+    <div key={shown.id} className="h-full overflow-auto" tabIndex={0}>
+      {/* 100cqw đo theo lớp này chứ không theo khung cuộn, vì khung cuộn tính cả chỗ của thanh cuộn dọc. */}
+      <div className="@container">
+        <div className="w-max min-w-full pb-4">
+          {diff.cut && <p className="sticky left-0 w-[100cqw] bg-warn-soft px-4 py-1.5 text-warn">Thay đổi quá dài nên chỉ hiện một phần.</p>}
+          {parsed.hunks.map((h, n) => (
+            <section key={n}>
+              <header className="sticky top-0 left-0 z-10 flex h-8 w-[100cqw] items-center gap-3 border-y bg-sidebar pr-2 pl-4 text-[12px] text-muted-foreground">
+                <span className="font-medium whitespace-nowrap tabular-nums">{h.title}</span>
+                <span className="min-w-0 flex-1 truncate font-mono">{h.context}</span>
+                {diff.hunks[n] && actions?.(diff.hunks[n], h.title)}
+              </header>
+              <div className="font-mono text-[12.5px] leading-5 whitespace-pre select-text [tab-size:4]">
+                {h.lines.map((l, i) => <div key={i} data-n={gutter(l)} className={cn(LINE, STYLE[l.kind])}>{l.text}</div>)}
+              </div>
+            </section>
+          ))}
+        </div>
       </div>
     </div>
   )
