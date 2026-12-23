@@ -34,7 +34,8 @@ beforeEach(() => {
     account: () => ({ needed: true, username: 'toi', github: true }),
     diff_file: () => ({ text: '', cut: false, hunks: [] }),
     diff_commit: () => ({ text: '', cut: false, hunks: [] }),
-    list_accounts: () => ['toi', 'khac'],
+    list_accounts: () => [{ name: 'toi', signedIn: true }, { name: 'khac', signedIn: true }],
+    account_ready: () => true,
   }
   mockWindows('main')
   mockIPC((cmd, args) => {
@@ -105,6 +106,99 @@ test('chọn nhầm tài khoản: báo lỗi trong hộp, không push', async ()
   expect(alert.textContent).toContain('khac không có quyền vào kho này')
   expect(alert.textContent).toContain('remote: Repository not found.')
   expect(called('push')).toEqual([])
+})
+
+/** App chưa có tài khoản nào, còn Windows đang giữ sẵn `windows`. Thêm và gỡ có tác dụng thật như phần Rust. */
+const noneYet = (...windows: string[]) => {
+  let added: string[] = []
+  const add = (name: string) => { added = [...added, name]; return null }
+  handlers.account = () => ({ needed: true, username: null, github: true })
+  handlers.account_ready = () => false
+  handlers.list_accounts = () => added.map(name => ({ name, signedIn: true }))
+  handlers.windows_accounts = () => windows
+  handlers.add_account = ({ name }) => add(name)
+  handlers.remove_account = ({ name }) => { added = added.filter(n => n !== name); return null }
+  return add
+}
+
+test('mới cài thì chưa có tài khoản nào, không tự lấy tài khoản của Windows', async () => {
+  noneYet('cua-windows')
+  render(<App />)
+  fireEvent.click(await button('Chọn tài khoản'))
+  await screen.findByText(/Chưa có tài khoản nào/)
+  expect(screen.queryByText('cua-windows')).toBeNull()
+  expect(called('windows_accounts')).toEqual([])
+  expect(called('add_account')).toEqual([])
+})
+
+test('đăng nhập tài khoản mới xong thì chọn sẵn nó, rồi gửi lên tiếp', async () => {
+  const add = noneYet()
+  handlers.login = () => { add('moi'); return ['moi'] }
+  render(<App />)
+  fireEvent.click(await button('Gửi lên GitHub'))
+  fireEvent.click(await button('Đăng nhập GitHub…'))
+  await waitFor(async () => expect((await button('Dùng tài khoản này')).disabled).toBe(false))
+  fireEvent.click(await button('Dùng tài khoản này'))
+  await waitFor(() => expect(called('push').length).toBe(1))
+  expect(called('set_account')[0].args).toEqual({ repo: 'C:/a', username: 'moi' })
+})
+
+test('đăng nhập trúng tài khoản Windows đã có thì mời chọn nó, không tự thêm', async () => {
+  noneYet('co-san')
+  handlers.login = () => []
+  render(<App />)
+  fireEvent.click(await button('Chọn tài khoản'))
+  fireEvent.click(await button('Đăng nhập GitHub…'))
+  await button('Thêm co-san')
+  expect(called('add_account')).toEqual([])
+})
+
+test('chỉ thêm tài khoản của Windows khi bấm thêm', async () => {
+  noneYet('mot', 'hai')
+  render(<App />)
+  fireEvent.click(await button('Chọn tài khoản'))
+  fireEvent.click(await button('Lấy từ Windows…'))
+  fireEvent.click(await button('Thêm hai'))
+  await screen.findByRole('radio', { name: 'hai' })
+  expect(called('add_account').map(c => c.args)).toEqual([{ name: 'hai' }])
+  await button('Thêm mot')
+  expect(screen.queryByRole('button', { name: 'Thêm hai' })).toBeNull()
+})
+
+test('gỡ tài khoản khỏi danh sách', async () => {
+  noneYet()('mot')
+  render(<App />)
+  fireEvent.click(await button('Chọn tài khoản'))
+  fireEvent.click(await button('Gỡ mot khỏi danh sách'))
+  await screen.findByText(/Chưa có tài khoản nào/)
+  expect(called('remove_account')[0].args).toEqual({ name: 'mot' })
+})
+
+test('gửi lên khi tài khoản hết đăng nhập: không gọi Git, đăng nhập lại xong thì gửi tiếp', async () => {
+  let signedIn = false
+  handlers.account_ready = () => signedIn
+  handlers.list_accounts = () => [{ name: 'toi', signedIn }]
+  handlers.login = () => { signedIn = true; return ['toi'] }
+  render(<App />)
+  fireEvent.click(await button('Gửi lên GitHub'))
+  await screen.findByText('Tài khoản toi không còn đăng nhập trên máy này. Hãy đăng nhập lại hoặc chọn tài khoản khác.')
+  expect(called('push')).toEqual([])
+  expect((await button('Dùng tài khoản này')).disabled).toBe(true)
+  fireEvent.click(await button('Đăng nhập GitHub…'))
+  await waitFor(async () => expect((await button('Dùng tài khoản này')).disabled).toBe(false))
+  fireEvent.click(await button('Dùng tài khoản này'))
+  await waitFor(() => expect(called('push').length).toBe(1))
+})
+
+test('tài khoản còn đăng nhập thì gửi lên luôn, bao nhiêu lần cũng không hỏi', async () => {
+  render(<App />)
+  for (const times of [1, 2, 3]) {
+    await waitFor(async () => expect((await button('Gửi lên GitHub')).matches(':disabled')).toBe(false))
+    fireEvent.click(await button('Gửi lên GitHub'))
+    await waitFor(() => expect(called('push').length).toBe(times))
+  }
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(called('account_ready').length).toBe(3)
 })
 
 test('lỗi do sai tài khoản có nút đổi tài khoản', async () => {

@@ -88,11 +88,15 @@ Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Sáng/tối
 
 Áp dụng cho remote `https://github.com/...`. Remote SSH hoặc máy chủ khác thì để Git xử lý như bình thường.
 
-1. Mở repo: nếu chưa có `credential.https://github.com.username` và URL không chứa sẵn tên tài khoản, hiện "Chưa chọn tài khoản". Bấm Fetch/Pull/Push sẽ mở hộp chọn trước.
-2. Hộp chọn lấy danh sách từ `git credential-manager github list`. Nút "Thêm tài khoản" chạy `git credential-manager github login --web`, đăng nhập diễn ra trên trình duyệt.
+**App chỉ biết tài khoản người dùng tự thêm [Bạn chốt].** Bản đầu tự liệt kê mọi tài khoản Windows đang giữ, người dùng thấy như app tự ý thêm. Không chọn cách xóa đăng nhập khỏi Windows vì Git ở terminal và SourceTree dùng chung.
+
+1. Danh sách tài khoản nằm trong `repos.json`, chỉ có tên, lúc đầu trống. Mở repo: nếu URL không chứa sẵn tên tài khoản, và `credential.https://github.com.username` chưa có hoặc là tên chưa thêm vào app, hiện "Chọn tài khoản". Bấm Fetch/Pull/Push sẽ mở hộp chọn trước.
+2. Thêm tài khoản: đăng nhập trên trình duyệt (`git credential-manager github login --web`), hoặc bấm "Lấy từ Windows" rồi chọn (`git credential-manager github list`). Đăng nhập trúng tài khoản Windows đã có thì app mời chọn nó, không tự thêm. Gỡ thì chỉ gỡ tên khỏi app.
 3. Chọn xong, app thử `git -c credential.https://github.com.username=<tên> ls-remote <remote>` ở chế độ không hỏi. **Thành công mới lưu**; thất bại thì hiện lỗi và để chọn lại.
 4. Lưu bằng `git config --local credential.https://github.com.username <tên>`, nên terminal cũng dùng đúng tài khoản.
 5. Clone: chọn tài khoản ngay trong hộp clone, chạy `git clone -c credential.https://github.com.username=<tên> -- <url>`; Git tự lưu lựa chọn vào repo mới.
+6. Trước mỗi thao tác mạng, app xem tài khoản của repo còn trong `git credential-manager github list` không. Còn thì chạy luôn; mất thì không gọi Git mà mở hộp chọn, nói rõ tên, đăng nhập lại xong thì làm tiếp.
+7. Mọi lệnh mạng chạy với `credential.https://github.com.interactive=never`: GitHub từ chối đăng nhập đã lưu thì báo lỗi một lần, không bật cửa sổ hỏi. Máy chủ khác vẫn hỏi như thường.
 
 Token do Git Credential Manager giữ trong kho mật khẩu Windows. App không đọc, không ghi, không hiện token.
 

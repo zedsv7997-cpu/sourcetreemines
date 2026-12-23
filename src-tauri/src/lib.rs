@@ -5,7 +5,7 @@ pub mod patch;
 pub mod read;
 pub mod repos;
 
-use accounts::Account;
+use accounts::{Account, Added};
 use git::Running;
 use ops::{HunkOp, ResetMode, StashOp, Step, Todo};
 use read::{Branch, Commit, CommitFile, DiffText, FileChange, LastCommit, Stash, Status, Tag};
@@ -285,19 +285,44 @@ fn clone_repo(app: State<App>, url: String, parent: PathBuf, account: Option<Str
     app.write(|r| ops::clone(&url, &parent, account.as_deref(), r))
 }
 
-#[tauri::command(async)]
-fn account(repo: PathBuf) -> Res<Account> {
-    accounts::account(&repo)
+fn added(app: &AppHandle) -> Res<Vec<String>> {
+    Ok(repos::load(&repos_file(app)?)?.accounts)
 }
 
 #[tauri::command(async)]
-fn list_accounts() -> Res<Vec<String>> {
-    accounts::accounts()
+fn account(app: AppHandle, repo: PathBuf) -> Res<Account> {
+    accounts::account(&repo, &added(&app)?)
 }
 
 #[tauri::command(async)]
-fn login(app: State<App>) -> Res<()> {
-    app.write(accounts::login)
+fn account_ready(app: AppHandle, repo: PathBuf) -> Res<bool> {
+    accounts::ready(&repo, &added(&app)?)
+}
+
+#[tauri::command(async)]
+fn list_accounts(app: AppHandle) -> Res<Vec<Added>> {
+    accounts::list(&added(&app)?)
+}
+
+/// Chỉ gọi khi người dùng muốn lấy tài khoản có sẵn trong Windows.
+#[tauri::command(async)]
+fn windows_accounts() -> Res<Vec<String>> {
+    accounts::in_windows()
+}
+
+#[tauri::command(async)]
+fn add_account(app: AppHandle, name: String) -> Res<()> {
+    accounts::add(&repos_file(&app)?, &name)
+}
+
+#[tauri::command(async)]
+fn remove_account(app: AppHandle, name: String) -> Res<()> {
+    accounts::remove(&repos_file(&app)?, &name)
+}
+
+#[tauri::command(async)]
+fn login(handle: AppHandle, app: State<App>) -> Res<Vec<String>> {
+    app.write(|r| accounts::login(&repos_file(&handle)?, r))
 }
 
 #[tauri::command(async)]
@@ -374,7 +399,11 @@ pub fn run() {
             delete_remote_branch,
             clone_repo,
             account,
+            account_ready,
             list_accounts,
+            windows_accounts,
+            add_account,
+            remove_account,
             login,
             set_account,
             cancel

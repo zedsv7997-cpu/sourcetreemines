@@ -1,7 +1,7 @@
 //! Các thao tác làm thay đổi repo.
 
 use crate::{
-    accounts,
+    accounts::{self, no_prompt},
     git::{CANCELLED, Running, git, git_global},
     patch, read,
 };
@@ -288,11 +288,11 @@ pub fn stash_op(repo: &Path, index: usize, id: &str, op: StashOp) -> Done {
 }
 
 pub fn fetch(repo: &Path, r: &Running) -> Done {
-    git(repo).args(["fetch", "--all"]).running(r).ok().map(drop)
+    no_prompt(repo).args(["fetch", "--all"]).running(r).ok().map(drop)
 }
 
 pub fn pull(repo: &Path, r: &Running) -> Done {
-    git(repo).args(["pull", "--no-edit"]).running(r).ok().map(drop)
+    no_prompt(repo).args(["pull", "--no-edit"]).running(r).ok().map(drop)
 }
 
 /// Remote để đẩy lên khi nhánh chưa gắn với remote nào.
@@ -313,12 +313,12 @@ pub fn push(repo: &Path, force: bool, r: &Running) -> Done {
     if status.upstream.is_none() {
         args.extend(["-u".into(), default_remote(repo)?, format!("refs/heads/{branch}")]);
     }
-    git(repo).args(args).running(r).ok().map(drop)
+    no_prompt(repo).args(args).running(r).ok().map(drop)
 }
 
 pub fn push_tag(repo: &Path, name: &str, r: &Running) -> Done {
     check_name(name)?;
-    git(repo).args(["push", &default_remote(repo)?, &format!("refs/tags/{name}")]).running(r).ok().map(drop)
+    no_prompt(repo).args(["push", &default_remote(repo)?, &format!("refs/tags/{name}")]).running(r).ok().map(drop)
 }
 
 /// `name` có cả tên remote, ví dụ "origin/fix-ui".
@@ -326,7 +326,7 @@ pub fn delete_remote_branch(repo: &Path, name: &str, r: &Running) -> Done {
     let remotes = git(repo).read_only().args(["remote"]).ok()?;
     let split = remotes.lines().filter_map(|remote| Some((remote, name.strip_prefix(remote)?.strip_prefix('/')?)));
     let (remote, branch) = split.max_by_key(|(remote, _)| remote.len()).ok_or(format!("UNKNOWN_REMOTE\t{name}"))?;
-    match git(repo).args(["push", remote, "--delete", &format!("refs/heads/{branch}")]).running(r).ok() {
+    match no_prompt(repo).args(["push", remote, "--delete", &format!("refs/heads/{branch}")]).running(r).ok() {
         // Người khác đã xóa trước: chỉ còn dọn bản ghi trên máy.
         Err(e) if e != CANCELLED && e.contains("remote ref does not exist") => {
             git(repo).args(["branch", "-dr", name]).ok().map(drop)
@@ -344,7 +344,7 @@ pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Re
         return Err(format!("NO_REPO_NAME\t{url}"));
     }
     let dest = parent.join(name);
-    let mut cmd = git_global().args(["clone"]);
+    let mut cmd = git_global().args(["-c", accounts::NO_PROMPT, "clone"]);
     if let Some(user) = account {
         accounts::check_username(user)?;
         cmd = cmd.args(["-c", &format!("{}={user}", accounts::KEY)]);

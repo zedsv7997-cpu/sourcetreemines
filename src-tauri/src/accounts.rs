@@ -1,10 +1,20 @@
 //! Mỗi repo gắn một tài khoản GitHub. Token do Git Credential Manager giữ; ở đây chỉ có tên tài khoản.
+//! App chỉ biết những tài khoản người dùng tự thêm, dù Windows còn giữ đăng nhập của tài khoản khác.
 
-use crate::git::{Running, git, git_global};
+use crate::{
+    git::{Cmd, Running, git, git_global},
+    repos,
+};
 use serde::Serialize;
 use std::path::Path;
 
 pub const KEY: &str = "credential.https://github.com.username";
+/// Thiếu đăng nhập GitHub thì báo lỗi, không bật cửa sổ hỏi. Máy chủ khác vẫn hỏi như thường.
+pub const NO_PROMPT: &str = "credential.https://github.com.interactive=never";
+
+pub fn no_prompt<'a>(repo: &Path) -> Cmd<'a> {
+    git(repo).args(["-c", NO_PROMPT])
+}
 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Account {
@@ -13,6 +23,15 @@ pub struct Account {
     pub username: Option<String>,
     /// Mọi remote đều ở github.com, kể cả qua SSH, nên giao diện gọi thẳng tên GitHub.
     pub github: bool,
+}
+
+/// Tài khoản người dùng đã thêm vào app.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Added {
+    pub name: String,
+    /// Windows còn giữ đăng nhập của nó.
+    pub signed_in: bool,
 }
 
 /// Tên GitHub dài tối đa 39 ký tự, nên token (từ 40 ký tự) không lọt qua.
@@ -53,7 +72,13 @@ fn github_remotes(urls: &[(String, String)]) -> Vec<(String, Option<String>)> {
     urls.iter().filter_map(remote).collect()
 }
 
-pub fn account(repo: &Path) -> Result<Account, String> {
+/// GitHub không phân biệt hoa thường trong tên tài khoản.
+fn has(names: &[String], name: &str) -> bool {
+    names.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
+/// Tên ghi trong cấu hình mà người dùng chưa thêm vào app thì coi như chưa chọn.
+pub fn account(repo: &Path, added: &[String]) -> Result<Account, String> {
     let (saved, urls): (Vec<_>, Vec<_>) = config(repo)?.into_iter().partition(|(key, _)| key == KEY);
     let github = !urls.is_empty() && urls.iter().all(|(_, url)| on_github(url));
     let remotes = github_remotes(&urls);
@@ -65,17 +90,62 @@ pub fn account(repo: &Path) -> Result<Account, String> {
         Err(_) => "(URL)".into(),
     });
     // Có ở nhiều nơi thì Git dùng giá trị cuối.
-    let saved = saved.into_iter().next_back().map(|(_, name)| name).filter(|name| !name.is_empty());
+    let saved = saved.into_iter().next_back().map(|(_, name)| name).filter(|name| has(added, name));
     Ok(Account { needed: true, username: in_url.or(saved), github })
 }
 
-pub fn accounts() -> Result<Vec<String>, String> {
+/// Mọi tài khoản GitHub mà Windows đang giữ đăng nhập.
+pub fn in_windows() -> Result<Vec<String>, String> {
     let out = git_global().args(["credential-manager", "github", "list"]).ok()?;
     Ok(out.lines().map(str::trim).filter(|l| check_username(l).is_ok()).map(String::from).collect())
 }
 
-pub fn login(r: &Running) -> Result<(), String> {
-    git_global().args(["credential-manager", "github", "login", "--web"]).running(r).ok().map(drop)
+pub fn list(added: &[String]) -> Result<Vec<Added>, String> {
+    if added.is_empty() {
+        return Ok(vec![]);
+    }
+    let windows = in_windows()?;
+    Ok(added.iter().map(|n| Added { name: n.clone(), signed_in: has(&windows, n) }).collect())
+}
+
+/// Repo dùng được mạng ngay: không cần tài khoản GitHub, hoặc tài khoản của nó vẫn còn đăng nhập.
+pub fn ready(repo: &Path, added: &[String]) -> Result<bool, String> {
+    let Account { needed, username, .. } = account(repo, added)?;
+    match username {
+        _ if !needed => Ok(true),
+        None => Ok(false),
+        // URL chứa sẵn token.
+        Some(name) if check_username(&name).is_err() => Ok(true),
+        Some(name) => Ok(has(&in_windows()?, &name)),
+    }
+}
+
+/// Thêm một tài khoản đã đăng nhập sẵn trong Windows. `file` là repos.json.
+pub fn add(file: &Path, name: &str) -> Result<(), String> {
+    if !has(&in_windows()?, name) {
+        return Err(format!("SIGNED_OUT\t{name}"));
+    }
+    let mut list = repos::load(file)?;
+    if !has(&list.accounts, name) {
+        list.accounts.push(name.into());
+    }
+    repos::save(file, &list)
+}
+
+/// Chỉ gỡ khỏi app, Windows vẫn giữ đăng nhập cho các app khác.
+pub fn remove(file: &Path, name: &str) -> Result<(), String> {
+    let mut list = repos::load(file)?;
+    list.accounts.retain(|n| n != name);
+    repos::save(file, &list)
+}
+
+/// Đăng nhập trên trình duyệt rồi thêm vào app. Trả về các tên mới; trống nếu Windows đã có sẵn tài khoản đó.
+pub fn login(file: &Path, r: &Running) -> Result<Vec<String>, String> {
+    let before = in_windows()?;
+    git_global().args(["credential-manager", "github", "login", "--web"]).running(r).ok()?;
+    let new: Vec<_> = in_windows()?.into_iter().filter(|n| !has(&before, n)).collect();
+    new.iter().try_for_each(|n| add(file, n))?;
+    Ok(new)
 }
 
 /// Thử kết nối trước, được mới lưu vào cấu hình của repo.

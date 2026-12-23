@@ -24,7 +24,11 @@ Chưa có: submodule, LFS, pull request, tự kiểm tra định kỳ, tự cậ
 
 ## Tài khoản
 
-App không có đăng nhập riêng và không giữ mật khẩu hay token. Git Credential Manager, có sẵn trong Git cho Windows, giữ chúng trong kho mật khẩu của Windows. App chỉ ghi tên tài khoản vào cấu hình của từng kho, nên lệnh `git` trong cửa sổ lệnh cũng dùng đúng tài khoản đó.
+Mới cài thì app chưa có tài khoản nào: bạn đăng nhập GitHub trên trình duyệt, hoặc tự lấy một tài khoản có sẵn trong Windows. Gỡ tài khoản khỏi app thì Windows và các app khác vẫn giữ đăng nhập của nó.
+
+Trước khi lấy về hoặc gửi lên, app kiểm tra tài khoản của kho còn đăng nhập trên máy không. Còn thì chạy luôn, không hỏi. Mất thì app báo rõ tên để bạn đăng nhập lại, Git không tự bật cửa sổ hỏi.
+
+App không giữ mật khẩu hay token. Git Credential Manager, có sẵn trong Git cho Windows, giữ chúng trong kho mật khẩu của Windows. App chỉ ghi tên tài khoản vào cấu hình của từng kho, nên lệnh `git` trong cửa sổ lệnh cũng dùng đúng tài khoản đó.
 
 ## Cài đặt
 

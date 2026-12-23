@@ -23,7 +23,7 @@ export interface Data {
 }
 
 export type Ask =
-  | { kind: 'account'; then?: () => void }
+  | { kind: 'account'; then?: () => void; gone?: string | null }
   | { kind: 'clone' }
   | { kind: 'branch'; start: string; from: string }
   | { kind: 'tag'; id: string; from: string }
@@ -191,8 +191,15 @@ export function App() {
   const run: Run = (...args) => work(false, ...args)
   const online: Run = async (...args) => {
     const go = () => work(true, ...args)
-    if (!loaded?.account.needed || loaded.account.username) return go()
-    setDialog({ kind: 'account', then: go })
+    if (!loaded?.account.needed) return go()
+    const { repo, account: { username } } = loaded
+    try {
+      if (username && await api.accountReady(repo)) return go()
+    } catch (e) {
+      fail(e)
+      return false
+    }
+    setDialog({ kind: 'account', then: go, gone: username })
     return false
   }
 
@@ -361,7 +368,7 @@ export function App() {
 
       {menu && <PointerMenu menu={menu} onClose={() => setMenu(null)} />}
       {dialog?.kind === 'account' && repo && (
-        <AccountDialog repo={repo} current={loaded?.account.username ?? null} onClose={close}
+        <AccountDialog repo={repo} current={loaded?.account.username ?? null} gone={dialog.gone} onClose={() => { close(); refresh() }}
           onDone={() => { close(); setError(null); if (dialog.then) dialog.then(); else refresh() }} />
       )}
       {dialog?.kind === 'clone' && <CloneDialog onClose={close} onDone={path => { close(); openRepo(path) }} />}

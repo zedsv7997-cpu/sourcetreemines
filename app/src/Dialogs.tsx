@@ -1,4 +1,5 @@
 import { open } from '@tauri-apps/plugin-dialog'
+import { X } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -10,7 +11,7 @@ import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from '@
 import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Spinner } from '@/components/ui/spinner'
-import { api, type Commit, type ResetMode } from './api'
+import { api, type AddedAccount, type Commit, type ResetMode } from './api'
 import { known, t } from './text'
 import { cn } from '@/lib/utils'
 import { ErrorBody, rawError } from './ui'
@@ -63,29 +64,77 @@ const Working = ({ label }: { label: string }) => (
 export const Close = ({ onClose, disabled }: { onClose: () => void; disabled?: boolean }) =>
   <Button type="button" variant="outline" disabled={disabled} onClick={onClose}>{t.cancel}</Button>
 
-const Accounts = ({ names, value, current, disabled, onChange }: {
-  names: string[]; value: string; current?: string | null; disabled: boolean; onChange: (name: string) => void
-}) => (
-  <RadioGroup className="gap-1.5" aria-label={t.accounts} value={value} disabled={disabled} onValueChange={v => onChange(v as string)}>
-    {names.map(n => (
-      <FieldLabel key={n}>
-        <Field orientation="horizontal">
-          <RadioGroupItem value={n} /><FieldTitle className="flex-1">{n}</FieldTitle>
-          {n === current && <span className="text-muted-foreground">{t.inUse}</span>}
-        </Field>
-      </FieldLabel>
-    ))}
-  </RadioGroup>
+type Start = ReturnType<typeof useWork>['start']
+
+/** Tài khoản người dùng đã thêm vào app. `windows` là các tài khoản có sẵn trong Windows, chỉ lấy khi người dùng hỏi tới. */
+function useAccounts(start: Start, current?: string | null) {
+  const [list, setList] = useState<AddedAccount[] | null>(null)
+  const [windows, setWindows] = useState<string[] | null>(null)
+  const [name, setName] = useState('')
+  const load = async (pick?: string | null) => {
+    const list = await api.listAccounts()
+    setList(list)
+    if (list.some(a => a.name === pick && a.signedIn)) setName(pick!)
+  }
+  const askWindows = async () => setWindows(await api.windowsAccounts())
+  // Tải ngầm: hộp sao chép đang cho gõ địa chỉ thì không được khóa ô nhập.
+  useEffect(() => { load(current).catch(e => start(t.loadingAccounts, () => Promise.reject(e))) }, [])
+  return {
+    list, name, setName,
+    windows: windows?.filter(n => !list?.some(a => a.name === n)),
+    signIn: () => start(t.signIn, async () => {
+      const [added] = await api.login()
+      await (added ? load(added) : askWindows())
+    }),
+    fromWindows: () => start(t.loadingAccounts, askWindows),
+    add: (n: string) => start(t.loadingAccounts, async () => { await api.addAccount(n); await load(n) }),
+    remove: (n: string) => start(t.loadingAccounts, async () => {
+      await api.removeAccount(n)
+      if (n === name) setName('')
+      await load()
+    }),
+  }
+}
+
+const Accounts = ({ of: a, current, disabled }: { of: ReturnType<typeof useAccounts>; current?: string | null; disabled: boolean }) => (
+  <>
+    {!a.list && <p className="text-muted-foreground">{t.loadingAccounts}</p>}
+    {a.list?.length === 0 && <p>{t.noAccounts}</p>}
+    {!!a.list?.length && (
+      <RadioGroup className="gap-1.5" aria-label={t.accounts} value={a.name} disabled={disabled} onValueChange={v => a.setName(v as string)}>
+        {a.list.map(({ name, signedIn }) => (
+          <div key={name} className="flex items-center gap-1">
+            <FieldLabel className="flex-1">
+              <Field orientation="horizontal">
+                <RadioGroupItem value={name} disabled={!signedIn} /><FieldTitle className="flex-1">{name}</FieldTitle>
+                {!signedIn ? <span className="text-warn">{t.signedOut}</span> : name === current && <span className="text-muted-foreground">{t.inUse}</span>}
+              </Field>
+            </FieldLabel>
+            <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} aria-label={t.removeNamed(name)} title={t.removeNamed(name)} onClick={() => a.remove(name)}><X /></Button>
+          </div>
+        ))}
+      </RadioGroup>
+    )}
+    {a.windows && (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <p className="w-full text-muted-foreground">{a.windows.length ? t.inWindows : t.noneInWindows}</p>
+        {a.windows.map(n => <Button key={n} type="button" variant="outline" size="sm" disabled={disabled} onClick={() => a.add(n)}>{t.addNamed(n)}</Button>)}
+      </div>
+    )}
+    <div className="flex flex-wrap gap-1.5">
+      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={a.signIn}>{t.signInGitHub}</Button>
+      <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={a.fromWindows}>{t.fromWindows}</Button>
+    </div>
+  </>
 )
 
-export function AccountDialog({ repo, current, onDone, onClose }: {
-  repo: string; current: string | null; onDone: () => void; onClose: () => void
+/** `gone`: tài khoản của repo không còn đăng nhập nên thao tác vừa bấm chưa chạy. */
+export function AccountDialog({ repo, current, gone, onDone, onClose }: {
+  repo: string; current: string | null; gone?: string | null; onDone: () => void; onClose: () => void
 }) {
-  const [names, setNames] = useState<string[] | null>(null)
-  const [name, setName] = useState(current ?? '')
   const { work, failure, start } = useWork()
-  const reload = async () => setNames(await api.listAccounts())
-  useEffect(() => { start(t.loadingAccounts, reload) }, [])
+  const accounts = useAccounts(start, current)
+  const { name } = accounts
   const use = async () => {
     await api.setAccount(repo, name)
     onDone()
@@ -94,13 +143,11 @@ export function AccountDialog({ repo, current, onDone, onClose }: {
     <Modal title={t.whichAccount} note={t.whichAccountHelp}
       onClose={() => { if (!work) onClose() }}
       onSubmit={() => { if (name) start(t.testing(name), use, t.noAccess(name)) }}>
-      {names && names.length > 0 && <Accounts names={names} value={name} current={current} disabled={!!work} onChange={setName} />}
-      {names?.length === 0 && <p>{t.noAccounts}</p>}
+      {gone && !name && <p role="status" className="rounded-md bg-warn-soft p-2 text-warn">{t.errors.SIGNED_OUT(gone)}</p>}
+      <Accounts of={accounts} current={current} disabled={!!work} />
       {work && <Working label={work} />}
       <Err failure={failure} />
       <DialogFooter>
-        <Button type="button" variant="ghost" className="mr-auto" disabled={!!work}
-          onClick={() => start(t.signIn, async () => { await api.login(); await reload() })}>{t.addAccount}</Button>
         <Close onClose={onClose} disabled={!!work} />
         <Button type="submit" disabled={!name || !!work}>{t.useAccount}</Button>
       </DialogFooter>
@@ -111,21 +158,19 @@ export function AccountDialog({ repo, current, onDone, onClose }: {
 export function CloneDialog({ onDone, onClose }: { onDone: (path: string) => void; onClose: () => void }) {
   const [url, setUrl] = useState('')
   const [parent, setParent] = useState('')
-  const [names, setNames] = useState<string[]>([])
-  const [account, setAccount] = useState('')
   const { work, failure, start } = useWork()
-  useEffect(() => { api.listAccounts().then(setNames, () => {}) }, [])
+  const accounts = useAccounts(start)
   const github = /^https:\/\/github\.com\//i.test(url.trim())
-  const choose = github && names.length > 0
-  const ready = url.trim() && parent && (!choose || account)
+  const choose = github && accounts.list?.some(a => a.signedIn)
+  const ready = url.trim() && parent && (!choose || accounts.name)
   return (
     <Modal title={t.cloneTitle} onClose={() => { if (!work) onClose() }}
-      onSubmit={() => { if (ready) start(t.cloning, async () => onDone(await api.clone(url, parent, choose ? account : null))) }}>
+      onSubmit={() => { if (ready) start(t.cloning, async () => onDone(await api.clone(url, parent, choose ? accounts.name : null))) }}>
       <Field>
         <FieldLabel htmlFor="url">{t.repoUrl}</FieldLabel>
         <Input id="url" value={url} disabled={!!work} placeholder="https://github.com/…" onChange={e => setUrl(e.target.value)} />
       </Field>
-      {choose && <Field><FieldTitle>{t.accounts}</FieldTitle><Accounts names={names} value={account} disabled={!!work} onChange={setAccount} /></Field>}
+      {github && <Field><FieldTitle>{t.accounts}</FieldTitle><Accounts of={accounts} disabled={!!work} /></Field>}
       <Field>
         <FieldLabel htmlFor="parent">{t.intoFolder}</FieldLabel>
         <div className="flex gap-2">

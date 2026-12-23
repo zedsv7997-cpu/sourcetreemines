@@ -1,4 +1,4 @@
-//! Danh sách repo đã thêm vào app. Chỉ có đường dẫn.
+//! Danh sách repo và tài khoản đã thêm vào app. Chỉ có đường dẫn và tên tài khoản.
 
 use serde::{Deserialize, Serialize};
 use std::{fs, io::ErrorKind, path::Path};
@@ -7,6 +7,8 @@ use std::{fs, io::ErrorKind, path::Path};
 pub struct Repos {
     pub repos: Vec<String>,
     pub last: Option<String>,
+    #[serde(default)]
+    pub accounts: Vec<String>,
 }
 
 pub fn load(file: &Path) -> Result<Repos, String> {

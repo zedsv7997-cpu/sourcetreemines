@@ -69,6 +69,7 @@ test('nhận ra các lỗi hay gặp của Git', () => {
     ["remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found", 'account'],
     ["remote: Permission to a/b.git denied to c.\nfatal: unable to access '...': The requested URL returned error: 403", 'account'],
     ["fatal: Authentication failed for 'https://github.com/a/b.git/'", 'account'],
+    ["fatal: Cannot prompt because user interactivity has been disabled.\nfatal: could not read Password for 'https://toi@github.com': terminal prompts disabled", 'account'],
     ["fatal: unable to access '...': Could not resolve host: github.com", 'offline'],
     [' ! [rejected]        main -> main (fetch first)', 'pullFirst'],
     [' ! [rejected]        main -> main (non-fast-forward)', 'pullFirst'],

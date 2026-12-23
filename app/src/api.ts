@@ -17,6 +17,8 @@ export interface CommitFile { status: string; path: string; orig: string | null;
 /** `hunks`: mã từng đoạn, dùng để stage riêng; rỗng nếu không làm theo đoạn được. */
 export interface DiffText { text: string; cut: boolean; hunks: string[] }
 export interface Account { needed: boolean; username: string | null; github: boolean }
+/** Tài khoản đã thêm vào app. `signedIn`: Windows còn giữ đăng nhập của nó. */
+export interface AddedAccount { name: string; signedIn: boolean }
 export interface Repos { repos: string[]; last: string | null }
 export type ResetMode = 'soft' | 'mixed' | 'hard'
 export type StashOp = 'apply' | 'pop' | 'drop'
@@ -77,8 +79,12 @@ export const api = {
   deleteRemoteBranch: (repo: string, name: string) => invoke<void>('delete_remote_branch', { repo, name }),
   clone: (url: string, parent: string, account: string | null) => invoke<string>('clone_repo', { url, parent, account }),
   account: (repo: string) => invoke<Account>('account', { repo }),
-  listAccounts: () => invoke<string[]>('list_accounts'),
-  login: () => invoke<void>('login'),
+  accountReady: (repo: string) => invoke<boolean>('account_ready', { repo }),
+  listAccounts: () => invoke<AddedAccount[]>('list_accounts'),
+  windowsAccounts: () => invoke<string[]>('windows_accounts'),
+  addAccount: (name: string) => invoke<void>('add_account', { name }),
+  removeAccount: (name: string) => invoke<void>('remove_account', { name }),
+  login: () => invoke<string[]>('login'),
   setAccount: (repo: string, username: string) => invoke<void>('set_account', { repo, username }),
   cancel: () => invoke<void>('cancel'),
 }

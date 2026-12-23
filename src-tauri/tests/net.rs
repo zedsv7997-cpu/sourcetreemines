@@ -78,7 +78,7 @@ fn clone_bad_input_refused() {
 fn account_of(url: &str) -> Account {
     let r = Repo::new();
     r.git(&["remote", "add", "origin", url]);
-    account(&r.path).unwrap()
+    account(&r.path, &[]).unwrap()
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn account_needed_only_for_github_https() {
     assert!(!account_of("git@github.com:a/b.git").needed);
     assert!(!account_of("https://bitbucket.org/a/b.git").needed);
     assert!(!account_of("https://github.com.evil.example/a/b").needed);
-    assert!(!account(&Repo::new().path).unwrap().needed);
+    assert!(!account(&Repo::new().path, &[]).unwrap().needed);
 }
 
 #[test]
@@ -106,14 +106,14 @@ fn github_only_when_every_remote_is_there() {
         assert!(!account_of(url).github, "{url}");
     }
     let r = Repo::new();
-    assert!(!account(&r.path).unwrap().github);
+    assert!(!account(&r.path, &[]).unwrap().github);
     r.git(&["remote", "add", "origin", ssh[0]]);
     r.git(&["remote", "set-url", "--push", "origin", "https://gitlab.com/a/b.git"]);
-    assert!(!account(&r.path).unwrap().github);
+    assert!(!account(&r.path, &[]).unwrap().github);
     r.git(&["remote", "set-url", "--push", "origin", ssh[1]]);
-    assert!(account(&r.path).unwrap().github);
+    assert!(account(&r.path, &[]).unwrap().github);
     r.git(&["remote", "add", "ban-sao", "https://gitlab.com/a/b.git"]);
-    assert!(!account(&r.path).unwrap().github);
+    assert!(!account(&r.path, &[]).unwrap().github);
 }
 
 #[test]
@@ -127,9 +127,9 @@ fn account_from_url_userinfo() {
 fn account_from_config() {
     let r = Repo::new();
     r.git(&["remote", "add", "origin", "https://github.com/a/b.git"]);
-    assert_eq!(account(&r.path).unwrap(), Account { needed: true, username: None, github: true });
+    assert_eq!(account(&r.path, &[]).unwrap(), Account { needed: true, username: None, github: true });
     r.git(&["config", KEY, "ten-toi"]);
-    assert_eq!(account(&r.path).unwrap().username.as_deref(), Some("ten-toi"));
+    assert_eq!(account(&r.path, &["ten-toi".into()]).unwrap().username.as_deref(), Some("ten-toi"));
 }
 
 #[test]
@@ -137,9 +137,20 @@ fn repos_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("sub/repos.json");
     assert_eq!(repos::load(&file).unwrap(), repos::Repos::default());
-    let list = repos::Repos { repos: vec!["C:/dự án".into()], last: Some("C:/dự án".into()) };
+    let list =
+        repos::Repos { repos: vec!["C:/dự án".into()], last: Some("C:/dự án".into()), accounts: vec!["ten-toi".into()] };
     repos::save(&file, &list).unwrap();
     assert_eq!(repos::load(&file).unwrap(), list);
+}
+
+/// Danh sách do bản cũ ghi chưa có tài khoản.
+#[test]
+fn repos_from_older_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("repos.json");
+    fs::write(&file, r#"{"repos":["C:/a"],"last":"C:/a"}"#).unwrap();
+    let list = repos::load(&file).unwrap();
+    assert_eq!((list.repos, list.accounts), (vec!["C:/a".to_string()], vec![]));
 }
 
 #[test]
