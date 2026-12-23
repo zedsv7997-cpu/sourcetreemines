@@ -161,7 +161,7 @@ fn checkout_remote_twice() {
 fn merge_conflict_then_abort() {
     let r = Repo::conflict();
     assert!(merge(&r.path, "b").unwrap_err().contains("CONFLICT"));
-    merge_abort(&r.path).unwrap();
+    resume(&r.path, Step::Abort).unwrap();
     assert_eq!(r.read("a.txt"), "từ main\n");
     assert_eq!(status(&r.path).unwrap().state, None);
 }
@@ -230,4 +230,193 @@ fn stash_pop_conflict_keeps_stash() {
     assert_eq!(stashes(&r.path).unwrap().len(), 1);
     let s = status(&r.path).unwrap();
     assert!(s.files[0].conflict && s.state.is_none());
+}
+
+fn names(r: &Repo) -> Vec<String> {
+    log(&r.path, 0).unwrap().into_iter().map(|c| c.subject).collect()
+}
+
+#[test]
+fn delete_branch_reports_what_is_lost() {
+    let r = Repo::new();
+    r.commit("a.txt", "1", "một");
+    r.git(&["branch", "đã-gộp"]);
+    r.git(&["switch", "-q", "-c", "feat/riêng"]);
+    r.commit("a.txt", "2", "hai");
+    r.commit("a.txt", "3", "ba");
+    r.git(&["switch", "-q", "main"]);
+    assert_eq!(only_on(&r.path, "feat/riêng", false).unwrap(), 2);
+    assert_eq!(only_on(&r.path, "đã-gộp", false).unwrap(), 0);
+    // Có tag giữ lại thì không mất.
+    r.git(&["tag", "giữ", "feat/riêng~1"]);
+    assert_eq!(only_on(&r.path, "feat/riêng", false).unwrap(), 1);
+    delete_branch(&r.path, "feat/riêng").unwrap();
+    assert!(delete_branch(&r.path, "main").is_err());
+    let left: Vec<_> = branches(&r.path).unwrap().into_iter().map(|b| b.name).collect();
+    assert_eq!(left, ["main", "đã-gộp"]);
+}
+
+#[test]
+fn tags_roundtrip() {
+    let r = Repo::new();
+    let first = r.commit("a.txt", "1", "một");
+    let second = r.commit("a.txt", "2", "hai");
+    create_tag(&r.path, "v1", &first, "").unwrap();
+    create_tag(&r.path, "v2", &second, "Bản có chú thích").unwrap();
+    let mut list = tags(&r.path).unwrap();
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    // Tag có chú thích trỏ tới commit, không phải tới chính nó.
+    assert_eq!(list, [Tag { name: "v1".into(), id: first.clone() }, Tag { name: "v2".into(), id: second }]);
+    assert_eq!(r.git(&["cat-file", "-t", "v2"]), "tag");
+    assert!(create_tag(&r.path, "v1", &first, "").unwrap_err().contains("already exists"));
+    assert!(create_tag(&r.path, "-d", &first, "").is_err());
+    assert!(create_tag(&r.path, "có cách", &first, "").is_err());
+    delete_tag(&r.path, "v1").unwrap();
+    assert_eq!(tags(&r.path).unwrap().len(), 1);
+}
+
+#[test]
+fn rebase_clean() {
+    let r = Repo::new();
+    r.commit("a.txt", "1", "một");
+    r.git(&["switch", "-q", "-c", "b"]);
+    r.commit("b.txt", "1", "ở b");
+    r.git(&["switch", "-q", "main"]);
+    r.commit("c.txt", "1", "ở main");
+    r.git(&["switch", "-q", "b"]);
+    rebase(&r.path, "main").unwrap();
+    assert_eq!(names(&r), ["ở b", "ở main", "một"]);
+}
+
+/// Hai commit trên b đều đụng main: đi hết đường tiếp tục, bỏ qua và hủy.
+fn rebasing() -> Repo {
+    let r = Repo::conflict();
+    r.git(&["switch", "-q", "b"]);
+    r.commit("a.txt", "từ b lần 2\n", "sửa ở b lần 2");
+    assert!(rebase(&r.path, "main").unwrap_err().contains("CONFLICT"));
+    r
+}
+
+#[test]
+fn rebase_conflict_continue() {
+    let r = rebasing();
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.state.as_deref(), s.rebasing.as_deref(), s.step, s.branch), (Some("rebase"), Some("b"), Some((1, 2)), None));
+    assert!(resume(&r.path, Step::Continue).is_err(), "còn xung đột thì chưa đi tiếp được");
+    r.write("a.txt", "đã gộp\n");
+    stage(&r.path, &p(&["a.txt"])).unwrap();
+    assert!(resume(&r.path, Step::Continue).unwrap_err().contains("CONFLICT"));
+    assert_eq!(status(&r.path).unwrap().step, Some((2, 2)));
+    r.write("a.txt", "đã gộp lần 2\n");
+    stage(&r.path, &p(&["a.txt"])).unwrap();
+    resume(&r.path, Step::Continue).unwrap();
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.state, s.rebasing, s.branch.as_deref()), (None, None, Some("b")));
+    assert_eq!(names(&r), ["sửa ở b lần 2", "sửa ở b", "sửa ở main", "gốc"]);
+}
+
+#[test]
+fn rebase_skip_and_abort() {
+    let r = rebasing();
+    assert!(resume(&r.path, Step::Skip).unwrap_err().contains("CONFLICT"));
+    resume(&r.path, Step::Skip).unwrap();
+    assert_eq!(names(&r), ["sửa ở main", "gốc"]);
+
+    let r = rebasing();
+    resume(&r.path, Step::Abort).unwrap();
+    assert_eq!(r.read("a.txt"), "từ b lần 2\n");
+    assert_eq!(status(&r.path).unwrap().branch.as_deref(), Some("b"));
+    assert!(resume(&r.path, Step::Abort).unwrap_err().contains("Không còn"));
+}
+
+#[test]
+fn rebase_with_local_changes_refused() {
+    let r = Repo::conflict();
+    r.write("a.txt", "chưa commit\n");
+    assert!(rebase(&r.path, "b").is_err());
+    assert_eq!(r.read("a.txt"), "chưa commit\n");
+    assert_eq!(status(&r.path).unwrap().state, None);
+}
+
+#[test]
+fn cherry_pick_clean_and_conflict() {
+    let r = Repo::conflict();
+    r.git(&["switch", "-q", "b"]);
+    let extra = r.commit("b.txt", "1", "thêm b.txt");
+    r.git(&["switch", "-q", "main"]);
+    cherry_pick(&r.path, &extra).unwrap();
+    assert!(r.exists("b.txt"));
+    let clash = r.git(&["rev-parse", "b~1"]);
+    assert!(cherry_pick(&r.path, &clash).unwrap_err().contains("CONFLICT"));
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.state.as_deref(), s.branch.as_deref()), (Some("cherry-pick"), Some("main")));
+    r.write("a.txt", "đã gộp\n");
+    stage(&r.path, &p(&["a.txt"])).unwrap();
+    resume(&r.path, Step::Continue).unwrap();
+    assert_eq!(log(&r.path, 0).unwrap().iter().find(|c| c.refs.iter().any(|x| x.kind == "head")).unwrap().subject, "sửa ở b");
+}
+
+#[test]
+fn revert_commit_merge_and_conflict() {
+    let r = Repo::new();
+    r.commit("a.txt", "1\n", "một");
+    let second = r.commit("a.txt", "2\n", "hai");
+    revert(&r.path, &second).unwrap();
+    assert_eq!(r.read("a.txt"), "1\n");
+
+    r.git(&["switch", "-q", "-c", "b"]);
+    r.commit("b.txt", "1", "ở b");
+    r.git(&["switch", "-q", "main"]);
+    r.git(&["merge", "-q", "--no-ff", "--no-edit", "b"]);
+    let merged = r.git(&["rev-parse", "HEAD"]);
+    revert(&r.path, &merged).unwrap();
+    assert!(!r.exists("b.txt") && r.exists("a.txt"));
+    // Lấy lại đúng phần nhánh b mang vào.
+    cherry_pick(&r.path, &merged).unwrap();
+    assert!(r.exists("b.txt"));
+
+    r.commit("a.txt", "5\n", "năm");
+    assert!(revert(&r.path, &second).unwrap_err().contains("CONFLICT"));
+    assert_eq!(status(&r.path).unwrap().state.as_deref(), Some("revert"));
+    resume(&r.path, Step::Abort).unwrap();
+    assert_eq!((status(&r.path).unwrap().state, r.read("a.txt").as_str()), (None, "5\n"));
+}
+
+#[test]
+fn stash_files_include_untracked() {
+    let r = Repo::new();
+    r.commit("a.txt", "1\n", "một");
+    r.write("a.txt", "2\n");
+    r.write("mới có dấu.txt", "nội dung mới\n");
+    stash_push(&r.path, "", true).unwrap();
+    let id = stashes(&r.path).unwrap().remove(0).id;
+    let files = stash_files(&r.path, &id).unwrap();
+    assert_eq!(files.iter().map(|f| (f.status, f.path.as_str())).collect::<Vec<_>>(), [('M', "a.txt"), ('?', "mới có dấu.txt")]);
+    assert!(diff_commit(&r.path, &files[0].id, "a.txt").unwrap().text.contains("-1\n+2"));
+    assert!(diff_commit(&r.path, &files[1].id, "mới có dấu.txt").unwrap().text.contains("+nội dung mới"));
+    // Stash không gồm file mới thì không có phần đó.
+    r.write("a.txt", "3\n");
+    stash_push(&r.path, "", false).unwrap();
+    let id = stashes(&r.path).unwrap().remove(0).id;
+    assert_eq!(stash_files(&r.path, &id).unwrap().len(), 1);
+}
+
+/// Commit đã có sẵn nội dung đó thì không còn gì để thêm: Git dừng lại, "bỏ qua" phải thoát ra được.
+#[test]
+fn empty_cherry_pick_can_be_skipped() {
+    let r = Repo::new();
+    r.commit("a.txt", "1\n", "một");
+    let second = r.commit("a.txt", "2\n", "hai");
+    assert!(cherry_pick(&r.path, &second).is_err());
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.state.as_deref(), s.files.len()), (Some("cherry-pick"), 0));
+    resume(&r.path, Step::Skip).unwrap();
+    assert_eq!((status(&r.path).unwrap().state, names(&r).len()), (None, 2));
+
+    revert(&r.path, &second).unwrap();
+    assert!(revert(&r.path, &second).is_err());
+    if status(&r.path).unwrap().state.is_some() {
+        resume(&r.path, Step::Skip).unwrap();
+    }
+    assert_eq!((status(&r.path).unwrap().state, names(&r).len()), (None, 3));
 }

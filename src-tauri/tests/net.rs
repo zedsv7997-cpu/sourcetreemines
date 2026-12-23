@@ -7,7 +7,7 @@ use std::fs;
 fn push_sets_upstream() {
     let r = Repo::with_remote();
     r.commit("a.txt", "1", "một");
-    ops::push(&r.path, &Running::default()).unwrap();
+    ops::push(&r.path, false, &Running::default()).unwrap();
     let s = status(&r.path).unwrap();
     assert_eq!((s.upstream.as_deref(), s.ahead), (Some("origin/main"), 0));
     assert!(last_commit(&r.path).unwrap().pushed);
@@ -20,7 +20,7 @@ fn push_to_empty_remote_with_upstream_config() {
     r.commit("a.txt", "1", "một");
     r.git(&["config", "branch.main.remote", "origin"]);
     r.git(&["config", "branch.main.merge", "refs/heads/main"]);
-    ops::push(&r.path, &Running::default()).unwrap();
+    ops::push(&r.path, false, &Running::default()).unwrap();
     assert!(last_commit(&r.path).unwrap().pushed);
 }
 
@@ -29,33 +29,33 @@ fn push_rejected_then_pull_merges() {
     let r = Repo::with_remote();
     let run = Running::default();
     r.commit("a.txt", "1", "một");
-    ops::push(&r.path, &run).unwrap();
+    ops::push(&r.path, false, &run).unwrap();
     let o = r.other();
     o.commit("b.txt", "1", "người khác");
-    ops::push(&o.path, &run).unwrap();
+    ops::push(&o.path, false, &run).unwrap();
     r.commit("c.txt", "1", "của tôi");
-    assert!(ops::push(&r.path, &run).unwrap_err().contains("rejected"));
+    assert!(ops::push(&r.path, false, &run).unwrap_err().contains("rejected"));
     ops::fetch(&r.path, &run).unwrap();
     assert_eq!(status(&r.path).unwrap().behind, 1);
     ops::pull(&r.path, &run).unwrap();
     assert!(r.exists("b.txt"));
-    ops::push(&r.path, &run).unwrap();
+    ops::push(&r.path, false, &run).unwrap();
 }
 
 #[test]
 fn push_without_remote_or_branch() {
     let r = Repo::new();
     let id = r.commit("a.txt", "1", "một");
-    assert!(ops::push(&r.path, &Running::default()).unwrap_err().contains("chưa có remote"));
+    assert!(ops::push(&r.path, false, &Running::default()).unwrap_err().contains("chưa có remote"));
     r.git(&["switch", "-q", "--detach", &id]);
-    assert!(ops::push(&r.path, &Running::default()).unwrap_err().contains("tách rời"));
+    assert!(ops::push(&r.path, false, &Running::default()).unwrap_err().contains("tách rời"));
 }
 
 #[test]
 fn clone_saves_account() {
     let r = Repo::with_remote();
     r.commit("a.txt", "1", "một");
-    ops::push(&r.path, &Running::default()).unwrap();
+    ops::push(&r.path, false, &Running::default()).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let url = r.path.parent().unwrap().join("r.git");
     let dest = ops::clone(url.to_str().unwrap(), dir.path(), Some("ten-toi"), &Running::default()).unwrap();
@@ -134,4 +134,70 @@ fn repos_corrupt_not_overwritten() {
     fs::write(&file, "{hỏng").unwrap();
     assert!(repos::load(&file).is_err());
     assert_eq!(fs::read_to_string(&file).unwrap(), "{hỏng");
+}
+
+#[test]
+fn force_push_replaces_own_commit() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    r.commit("a.txt", "1", "một");
+    r.commit("a.txt", "2", "sai");
+    ops::push(&r.path, false, &run).unwrap();
+    ops::commit(&r.path, "đúng", true).unwrap();
+    assert!(ops::push(&r.path, false, &run).unwrap_err().contains("rejected"));
+    ops::push(&r.path, true, &run).unwrap();
+    assert_eq!(r.other().git(&["log", "-1", "--format=%s"]), "đúng");
+}
+
+/// Đã fetch nhưng chưa gộp commit của người khác: ghi đè sẽ làm mất nó, nên phải bị từ chối.
+#[test]
+fn force_push_never_drops_others_work() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    r.commit("a.txt", "1", "một");
+    ops::push(&r.path, false, &run).unwrap();
+    let o = r.other();
+    o.commit("b.txt", "1", "của người khác");
+    ops::push(&o.path, false, &run).unwrap();
+    r.commit("c.txt", "1", "của tôi");
+    assert!(ops::push(&r.path, true, &run).is_err(), "chưa fetch");
+    ops::fetch(&r.path, &run).unwrap();
+    assert!(ops::push(&r.path, true, &run).is_err(), "đã fetch, chưa gộp");
+    assert_eq!(r.other().git(&["log", "-1", "--format=%s"]), "của người khác");
+}
+
+#[test]
+fn push_tag_reaches_remote() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    let id = r.commit("a.txt", "1", "một");
+    ops::push(&r.path, false, &run).unwrap();
+    ops::create_tag(&r.path, "v1", &id, "").unwrap();
+    ops::push_tag(&r.path, "v1", &run).unwrap();
+    assert_eq!(tags(&r.other().path).unwrap()[0].name, "v1");
+}
+
+#[test]
+fn delete_remote_branch_here_and_there() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main", "main:feat/x", "main:feat/y"]);
+    let o = r.other();
+    r.git(&["switch", "-q", "-c", "tạm"]);
+    r.commit("a.txt", "2", "chỉ ở feat/x");
+    r.git(&["push", "-q", "origin", "tạm:feat/x"]);
+    r.git(&["switch", "-q", "main"]);
+    r.git(&["branch", "-q", "-D", "tạm"]);
+    assert_eq!(only_on(&r.path, "origin/feat/x", true).unwrap(), 1);
+    assert_eq!(only_on(&r.path, "origin/feat/y", true).unwrap(), 0);
+
+    ops::delete_remote_branch(&r.path, "origin/feat/x", &run).unwrap();
+    let left = |x: &Repo| branches(&x.path).unwrap().into_iter().filter(|b| b.remote).map(|b| b.name).collect::<Vec<_>>();
+    assert_eq!(left(&r), ["origin/feat/y", "origin/main"]);
+    // Bản clone kia vẫn thấy nhánh cũ; xóa lần nữa thì chỉ dọn bản ghi trên máy.
+    assert_eq!(left(&o).len(), 3);
+    ops::delete_remote_branch(&o.path, "origin/feat/x", &run).unwrap();
+    assert_eq!(left(&o), ["origin/feat/y", "origin/main"]);
+    assert!(ops::delete_remote_branch(&r.path, "khác/main", &run).unwrap_err().contains("remote nào"));
 }

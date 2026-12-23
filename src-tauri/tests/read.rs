@@ -87,7 +87,7 @@ fn log_parents_and_refs() {
     r.git(&["switch", "-q", "-c", "nhánh/x"]);
     let second = r.commit("a.txt", "2", "hai");
     let l = log(&r.path, 0).unwrap();
-    assert_eq!((l[0].id.as_str(), &l[0].parents), (second.as_str(), &vec![first]));
+    assert_eq!((l[0].id.as_str(), &l[0].parents), (second.as_str(), &vec![first.clone()]));
     let refs = |i: usize| l[i].refs.iter().map(|x| (x.name.as_str(), x.kind)).collect::<Vec<_>>();
     assert_eq!(refs(0), [("nhánh/x", "head")]);
     let mut on_first = refs(1);
@@ -95,8 +95,8 @@ fn log_parents_and_refs() {
     assert_eq!(on_first, [("main", "branch"), ("origin/main", "remote"), ("v1", "tag")]);
     assert_eq!(log(&r.path, 1).unwrap().len(), 1);
     let b = branches(&r.path).unwrap();
-    assert!(b.contains(&Branch { name: "nhánh/x".into(), remote: false, current: true }));
-    assert!(b.contains(&Branch { name: "origin/main".into(), remote: true, current: false }));
+    assert!(b.contains(&Branch { name: "nhánh/x".into(), id: second, remote: false, current: true }));
+    assert!(b.contains(&Branch { name: "origin/main".into(), id: first, remote: true, current: false }));
 }
 
 #[test]

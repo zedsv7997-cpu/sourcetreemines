@@ -1,6 +1,6 @@
 # Thiết kế: app Git thay SourceTree
 
-Trạng thái: chờ duyệt. Ngày: 2026-12-23.
+Trạng thái: đã duyệt bản đầu. Đợt 2 (cùng ngày) thêm phần Git còn thiếu và vẽ lại giao diện bằng shadcn theo yêu cầu của bạn.
 
 Ký hiệu: **[Bạn chốt]** là điều bạn đã quyết; **[Đề xuất]** là tôi tự chọn, bạn sửa được.
 
@@ -17,22 +17,24 @@ App này là công cụ Git có giao diện, chạy trên Windows, cho một ng�
 
 **Coi là thất bại nếu:** app tự giữ mật khẩu/token, tự có hệ thống đăng nhập riêng, hoặc làm mất thay đổi chưa commit mà không hỏi.
 
-## 3. Phạm vi bản đầu
+## 3. Phạm vi
 
 | Nhóm | Có |
 |---|---|
 | Repo | Thêm thư mục có sẵn, clone từ URL, gỡ khỏi danh sách (không xóa file) |
 | Tài khoản | Chọn tài khoản cho từng repo, thêm tài khoản mới |
-| Thay đổi | Danh sách file, diff, stage/unstage theo file, bỏ thay đổi, commit, amend |
-| Lịch sử | Danh sách commit có sơ đồ nhánh, nhãn nhánh/tag, xem file và diff của từng commit |
-| Nhánh | Tạo, chuyển, merge vào nhánh hiện tại, reset về một commit |
-| Mạng | Fetch, pull, push |
-| Stash | Tạo, xem danh sách, apply, pop, xóa |
-| Xung đột | Hiện file xung đột, mở file, đánh dấu đã xử lý, hủy merge |
+| Thay đổi | Danh sách file, diff, stage/bỏ stage/bỏ thay đổi theo file **và theo từng đoạn**, commit, amend |
+| Lịch sử | Sơ đồ nhánh, nhãn nhánh/tag, file và diff của từng commit, **cherry-pick, revert**, reset về một commit |
+| Nhánh | Tạo, chuyển, merge, **rebase, xóa (trên máy và trên remote), bấm vào nhánh để nhảy tới commit của nó** |
+| Tag | **Tạo, push, xóa trên máy, bấm để nhảy tới commit** |
+| Mạng | Fetch, pull, push, **force push** |
+| Stash | Tạo, **xem nội dung**, apply, pop, xóa |
+| Đang làm dở | Merge: xử lý xung đột, commit hoặc hủy. **Rebase, cherry-pick, revert: tiếp tục, bỏ qua commit, hủy** |
+| Khung | **Kéo giãn được, app nhớ kích thước** |
 
-Hai mục tôi thêm so với danh sách đã nói trong chat **[Đề xuất]**: *clone* (lỗi tài khoản xảy ra ngay ở bước này) và *xử lý xung đột* (merge/pull sẽ gặp).
+Chữ đậm là phần thêm ở đợt 2. Push tag và xóa tag trên máy là tôi thêm **[Đề xuất]**: tạo tag mà không push hay sửa sai được thì chưa dùng được.
 
-**Chưa làm:** stage từng đoạn/từng dòng, force push, xóa nhánh, tạo tag, rebase, cherry-pick, revert, submodule, LFS, git-flow, Mercurial, pull request, tự fetch định kỳ, tự cập nhật app, macOS/Linux.
+**Chưa làm:** stage từng dòng, rebase tương tác (gộp hay đổi thứ tự commit), submodule, LFS, git-flow, Mercurial, pull request, tự fetch định kỳ, tự cập nhật app, macOS/Linux.
 
 ## 4. Các cách đã cân nhắc
 
@@ -51,25 +53,28 @@ Hai mục tôi thêm so với danh sách đã nói trong chat **[Đề xuất]**
 
 ## 5. Giao diện
 
-Bố cục theo SourceTree để không phải học lại. Chữ tiếng Việt, giữ nguyên thuật ngữ Git (commit, push, stash…) **[Đề xuất]**. Màu sáng/tối theo Windows **[Đề xuất]**.
+Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Chữ tiếng Việt, giữ nguyên thuật ngữ Git. Sáng/tối theo Windows.
+
+**Ý chính [Đề xuất]: lịch sử là bản đồ tàu điện, mỗi nhánh là một tuyến có màu riêng.** Màu tính từ tên nhánh nên không đổi giữa các lần mở; `main` luôn cùng một màu. Màu đó theo nhánh đi khắp app: đường trong sơ đồ, chấm ở thanh bên, nhãn commit, và nút Commit khi đang đứng ở nhánh đó. Phần còn lại giữ màu trung tính; xanh lá/đỏ/vàng chỉ dành cho thêm/xóa/cảnh báo.
+
+- Phông: Overpass và Overpass Mono (gốc là chữ biển chỉ đường, đủ dấu tiếng Việt), đóng gói kèm app.
+- Thanh tiêu đề gộp với thanh công cụ, có nút thu nhỏ/phóng to/đóng.
+- File hiện tên trước, thư mục mờ phía sau.
+- Diff có số dòng, ẩn phần đầu kỹ thuật của Git, mỗi đoạn có nút riêng.
 
 ```
-┌──────────────────────────────────────────────────────────────────────┐
-│ [cua-hang-web ▾]   Fetch  Pull ↓2  Push ↑1  Stash    👤 zedsv7997-cpu │
-├───────────────┬──────────────────────────────────────────────────────┤
-│ THAY ĐỔI (5)  │ ●   main  origin/main  Sửa màn hình chào    10:21    │
-│ LỊCH SỬ       │ ●─╮ Merge nhánh fix-ui                      09:58    │
-│               │ │ ● fix-ui  Đổi màu nút                     09:40    │
-│ NHÁNH         │ ●─╯ Thêm trang cài đặt                      hôm qua  │
-│  ✓ main       ├──────────────────────┬───────────────────────────────┤
-│    fix-ui     │ M app/src/main.tsx   │ @@ -10,3 +10,4 @@             │
-│ REMOTE        │ A app/src/hello.tsx  │ -  const a = 1                │
-│  origin/main  │                      │ +  const a = 2                │
-│ STASH (1)     │                      │ +  const b = 3                │
-└───────────────┴──────────────────────┴───────────────────────────────┘
+┌ cua-hang-game ▾  fix-ui      Fetch  Pull 2  Push 1 ▾  Stash      tai-khoan-github ▾  ─ □ ✕ ┐
+├───────────────┬───────────────────────────┬──────────────────────────────────────────────┤
+│ Thay đổi    3 │ Đã stage 1                │ main.ts  app/src              Stage file      │
+│ Lịch sử       │ ☑ main.ts  app/src      M │ Dòng 10–14          Bỏ đoạn…  Stage đoạn      │
+│ Nhánh       + │ Chưa stage 2              │  10 10   const a = 5                          │
+│ ● fix-ui      │ ☐ ghi chú.md  thư mục   M │  11    − const b = 2                          │
+│ ○ main        │ ☐ [id].ts  app/src      ? │     11 + const b = 3                          │
+│ Remote        ├───────────────────────────┤                                              │
+│ Tag           │ Nội dung commit           │                                              │
+│ Stash         │ ☐ Amend  [Commit vào …]   │                                              │
+└───────────────┴───────────────────────────┴──────────────────────────────────────────────┘
 ```
-
-Màn hình **Thay đổi**: bên trái là "Đã stage" và "Chưa stage", bên phải là diff, dưới cùng là ô nội dung commit, ô chọn Amend và nút Commit.
 
 ## 6. Tài khoản
 
@@ -109,7 +114,11 @@ src-tauri/    Rust
 - **Push:** nhánh chưa có upstream thì tạo cùng tên trên remote. Bị từ chối thì báo cần pull trước.
 - **Amend:** cảnh báo nếu commit cuối đã được push.
 - **Stash:** đặt được tên; có ô chọn gồm cả file chưa được Git theo dõi, mặc định bật.
-- **Hỏi xác nhận, có ghi tên file/nhánh, trước khi:** bỏ thay đổi, reset hard, xóa stash. File chưa được Git theo dõi khi bỏ sẽ bị xóa hẳn, hộp thoại nói rõ điều đó.
+- **Từng đoạn:** nếu file đã đổi so với lúc hiện diff thì báo và không làm gì. Không có nút theo đoạn cho file mới, file đổi tên, file nhị phân, diff bị cắt.
+- **Xóa nhánh:** hộp xác nhận ghi số commit chỉ có trên nhánh đó, tức là sẽ mất.
+- **Force push:** dùng `--force-with-lease --force-if-includes`, nên không ghi đè được commit của người khác mà bạn chưa gộp.
+- **Cherry-pick, revert một commit merge:** tính theo cha thứ nhất, giống phần diff.
+- **Hỏi xác nhận, có ghi tên file/nhánh, trước khi:** bỏ thay đổi, reset hard, xóa stash, xóa nhánh/tag, rebase, force push, hủy thao tác đang dở. File chưa được Git theo dõi khi bỏ sẽ bị xóa hẳn, hộp thoại nói rõ điều đó.
 - **Đang merge dở:** hiện thanh báo với nút "Hủy merge"; xử lý hết xung đột thì commit để kết thúc. Stash pop bị xung đột thì chỉ hiện file xung đột, stash vẫn còn.
 - **Lỗi:** hiện nguyên văn thông báo của Git. Riêng "Repository not found" thì thêm gợi ý đổi tài khoản.
 - **Thao tác mạng:** có nút Hủy.

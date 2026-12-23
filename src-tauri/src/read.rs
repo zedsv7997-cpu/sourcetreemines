@@ -1,6 +1,9 @@
 //! Đọc repo: trạng thái, lịch sử, nhánh, stash, diff. Không thay đổi gì.
 
-use crate::git::{Cmd, git};
+use crate::{
+    git::{Cmd, git},
+    patch,
+};
 use serde::Serialize;
 use std::{fs, path::Path};
 
@@ -8,7 +11,8 @@ const PAGE: usize = 500;
 const DIFF_BYTES: usize = 5 * 1024 * 1024;
 const DIFF_LINES: usize = 5000;
 const LINE_CHARS: usize = 2000;
-const DIFF: [&str; 3] = ["--no-ext-diff", "--no-textconv", "--no-color"];
+/// Cấu hình diff riêng của người dùng (bỏ tiền tố, đổi số dòng ngữ cảnh…) sẽ làm `git apply` không đọc được.
+const DIFF: [&str; 6] = ["--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--src-prefix=a/", "--dst-prefix=b/"];
 
 #[derive(Serialize, Clone, Debug)]
 pub struct FileChange {
@@ -29,8 +33,12 @@ pub struct Status {
     pub ahead: u32,
     pub behind: u32,
     pub files: Vec<FileChange>,
+    /// merge | rebase | cherry-pick | revert đang làm dở
     pub state: Option<String>,
     pub merge_msg: Option<String>,
+    /// Nhánh đang được rebase (lúc này HEAD tách rời nên `branch` rỗng) và bước hiện tại trên tổng số.
+    pub rebasing: Option<String>,
+    pub step: Option<(u32, u32)>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -54,8 +62,15 @@ pub struct Commit {
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Branch {
     pub name: String,
+    pub id: String,
     pub remote: bool,
     pub current: bool,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Tag {
+    pub name: String,
+    pub id: String,
 }
 
 #[derive(Serialize, Debug)]
@@ -71,12 +86,16 @@ pub struct CommitFile {
     pub status: char,
     pub path: String,
     pub orig: Option<String>,
+    /// Commit chứa thay đổi này. Với stash, file chưa được theo dõi nằm ở một commit khác.
+    pub id: String,
 }
 
 #[derive(Serialize, Debug)]
 pub struct DiffText {
     pub text: String,
     pub cut: bool,
+    /// Dấu vân tay từng đoạn "@@" theo thứ tự; rỗng nếu không thao tác được theo đoạn.
+    pub hunks: Vec<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -171,6 +190,14 @@ pub fn status(repo: &Path) -> Result<Status, String> {
         let msg = fs::read(dir.join("MERGE_MSG")).unwrap_or_default();
         let msg = String::from_utf8_lossy(&msg).lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>().join("\n");
         s.merge_msg = Some(msg.trim().to_string());
+        let text = |file: &str| fs::read_to_string(dir.join(file)).ok().map(|t| t.trim().to_string());
+        let number = |file: &str| text(file)?.parse().ok();
+        for (dir, now, end) in [("rebase-merge", "msgnum", "end"), ("rebase-apply", "next", "last")] {
+            if let Some(head) = text(&format!("{dir}/head-name")) {
+                s.rebasing = head.strip_prefix("refs/heads/").map(String::from);
+                s.step = number(&format!("{dir}/{now}")).zip(number(&format!("{dir}/{end}")));
+            }
+        }
     }
     Ok(s)
 }
@@ -220,13 +247,30 @@ pub fn log(repo: &Path, skip: usize) -> Result<Vec<Commit>, String> {
 }
 
 pub fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
-    let out = read(repo).args(["for-each-ref", "--format=%(HEAD)%(refname)", "refs/heads", "refs/remotes"]).ok()?;
+    let out = read(repo).args(["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)", "refs/heads", "refs/remotes"]).ok()?;
     let branch = |line: &str| {
-        let current = line.starts_with('*');
-        let l = label(&line[1..])?;
-        Some(Branch { remote: l.kind == "remote", name: l.name, current })
+        let (id, name) = line[1..].split_once(' ')?;
+        let l = label(name)?;
+        Some(Branch { remote: l.kind == "remote", name: l.name, id: id.into(), current: line.starts_with('*') })
     };
     Ok(out.lines().filter_map(branch).collect())
+}
+
+/// Mới nhất trước. Tag có chú thích thì lấy commit mà nó trỏ tới.
+pub fn tags(repo: &Path) -> Result<Vec<Tag>, String> {
+    let format = "--format=%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname:lstrip=2)";
+    let out = read(repo).args(["for-each-ref", "--sort=-creatordate", format, "refs/tags"]).ok()?;
+    let tag = |line: &str| line.split_once(' ').map(|(id, name)| Tag { name: name.into(), id: id.into() });
+    Ok(out.lines().filter_map(tag).collect())
+}
+
+/// Số commit chỉ có trên nhánh này: xóa nhánh là mất.
+pub fn only_on(repo: &Path, name: &str, remote: bool) -> Result<usize, String> {
+    let (full, group) = if remote { ("refs/remotes/", "--remotes") } else { ("refs/heads/", "--branches") };
+    let others = if remote { "--branches" } else { "--remotes" };
+    let args = [&format!("{full}{name}"), "--not", "HEAD", others, "--tags", &format!("--exclude={name}"), group];
+    let out = read(repo).args(["rev-list", "--count"]).args(args).ok()?;
+    out.trim().parse().map_err(|_| out)
 }
 
 pub fn stashes(repo: &Path) -> Result<Vec<Stash>, String> {
@@ -256,14 +300,25 @@ pub fn commit_files(repo: &Path, id: &str) -> Result<Vec<CommitFile>, String> {
         let status = status.chars().next().unwrap();
         let second = if matches!(status, 'R' | 'C') { fields.next() } else { None };
         files.push(match second {
-            Some(path) => CommitFile { status, path, orig: Some(first) },
-            None => CommitFile { status, path: first, orig: None },
+            Some(path) => CommitFile { status, path, orig: Some(first), id: id.into() },
+            None => CommitFile { status, path: first, orig: None, id: id.into() },
         });
     }
     Ok(files)
 }
 
-fn clip(cmd: Cmd) -> Result<DiffText, String> {
+/// Thay đổi được theo dõi nằm ở chính commit stash; file chưa được theo dõi nằm ở cha thứ ba.
+pub fn stash_files(repo: &Path, id: &str) -> Result<Vec<CommitFile>, String> {
+    let mut files = commit_files(repo, id)?;
+    let untracked = read(repo).args(["rev-parse", "-q", "--verify", &format!("{id}^3")]).run()?;
+    if untracked.code == 0 {
+        let id = String::from_utf8_lossy(&untracked.stdout).trim().to_string();
+        files.extend(commit_files(repo, &id)?.into_iter().map(|f| CommitFile { status: '?', ..f }));
+    }
+    Ok(files)
+}
+
+fn clip(cmd: Cmd, by_hunk: bool) -> Result<DiffText, String> {
     let out = cmd.limit(DIFF_BYTES).run()?;
     // `diff --no-index` trả mã 1 khi có khác biệt; bị cắt thì mã thoát không có nghĩa.
     if !out.cut && out.code > 1 {
@@ -271,9 +326,12 @@ fn clip(cmd: Cmd) -> Result<DiffText, String> {
     }
     let mut cut = out.cut;
     let mut text = String::new();
+    // Số đoạn đã hiện trọn vẹn; đoạn bị cắt dở thì không cho thao tác riêng.
+    let mut whole = usize::MAX;
     for (i, line) in String::from_utf8_lossy(&out.stdout).lines().enumerate() {
         if i == DIFF_LINES {
             cut = true;
+            whole = text.lines().filter(|l| l.starts_with("@@ ")).count().saturating_sub(1);
             break;
         }
         let end = line.char_indices().nth(LINE_CHARS).map(|(at, _)| at);
@@ -281,22 +339,34 @@ fn clip(cmd: Cmd) -> Result<DiffText, String> {
         text.push_str(&line[..end.unwrap_or(line.len())]);
         text.push('\n');
     }
-    Ok(DiffText { text, cut })
+    let hunks = if by_hunk && !out.cut {
+        patch::split(&out.stdout).hunks.iter().take(whole).map(|h| patch::id(h)).collect()
+    } else {
+        Vec::new()
+    };
+    Ok(DiffText { text, cut, hunks })
+}
+
+/// Diff của một file đã được theo dõi, giới hạn như khi hiện lên màn hình.
+pub fn tracked_diff<'a>(repo: &Path, path: &str, staged: bool) -> Cmd<'a> {
+    let cmd = read(repo).args(["--literal-pathspecs", "diff"]).args(DIFF).args(staged.then_some("--cached"));
+    cmd.args(["--", path]).limit(DIFF_BYTES)
 }
 
 pub fn diff_file(repo: &Path, path: &str, staged: bool) -> Result<DiffText, String> {
     let files = status(repo)?.files;
     let Some(file) = files.iter().find(|f| f.path == path) else {
-        return Ok(DiffText { text: String::new(), cut: false });
+        return Ok(DiffText { text: String::new(), cut: false, hunks: Vec::new() });
     };
     let cmd = read(repo).args(["--literal-pathspecs", "diff"]).args(DIFF);
-    clip(if file.untracked {
-        cmd.args(["--no-index", "--", "/dev/null", path])
-    } else if staged {
-        cmd.args(["-M", "--cached", "--"]).args(file.orig.as_deref()).args([path])
-    } else {
-        cmd.args(["--", path])
-    })
+    match &file.orig {
+        _ if file.untracked => clip(cmd.args(["--no-index", "--", "/dev/null", path]), false),
+        Some(orig) if staged => clip(cmd.args(["-M", "--cached", "--", orig, path]), false),
+        _ => {
+            let code = if staged { file.index } else { file.worktree };
+            clip(tracked_diff(repo, path, staged), code == 'M' && !file.conflict)
+        }
+    }
 }
 
 pub fn diff_commit(repo: &Path, id: &str, path: &str) -> Result<DiffText, String> {
@@ -309,6 +379,7 @@ pub fn diff_commit(repo: &Path, id: &str, path: &str) -> Result<DiffText, String
             .args(["--"])
             .args(orig)
             .args([path]),
+        false,
     )
 }
 

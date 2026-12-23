@@ -2,8 +2,8 @@
 
 use crate::{
     accounts,
-    git::{Running, git, git_global},
-    read,
+    git::{CANCELLED, Running, git, git_global},
+    patch, read,
 };
 use serde::Deserialize;
 use std::{
@@ -27,6 +27,22 @@ pub enum StashOp {
     Apply,
     Pop,
     Drop,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum HunkOp {
+    Stage,
+    Unstage,
+    Discard,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Step {
+    Continue,
+    Skip,
+    Abort,
 }
 
 /// Tên nhánh/URL bắt đầu bằng '-' sẽ bị Git hiểu thành tùy chọn.
@@ -81,6 +97,23 @@ pub fn discard(repo: &Path, paths: &[String]) -> Done {
     Ok(())
 }
 
+/// Tính lại diff rồi tìm đúng đoạn người dùng đã thấy; file đã đổi thì dấu vân tay không khớp nữa.
+pub fn hunk(repo: &Path, path: &str, id: &str, op: HunkOp) -> Done {
+    let diff = read::tracked_diff(repo, path, op == HunkOp::Unstage).run()?.stdout;
+    let parts = patch::split(&diff);
+    let hunk = parts.hunks.iter().find(|h| patch::id(h) == id);
+    let reverse = op != HunkOp::Stage;
+    let one = hunk.and_then(|h| parts.only(h, reverse)).ok_or(format!("{path} đã thay đổi. Hãy xem lại rồi thử lại."))?;
+    let mut args = vec!["apply", "--whitespace=nowarn"];
+    if op != HunkOp::Discard {
+        args.push("--cached");
+    }
+    if reverse {
+        args.push("--reverse");
+    }
+    git(repo).args(args).args(["-"]).stdin(one).ok().map(drop)
+}
+
 pub fn commit(repo: &Path, message: &str, amend: bool) -> Done {
     // whitespace: giữ dòng bắt đầu bằng '#' (ví dụ "#12 sửa lỗi").
     let cmd = git(repo).args(["commit", "--cleanup=whitespace", "-F", "-"]).args(amend.then_some("--amend"));
@@ -108,8 +141,53 @@ pub fn merge(repo: &Path, branch: &str) -> Done {
     git(repo).args(["merge", "--no-edit", branch]).ok().map(drop)
 }
 
-pub fn merge_abort(repo: &Path) -> Done {
-    git(repo).args(["merge", "--abort"]).ok().map(drop)
+pub fn rebase(repo: &Path, onto: &str) -> Done {
+    check_name(onto)?;
+    git(repo).args(["rebase", onto]).ok().map(drop)
+}
+
+/// Commit merge thì tính theo cha thứ nhất, giống phần diff.
+fn mainline(repo: &Path, id: &str) -> Result<&'static [&'static str], String> {
+    read::check_id(id)?;
+    let second = git(repo).read_only().args(["rev-parse", "-q", "--verify", &format!("{id}^2")]).run()?;
+    Ok(if second.code == 0 { &["-m", "1"] } else { &[] })
+}
+
+pub fn cherry_pick(repo: &Path, id: &str) -> Done {
+    git(repo).args(["cherry-pick"]).args(mainline(repo, id)?).args([id]).ok().map(drop)
+}
+
+pub fn revert(repo: &Path, id: &str) -> Done {
+    git(repo).args(["revert", "--no-edit"]).args(mainline(repo, id)?).args([id]).ok().map(drop)
+}
+
+/// Tiếp tục, bỏ qua hoặc hủy thao tác đang dở. Tên trạng thái cũng là tên lệnh Git.
+pub fn resume(repo: &Path, step: Step) -> Done {
+    let state = read::status(repo)?.state.ok_or("Không còn thao tác nào đang dở.")?;
+    let step = match step {
+        Step::Continue => "--continue",
+        Step::Skip => "--skip",
+        Step::Abort => "--abort",
+    };
+    git(repo).args([&state, step]).ok().map(drop)
+}
+
+/// Người dùng đã được báo số commit sẽ mất (`read::only_on`), nên xóa thẳng.
+pub fn delete_branch(repo: &Path, name: &str) -> Done {
+    check_name(name)?;
+    git(repo).args(["branch", "-D", name]).ok().map(drop)
+}
+
+pub fn create_tag(repo: &Path, name: &str, id: &str, message: &str) -> Done {
+    check_name(name)?;
+    read::check_id(id)?;
+    let note: &[&str] = if message.is_empty() { &[] } else { &["-a", "-m", message] };
+    git(repo).args(["tag"]).args(note).args([name, id]).ok().map(drop)
+}
+
+pub fn delete_tag(repo: &Path, name: &str) -> Done {
+    check_name(name)?;
+    git(repo).args(["tag", "-d", name]).ok().map(drop)
 }
 
 pub fn reset(repo: &Path, id: &str, mode: ResetMode) -> Done {
@@ -154,15 +232,44 @@ pub fn pull(repo: &Path, r: &Running) -> Done {
     git(repo).args(["pull", "--no-edit"]).running(r).ok().map(drop)
 }
 
-pub fn push(repo: &Path, r: &Running) -> Done {
+/// Remote để đẩy lên khi nhánh chưa gắn với remote nào.
+fn default_remote(repo: &Path) -> Result<String, String> {
+    let remotes = git(repo).read_only().args(["remote"]).ok()?;
+    let remote = remotes.lines().find(|n| *n == "origin").or(remotes.lines().next());
+    remote.map(String::from).ok_or("Repo chưa có remote nào.".into())
+}
+
+pub fn push(repo: &Path, force: bool, r: &Running) -> Done {
     let status = read::status(repo)?;
     let branch = status.branch.ok_or("HEAD đang tách rời, hãy chuyển sang một nhánh trước khi push.")?;
-    if status.upstream.is_some() {
-        return git(repo).args(["push"]).running(r).ok().map(drop);
+    let mut args = vec!["push".to_string()];
+    if force {
+        // Chỉ ghi đè những commit mà nhánh này đã từng có, không đụng commit người khác vừa đẩy lên.
+        args.extend(["--force-with-lease".into(), "--force-if-includes".into()]);
     }
-    let remotes = git(repo).args(["remote"]).ok()?;
-    let remote = remotes.lines().find(|n| *n == "origin").or(remotes.lines().next()).ok_or("Repo chưa có remote nào.")?;
-    git(repo).args(["push", "-u", remote, &branch]).running(r).ok().map(drop)
+    if status.upstream.is_none() {
+        args.extend(["-u".into(), default_remote(repo)?, branch]);
+    }
+    git(repo).args(args).running(r).ok().map(drop)
+}
+
+pub fn push_tag(repo: &Path, name: &str, r: &Running) -> Done {
+    check_name(name)?;
+    git(repo).args(["push", &default_remote(repo)?, &format!("refs/tags/{name}")]).running(r).ok().map(drop)
+}
+
+/// `name` có cả tên remote, ví dụ "origin/fix-ui".
+pub fn delete_remote_branch(repo: &Path, name: &str, r: &Running) -> Done {
+    let remotes = git(repo).read_only().args(["remote"]).ok()?;
+    let split = remotes.lines().filter_map(|remote| Some((remote, name.strip_prefix(remote)?.strip_prefix('/')?)));
+    let (remote, branch) = split.max_by_key(|(remote, _)| remote.len()).ok_or(format!("Không rõ {name} thuộc remote nào."))?;
+    match git(repo).args(["push", remote, "--delete", &format!("refs/heads/{branch}")]).running(r).ok() {
+        // Người khác đã xóa trước: chỉ còn dọn bản ghi trên máy.
+        Err(e) if e != CANCELLED && e.contains("remote ref does not exist") => {
+            git(repo).args(["branch", "-dr", name]).ok().map(drop)
+        }
+        result => result.map(drop),
+    }
 }
 
 pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Result<PathBuf, String> {

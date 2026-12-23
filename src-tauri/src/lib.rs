@@ -1,13 +1,14 @@
 pub mod accounts;
 pub mod git;
 pub mod ops;
+pub mod patch;
 pub mod read;
 pub mod repos;
 
 use accounts::Account;
 use git::Running;
-use ops::{ResetMode, StashOp};
-use read::{Branch, Commit, CommitFile, DiffText, LastCommit, Stash, Status};
+use ops::{HunkOp, ResetMode, StashOp, Step};
+use read::{Branch, Commit, CommitFile, DiffText, LastCommit, Stash, Status, Tag};
 use repos::Repos;
 use std::{
     path::{Path, PathBuf},
@@ -85,6 +86,16 @@ fn branches(repo: PathBuf) -> Res<Vec<Branch>> {
 }
 
 #[tauri::command(async)]
+fn tags(repo: PathBuf) -> Res<Vec<Tag>> {
+    read::tags(&repo)
+}
+
+#[tauri::command(async)]
+fn only_on(repo: PathBuf, name: String, remote: bool) -> Res<usize> {
+    read::only_on(&repo, &name, remote)
+}
+
+#[tauri::command(async)]
 fn stashes(repo: PathBuf) -> Res<Vec<Stash>> {
     read::stashes(&repo)
 }
@@ -92,6 +103,11 @@ fn stashes(repo: PathBuf) -> Res<Vec<Stash>> {
 #[tauri::command(async)]
 fn commit_files(repo: PathBuf, id: String) -> Res<Vec<CommitFile>> {
     read::commit_files(&repo, &id)
+}
+
+#[tauri::command(async)]
+fn stash_files(repo: PathBuf, id: String) -> Res<Vec<CommitFile>> {
+    read::stash_files(&repo, &id)
 }
 
 #[tauri::command(async)]
@@ -127,6 +143,11 @@ fn discard(app: State<App>, repo: PathBuf, paths: Vec<String>) -> Res<()> {
 }
 
 #[tauri::command(async)]
+fn hunk(app: State<App>, repo: PathBuf, path: String, id: String, op: HunkOp) -> Res<()> {
+    app.write(|_| ops::hunk(&repo, &path, &id, op))
+}
+
+#[tauri::command(async)]
 fn commit(app: State<App>, repo: PathBuf, message: String, amend: bool) -> Res<()> {
     app.write(|_| ops::commit(&repo, &message, amend))
 }
@@ -147,8 +168,38 @@ fn merge(app: State<App>, repo: PathBuf, branch: String) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn merge_abort(app: State<App>, repo: PathBuf) -> Res<()> {
-    app.write(|_| ops::merge_abort(&repo))
+fn rebase(app: State<App>, repo: PathBuf, onto: String) -> Res<()> {
+    app.write(|_| ops::rebase(&repo, &onto))
+}
+
+#[tauri::command(async)]
+fn cherry_pick(app: State<App>, repo: PathBuf, id: String) -> Res<()> {
+    app.write(|_| ops::cherry_pick(&repo, &id))
+}
+
+#[tauri::command(async)]
+fn revert(app: State<App>, repo: PathBuf, id: String) -> Res<()> {
+    app.write(|_| ops::revert(&repo, &id))
+}
+
+#[tauri::command(async)]
+fn resume(app: State<App>, repo: PathBuf, step: Step) -> Res<()> {
+    app.write(|_| ops::resume(&repo, step))
+}
+
+#[tauri::command(async)]
+fn delete_branch(app: State<App>, repo: PathBuf, name: String) -> Res<()> {
+    app.write(|_| ops::delete_branch(&repo, &name))
+}
+
+#[tauri::command(async)]
+fn create_tag(app: State<App>, repo: PathBuf, name: String, id: String, message: String) -> Res<()> {
+    app.write(|_| ops::create_tag(&repo, &name, &id, &message))
+}
+
+#[tauri::command(async)]
+fn delete_tag(app: State<App>, repo: PathBuf, name: String) -> Res<()> {
+    app.write(|_| ops::delete_tag(&repo, &name))
 }
 
 #[tauri::command(async)]
@@ -193,8 +244,18 @@ fn pull(app: State<App>, repo: PathBuf) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn push(app: State<App>, repo: PathBuf) -> Res<()> {
-    app.write(|r| ops::push(&repo, r))
+fn push(app: State<App>, repo: PathBuf, force: bool) -> Res<()> {
+    app.write(|r| ops::push(&repo, force, r))
+}
+
+#[tauri::command(async)]
+fn push_tag(app: State<App>, repo: PathBuf, name: String) -> Res<()> {
+    app.write(|r| ops::push_tag(&repo, &name, r))
+}
+
+#[tauri::command(async)]
+fn delete_remote_branch(app: State<App>, repo: PathBuf, name: String) -> Res<()> {
+    app.write(|r| ops::delete_remote_branch(&repo, &name, r))
 }
 
 #[tauri::command(async)]
@@ -249,7 +310,10 @@ pub fn run() {
             status,
             log,
             branches,
+            tags,
+            only_on,
             stashes,
+            stash_files,
             commit_files,
             diff_file,
             diff_commit,
@@ -257,18 +321,27 @@ pub fn run() {
             stage,
             unstage,
             discard,
+            hunk,
             commit,
             create_branch,
             checkout,
+            delete_branch,
             merge,
-            merge_abort,
+            rebase,
+            cherry_pick,
+            revert,
+            resume,
             reset,
+            create_tag,
+            delete_tag,
             stash_push,
             stash_op,
             edit_conflict,
             fetch,
             pull,
             push,
+            push_tag,
+            delete_remote_branch,
             clone_repo,
             account,
             list_accounts,
