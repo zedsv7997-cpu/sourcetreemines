@@ -1,0 +1,163 @@
+//! Chạy git.exe trên máy, không hiện cửa sổ console.
+
+use std::{
+    io::{Read, Write},
+    os::windows::process::CommandExt,
+    path::Path,
+    process::{Command, Stdio},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Giao diện nhận ra hai chuỗi này để hiện màn hình riêng / bỏ qua.
+pub const GIT_NOT_FOUND: &str = "GIT_NOT_FOUND";
+pub const CANCELLED: &str = "CANCELLED";
+
+/// Thao tác mạng đang chạy, để nút Hủy dừng được.
+#[derive(Default)]
+pub struct Running {
+    pid: Mutex<Option<u32>>,
+    cancelled: AtomicBool,
+}
+
+impl Running {
+    /// Giết cả cây tiến trình: git gọi tiếp git-remote-https và trình đăng nhập.
+    pub fn cancel(&self) {
+        if let Some(pid) = *self.pid.lock().unwrap() {
+            self.cancelled.store(true, Ordering::SeqCst);
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+pub struct Out {
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+    /// Kết quả dài hơn giới hạn nên đã bị cắt.
+    pub cut: bool,
+}
+
+pub struct Cmd<'a> {
+    cmd: Command,
+    stdin: Option<Vec<u8>>,
+    limit: usize,
+    running: Option<&'a Running>,
+}
+
+/// Git không gắn với repo nào (clone, danh sách tài khoản).
+pub fn git_global<'a>() -> Cmd<'a> {
+    let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.quotepath=off"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_EDITOR", ":")
+        .creation_flags(CREATE_NO_WINDOW);
+    Cmd { cmd, stdin: None, limit: usize::MAX, running: None }
+}
+
+pub fn git<'a>(repo: &Path) -> Cmd<'a> {
+    let mut c = git_global();
+    c.cmd.arg("-C").arg(repo);
+    c
+}
+
+impl<'a> Cmd<'a> {
+    pub fn args<S: AsRef<std::ffi::OsStr>>(mut self, args: impl IntoIterator<Item = S>) -> Self {
+        self.cmd.args(args);
+        self
+    }
+
+    pub fn env(mut self, key: &str, value: &str) -> Self {
+        self.cmd.env(key, value);
+        self
+    }
+
+    /// Lệnh chỉ đọc: không giành khóa index với Git ở terminal.
+    pub fn read_only(self) -> Self {
+        self.env("GIT_OPTIONAL_LOCKS", "0")
+    }
+
+    pub fn stdin(mut self, data: Vec<u8>) -> Self {
+        self.stdin = Some(data);
+        self
+    }
+
+    pub fn limit(mut self, bytes: usize) -> Self {
+        self.limit = bytes;
+        self
+    }
+
+    pub fn running(mut self, r: &'a Running) -> Self {
+        self.running = Some(r);
+        self
+    }
+
+    pub fn run(mut self) -> Result<Out, String> {
+        let stdin = if self.stdin.is_some() { Stdio::piped() } else { Stdio::null() };
+        let spawned = self.cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        let mut child = spawned.map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => GIT_NOT_FOUND.to_string(),
+            _ => e.to_string(),
+        })?;
+        if let Some(r) = self.running {
+            r.cancelled.store(false, Ordering::SeqCst);
+            *r.pid.lock().unwrap() = Some(child.id());
+        }
+
+        let input = self.stdin.take().zip(child.stdin.take());
+        let mut stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let (out, err, cut) = thread::scope(|s| {
+            if let Some((data, mut pipe)) = input {
+                s.spawn(move || pipe.write_all(&data));
+            }
+            let err = s.spawn(move || {
+                let mut buf = Vec::new();
+                let _ = stderr.read_to_end(&mut buf);
+                buf
+            });
+            let mut buf = Vec::new();
+            let _ = stdout.by_ref().take(self.limit as u64).read_to_end(&mut buf);
+            let cut = buf.len() == self.limit && matches!(stdout.read(&mut [0]), Ok(1));
+            if cut {
+                let _ = child.kill();
+            }
+            (buf, err.join().unwrap(), cut)
+        });
+
+        let status = child.wait();
+        if let Some(r) = self.running {
+            *r.pid.lock().unwrap() = None;
+            if r.cancelled.load(Ordering::SeqCst) {
+                return Err(CANCELLED.into());
+            }
+        }
+        Ok(Out {
+            code: status.map_err(|e| e.to_string())?.code().unwrap_or(-1),
+            stdout: out,
+            stderr: String::from_utf8_lossy(&err).trim().to_string(),
+            cut,
+        })
+    }
+
+    /// Mã thoát khác 0 thì trả nguyên văn thông báo của Git.
+    pub fn ok(self) -> Result<String, String> {
+        let out = self.run()?;
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        if out.code == 0 {
+            return Ok(stdout);
+        }
+        let msg = format!("{}\n{}", out.stderr, stdout.trim()).trim().to_string();
+        Err(if msg.is_empty() { format!("Git thoát với mã {}", out.code) } else { msg })
+    }
+}

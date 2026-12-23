@@ -1,0 +1,137 @@
+mod common;
+use common::Repo;
+use sourcetreemine_lib::{accounts::*, git::Running, ops, read::*, repos};
+use std::fs;
+
+#[test]
+fn push_sets_upstream() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    ops::push(&r.path, &Running::default()).unwrap();
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.upstream.as_deref(), s.ahead), (Some("origin/main"), 0));
+    assert!(last_commit(&r.path).unwrap().pushed);
+}
+
+/// Trạng thái của chính repo sourcetreemine lúc mới tạo: có upstream trong cấu hình nhưng remote còn trống.
+#[test]
+fn push_to_empty_remote_with_upstream_config() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    r.git(&["config", "branch.main.remote", "origin"]);
+    r.git(&["config", "branch.main.merge", "refs/heads/main"]);
+    ops::push(&r.path, &Running::default()).unwrap();
+    assert!(last_commit(&r.path).unwrap().pushed);
+}
+
+#[test]
+fn push_rejected_then_pull_merges() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    r.commit("a.txt", "1", "một");
+    ops::push(&r.path, &run).unwrap();
+    let o = r.other();
+    o.commit("b.txt", "1", "người khác");
+    ops::push(&o.path, &run).unwrap();
+    r.commit("c.txt", "1", "của tôi");
+    assert!(ops::push(&r.path, &run).unwrap_err().contains("rejected"));
+    ops::fetch(&r.path, &run).unwrap();
+    assert_eq!(status(&r.path).unwrap().behind, 1);
+    ops::pull(&r.path, &run).unwrap();
+    assert!(r.exists("b.txt"));
+    ops::push(&r.path, &run).unwrap();
+}
+
+#[test]
+fn push_without_remote_or_branch() {
+    let r = Repo::new();
+    let id = r.commit("a.txt", "1", "một");
+    assert!(ops::push(&r.path, &Running::default()).unwrap_err().contains("chưa có remote"));
+    r.git(&["switch", "-q", "--detach", &id]);
+    assert!(ops::push(&r.path, &Running::default()).unwrap_err().contains("tách rời"));
+}
+
+#[test]
+fn clone_saves_account() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    ops::push(&r.path, &Running::default()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let url = r.path.parent().unwrap().join("r.git");
+    let dest = ops::clone(url.to_str().unwrap(), dir.path(), Some("ten-toi"), &Running::default()).unwrap();
+    assert_eq!(dest, dir.path().join("r"));
+    assert!(dest.join("a.txt").exists());
+    let saved = sourcetreemine_lib::git::git(&dest).args(["config", "--local", "--get", KEY]).ok().unwrap();
+    assert_eq!(saved.trim(), "ten-toi");
+}
+
+#[test]
+fn clone_bad_input_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = Running::default();
+    assert!(ops::clone("--upload-pack=x", dir.path(), None, &run).is_err());
+    assert!(ops::clone("https://github.com/a/..", dir.path(), None, &run).is_err());
+    assert!(ops::clone("https://github.com/a/b", dir.path(), Some("x y"), &run).is_err());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+fn account_of(url: &str) -> Account {
+    let r = Repo::new();
+    r.git(&["remote", "add", "origin", url]);
+    account(&r.path).unwrap()
+}
+
+#[test]
+fn account_needed_only_for_github_https() {
+    assert!(account_of("https://github.com/a/b.git").needed);
+    assert!(account_of("https://GitHub.com/a/b").needed);
+    assert!(!account_of("git@github.com:a/b.git").needed);
+    assert!(!account_of("https://bitbucket.org/a/b.git").needed);
+    assert!(!account_of("https://github.com.evil.example/a/b").needed);
+    assert!(!account(&Repo::new().path).unwrap().needed);
+}
+
+#[test]
+fn account_from_url_userinfo() {
+    assert_eq!(account_of("https://ten-toi@github.com/a/b.git").username.as_deref(), Some("ten-toi"));
+    let token = format!("ghp_{}", "a".repeat(36));
+    assert_eq!(account_of(&format!("https://{token}@github.com/a/b.git")).username.as_deref(), Some("(ghi trong URL)"));
+}
+
+#[test]
+fn account_from_config() {
+    let r = Repo::new();
+    r.git(&["remote", "add", "origin", "https://github.com/a/b.git"]);
+    assert_eq!(account(&r.path).unwrap(), Account { needed: true, username: None });
+    r.git(&["config", KEY, "ten-toi"]);
+    assert_eq!(account(&r.path).unwrap().username.as_deref(), Some("ten-toi"));
+}
+
+#[test]
+fn hint_cases() {
+    assert!(hint("remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found"));
+    assert!(hint(
+        "remote: Permission to a/b.git denied to c.\nfatal: unable to access '...': The requested URL returned error: 403"
+    ));
+    assert!(!hint("! [rejected] main -> main (fetch first)"));
+    assert!(!hint("fatal: unable to access '...': Could not resolve host: github.com"));
+}
+
+#[test]
+fn repos_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sub/repos.json");
+    assert_eq!(repos::load(&file).unwrap(), repos::Repos::default());
+    let list = repos::Repos { repos: vec!["C:/dự án".into()], last: Some("C:/dự án".into()) };
+    repos::save(&file, &list).unwrap();
+    assert_eq!(repos::load(&file).unwrap(), list);
+}
+
+#[test]
+fn repos_corrupt_not_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("repos.json");
+    fs::write(&file, "{hỏng").unwrap();
+    assert!(repos::load(&file).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{hỏng");
+}

@@ -1,0 +1,181 @@
+mod common;
+use common::Repo;
+use sourcetreemine_lib::read::*;
+
+#[test]
+fn unborn_repo() {
+    let r = Repo::new();
+    r.write("a.txt", "x");
+    assert!(log(&r.path, 0).unwrap().is_empty());
+    assert!(branches(&r.path).unwrap().is_empty());
+    assert!(stashes(&r.path).unwrap().is_empty());
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.branch.as_deref(), s.oid), (Some("main"), None));
+    assert!(s.files[0].untracked);
+}
+
+#[test]
+fn vietnamese_names() {
+    let r = Repo::new();
+    r.commit("thư mục/tệp có dấu.txt", "một\n", "đầu tiên");
+    r.write("thư mục/tệp có dấu.txt", "hai\n");
+    assert_eq!(status(&r.path).unwrap().files[0].path, "thư mục/tệp có dấu.txt");
+    let c = &log(&r.path, 0).unwrap()[0];
+    assert_eq!((c.subject.as_str(), c.author.as_str()), ("đầu tiên", "Người Thử"));
+    assert_eq!(commit_files(&r.path, &c.id).unwrap()[0].path, "thư mục/tệp có dấu.txt");
+    assert!(diff_file(&r.path, "thư mục/tệp có dấu.txt", false).unwrap().text.contains("-một\n+hai"));
+}
+
+#[test]
+fn rename_has_orig() {
+    let r = Repo::new();
+    r.commit("cũ.txt", "1\n2\n3\n4\n", "a");
+    r.git(&["mv", "cũ.txt", "mới.txt"]);
+    let f = status(&r.path).unwrap().files.remove(0);
+    assert_eq!((f.path.as_str(), f.orig.as_deref(), f.index), ("mới.txt", Some("cũ.txt"), 'R'));
+    assert!(diff_file(&r.path, "mới.txt", true).unwrap().text.contains("rename from"));
+    r.git(&["commit", "-q", "-m", "đổi tên"]);
+    let id = r.git(&["rev-parse", "HEAD"]);
+    let f = commit_files(&r.path, &id).unwrap().remove(0);
+    assert_eq!((f.status, f.path.as_str(), f.orig.as_deref()), ('R', "mới.txt", Some("cũ.txt")));
+    assert!(diff_commit(&r.path, &id, "mới.txt").unwrap().text.contains("rename from"));
+}
+
+#[test]
+fn ahead_behind() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    let o = r.other();
+    o.commit("b.txt", "1", "người khác");
+    o.git(&["push", "-q"]);
+    r.commit("c.txt", "1", "của tôi");
+    r.commit("c.txt", "2", "của tôi 2");
+    r.git(&["fetch", "-q"]);
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.upstream.as_deref(), s.ahead, s.behind), (Some("origin/main"), 2, 1));
+}
+
+#[test]
+fn upstream_gone() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    r.git(&["config", "branch.main.remote", "origin"]);
+    r.git(&["config", "branch.main.merge", "refs/heads/main"]);
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.upstream.as_deref(), s.ahead, s.behind), (Some("origin/main"), 0, 0));
+}
+
+#[test]
+fn conflict_state() {
+    let r = Repo::conflict();
+    assert!(sourcetreemine_lib::git::git(&r.path).args(["merge", "b"]).ok().is_err());
+    let s = status(&r.path).unwrap();
+    assert_eq!(s.state.as_deref(), Some("merge"));
+    assert!(s.files[0].conflict);
+    assert_eq!(s.files[0].path, "a.txt");
+    assert_eq!(s.merge_msg.as_deref(), Some("Merge branch 'b'"));
+    assert!(diff_file(&r.path, "a.txt", false).unwrap().text.contains("<<<<<<<"));
+}
+
+#[test]
+fn log_parents_and_refs() {
+    let r = Repo::with_remote();
+    let first = r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    r.git(&["tag", "v1"]);
+    r.git(&["switch", "-q", "-c", "nhánh/x"]);
+    let second = r.commit("a.txt", "2", "hai");
+    let l = log(&r.path, 0).unwrap();
+    assert_eq!((l[0].id.as_str(), &l[0].parents), (second.as_str(), &vec![first]));
+    let refs = |i: usize| l[i].refs.iter().map(|x| (x.name.as_str(), x.kind)).collect::<Vec<_>>();
+    assert_eq!(refs(0), [("nhánh/x", "head")]);
+    let mut on_first = refs(1);
+    on_first.sort();
+    assert_eq!(on_first, [("main", "branch"), ("origin/main", "remote"), ("v1", "tag")]);
+    assert_eq!(log(&r.path, 1).unwrap().len(), 1);
+    let b = branches(&r.path).unwrap();
+    assert!(b.contains(&Branch { name: "nhánh/x".into(), remote: false, current: true }));
+    assert!(b.contains(&Branch { name: "origin/main".into(), remote: true, current: false }));
+}
+
+#[test]
+fn log_skips_stash() {
+    let r = Repo::new();
+    r.commit("a.txt", "1", "một");
+    r.write("a.txt", "2");
+    r.git(&["stash", "push", "-q", "-m", "tạm cất"]);
+    assert_eq!(log(&r.path, 0).unwrap().len(), 1);
+    let s = stashes(&r.path).unwrap();
+    assert_eq!((s.len(), s[0].index, s[0].message.as_str()), (1, 0, "On main: tạm cất"));
+}
+
+#[test]
+fn merge_diff_uses_first_parent() {
+    let r = Repo::new();
+    r.commit("a.txt", "1", "một");
+    r.git(&["switch", "-q", "-c", "b"]);
+    r.commit("b.txt", "từ b\n", "ở b");
+    r.git(&["switch", "-q", "main"]);
+    r.commit("c.txt", "từ main\n", "ở main");
+    r.git(&["merge", "-q", "--no-edit", "b"]);
+    let id = r.git(&["rev-parse", "HEAD"]);
+    let files = commit_files(&r.path, &id).unwrap();
+    assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["b.txt"]);
+    assert!(diff_commit(&r.path, &id, "b.txt").unwrap().text.contains("+từ b"));
+}
+
+#[test]
+fn root_commit_diff() {
+    let r = Repo::new();
+    let id = r.commit("a.txt", "đầu\n", "một");
+    assert_eq!(commit_files(&r.path, &id).unwrap()[0].status, 'A');
+    assert!(diff_commit(&r.path, &id, "a.txt").unwrap().text.contains("+đầu"));
+    assert!(diff_commit(&r.path, "--output=x", "a.txt").is_err());
+}
+
+#[test]
+fn untracked_diff() {
+    let r = Repo::new();
+    r.write("[id] mới.txt", "nội dung\n");
+    assert!(diff_file(&r.path, "[id] mới.txt", false).unwrap().text.contains("+nội dung"));
+}
+
+#[test]
+fn binary_diff() {
+    let r = Repo::new();
+    r.write("a.bin", "a\0b");
+    assert!(diff_file(&r.path, "a.bin", false).unwrap().text.contains("Binary files"));
+}
+
+#[test]
+fn long_diff_cut() {
+    let r = Repo::new();
+    r.write("a.txt", &"x\n".repeat(20_000));
+    let d = diff_file(&r.path, "a.txt", false).unwrap();
+    assert!(d.cut);
+    assert_eq!(d.text.lines().count(), 5000);
+    r.write("b.txt", &"0123456789\n".repeat(1_000_000));
+    assert!(diff_file(&r.path, "b.txt", false).unwrap().cut);
+}
+
+#[test]
+fn long_line_cut() {
+    let r = Repo::new();
+    r.write("a.txt", &"ệ".repeat(3_000_000));
+    let d = diff_file(&r.path, "a.txt", false).unwrap();
+    assert!(d.cut);
+    assert!(d.text.lines().all(|l| l.chars().count() <= 2000));
+}
+
+#[test]
+fn last_commit_pushed() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một\n\nthân bài");
+    assert!(!last_commit(&r.path).unwrap().pushed);
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    let l = last_commit(&r.path).unwrap();
+    assert!(l.pushed);
+    assert_eq!(l.message, "một\n\nthân bài");
+    assert_eq!(log(&r.path, 0).unwrap()[0].body, "thân bài");
+}

@@ -1,0 +1,31 @@
+[package]
+name = "sourcetreemine"
+version = "0.1.0"
+description = "App Git có giao diện, mỗi repo gắn một tài khoản"
+edition = "2024"
+
+[lib]
+name = "sourcetreemine_lib"
+
+[build-dependencies]
+tauri-build = "2.8.0"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = "2.13.0"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

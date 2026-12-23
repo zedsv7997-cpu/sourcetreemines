@@ -1,0 +1,282 @@
+pub mod accounts;
+pub mod git;
+pub mod ops;
+pub mod read;
+pub mod repos;
+
+use accounts::Account;
+use git::Running;
+use ops::{ResetMode, StashOp};
+use read::{Branch, Commit, CommitFile, DiffText, LastCommit, Stash, Status};
+use repos::Repos;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Mutex,
+};
+use tauri::{AppHandle, Manager, State};
+
+type Res<T> = Result<T, String>;
+
+#[derive(Default)]
+struct App {
+    running: Running,
+    busy: Mutex<()>,
+}
+
+impl App {
+    /// Mỗi lúc chỉ một thao tác ghi.
+    fn write<T>(&self, f: impl FnOnce(&Running) -> Res<T>) -> Res<T> {
+        let _guard = self.busy.try_lock().map_err(|_| "Đang có thao tác khác chạy.")?;
+        f(&self.running)
+    }
+}
+
+// ---- danh sách repo
+
+fn repos_file(app: &AppHandle) -> Res<PathBuf> {
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("repos.json"))
+}
+
+#[tauri::command(async)]
+fn repos(app: AppHandle) -> Res<Repos> {
+    repos::load(&repos_file(&app)?)
+}
+
+/// Thêm nếu chưa có, và ghi nhớ là repo mở gần nhất. Trả về thư mục gốc của repo.
+#[tauri::command(async)]
+fn open_repo(app: AppHandle, path: PathBuf) -> Res<String> {
+    let root = git::git(&path).read_only().args(["rev-parse", "--show-toplevel"]).ok()?.trim_end().to_string();
+    let file = repos_file(&app)?;
+    let mut list = repos::load(&file)?;
+    if !list.repos.contains(&root) {
+        list.repos.push(root.clone());
+    }
+    list.last = Some(root.clone());
+    repos::save(&file, &list)?;
+    Ok(root)
+}
+
+#[tauri::command(async)]
+fn remove_repo(app: AppHandle, path: String) -> Res<Repos> {
+    let file = repos_file(&app)?;
+    let mut list = repos::load(&file)?;
+    list.repos.retain(|r| *r != path);
+    list.last = list.last.filter(|l| *l != path);
+    repos::save(&file, &list)?;
+    Ok(list)
+}
+
+// ---- đọc
+
+#[tauri::command(async)]
+fn status(repo: PathBuf) -> Res<Status> {
+    read::status(&repo)
+}
+
+#[tauri::command(async)]
+fn log(repo: PathBuf, skip: usize) -> Res<Vec<Commit>> {
+    read::log(&repo, skip)
+}
+
+#[tauri::command(async)]
+fn branches(repo: PathBuf) -> Res<Vec<Branch>> {
+    read::branches(&repo)
+}
+
+#[tauri::command(async)]
+fn stashes(repo: PathBuf) -> Res<Vec<Stash>> {
+    read::stashes(&repo)
+}
+
+#[tauri::command(async)]
+fn commit_files(repo: PathBuf, id: String) -> Res<Vec<CommitFile>> {
+    read::commit_files(&repo, &id)
+}
+
+#[tauri::command(async)]
+fn diff_file(repo: PathBuf, path: String, staged: bool) -> Res<DiffText> {
+    read::diff_file(&repo, &path, staged)
+}
+
+#[tauri::command(async)]
+fn diff_commit(repo: PathBuf, id: String, path: String) -> Res<DiffText> {
+    read::diff_commit(&repo, &id, &path)
+}
+
+#[tauri::command(async)]
+fn last_commit(repo: PathBuf) -> Res<LastCommit> {
+    read::last_commit(&repo)
+}
+
+// ---- thao tác trên máy
+
+#[tauri::command(async)]
+fn stage(app: State<App>, repo: PathBuf, paths: Vec<String>) -> Res<()> {
+    app.write(|_| ops::stage(&repo, &paths))
+}
+
+#[tauri::command(async)]
+fn unstage(app: State<App>, repo: PathBuf, paths: Vec<String>) -> Res<()> {
+    app.write(|_| ops::unstage(&repo, &paths))
+}
+
+#[tauri::command(async)]
+fn discard(app: State<App>, repo: PathBuf, paths: Vec<String>) -> Res<()> {
+    app.write(|_| ops::discard(&repo, &paths))
+}
+
+#[tauri::command(async)]
+fn commit(app: State<App>, repo: PathBuf, message: String, amend: bool) -> Res<()> {
+    app.write(|_| ops::commit(&repo, &message, amend))
+}
+
+#[tauri::command(async)]
+fn create_branch(app: State<App>, repo: PathBuf, name: String, start: String) -> Res<()> {
+    app.write(|_| ops::create_branch(&repo, &name, &start))
+}
+
+#[tauri::command(async)]
+fn checkout(app: State<App>, repo: PathBuf, name: String, remote: bool) -> Res<()> {
+    app.write(|_| ops::checkout(&repo, &name, remote))
+}
+
+#[tauri::command(async)]
+fn merge(app: State<App>, repo: PathBuf, branch: String) -> Res<()> {
+    app.write(|_| ops::merge(&repo, &branch))
+}
+
+#[tauri::command(async)]
+fn merge_abort(app: State<App>, repo: PathBuf) -> Res<()> {
+    app.write(|_| ops::merge_abort(&repo))
+}
+
+#[tauri::command(async)]
+fn reset(app: State<App>, repo: PathBuf, id: String, mode: ResetMode) -> Res<()> {
+    app.write(|_| ops::reset(&repo, &id, mode))
+}
+
+#[tauri::command(async)]
+fn stash_push(app: State<App>, repo: PathBuf, message: String, untracked: bool) -> Res<()> {
+    app.write(|_| ops::stash_push(&repo, &message, untracked))
+}
+
+#[tauri::command(async)]
+fn stash_op(app: State<App>, repo: PathBuf, index: usize, id: String, op: StashOp) -> Res<()> {
+    app.write(|_| ops::stash_op(&repo, index, &id, op))
+}
+
+/// Mở bằng trình soạn thảo, không dùng chương trình mặc định: với .js, .bat thì Windows sẽ chạy file.
+#[tauri::command(async)]
+fn edit_conflict(repo: PathBuf, path: String) -> Res<()> {
+    if !read::status(&repo)?.files.iter().any(|f| f.conflict && f.path == path) {
+        return Err(format!("{path} không còn xung đột."));
+    }
+    let code = ["LOCALAPPDATA", "ProgramFiles"].iter().filter_map(std::env::var_os).map(|dir| {
+        let dir = Path::new(&dir);
+        [dir.join("Programs/Microsoft VS Code/Code.exe"), dir.join("Microsoft VS Code/Code.exe")]
+    });
+    let editor = code.flatten().find(|p| p.exists()).unwrap_or("notepad.exe".into());
+    Command::new(editor).arg(repo.join(&path)).spawn().map(drop).map_err(|e| e.to_string())
+}
+
+// ---- mạng và tài khoản
+
+#[tauri::command(async)]
+fn fetch(app: State<App>, repo: PathBuf) -> Res<()> {
+    app.write(|r| ops::fetch(&repo, r))
+}
+
+#[tauri::command(async)]
+fn pull(app: State<App>, repo: PathBuf) -> Res<()> {
+    app.write(|r| ops::pull(&repo, r))
+}
+
+#[tauri::command(async)]
+fn push(app: State<App>, repo: PathBuf) -> Res<()> {
+    app.write(|r| ops::push(&repo, r))
+}
+
+#[tauri::command(async)]
+fn clone_repo(app: State<App>, url: String, parent: PathBuf, account: Option<String>) -> Res<PathBuf> {
+    app.write(|r| ops::clone(&url, &parent, account.as_deref(), r))
+}
+
+#[tauri::command(async)]
+fn account(repo: PathBuf) -> Res<Account> {
+    accounts::account(&repo)
+}
+
+#[tauri::command(async)]
+fn list_accounts() -> Res<Vec<String>> {
+    accounts::accounts()
+}
+
+#[tauri::command(async)]
+fn login(app: State<App>) -> Res<()> {
+    app.write(accounts::login)
+}
+
+#[tauri::command(async)]
+fn set_account(app: State<App>, repo: PathBuf, username: String) -> Res<()> {
+    app.write(|r| accounts::set_account(&repo, &username, r))
+}
+
+#[tauri::command(async)]
+fn account_hint(error: String) -> bool {
+    accounts::hint(&error)
+}
+
+#[tauri::command(async)]
+fn cancel(app: State<App>) {
+    app.running.cancel();
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(App::default())
+        .invoke_handler(tauri::generate_handler![
+            repos,
+            open_repo,
+            remove_repo,
+            status,
+            log,
+            branches,
+            stashes,
+            commit_files,
+            diff_file,
+            diff_commit,
+            last_commit,
+            stage,
+            unstage,
+            discard,
+            commit,
+            create_branch,
+            checkout,
+            merge,
+            merge_abort,
+            reset,
+            stash_push,
+            stash_op,
+            edit_conflict,
+            fetch,
+            pull,
+            push,
+            clone_repo,
+            account,
+            list_accounts,
+            login,
+            set_account,
+            account_hint,
+            cancel
+        ])
+        .run(tauri::generate_context!())
+        .expect("không mở được cửa sổ");
+}
