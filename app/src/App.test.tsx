@@ -163,6 +163,35 @@ test('amend commit đã push có cảnh báo', async () => {
   expect(screen.getByLabelText<HTMLTextAreaElement>('Nội dung bản ghi').value).toBe('cũ')
 })
 
+test('commit cuối đã khác, hoặc đang merge dở, thì thôi amend; chỉ giữ nội dung tự gõ', async () => {
+  const files = [file('x.txt', { index: 'M', worktree: ' ' })]
+  const amend = () => screen.findByRole('checkbox', { name: 'Sửa bản ghi cuối' })
+  const box = () => screen.findByLabelText<HTMLTextAreaElement>('Nội dung bản ghi')
+  const other = { branch: 'b', oid: 'bbbb' }
+  for (const [now, typed, left] of [[other, '', ''], [other, 'đang gõ', 'đang gõ'], [{ state: 'merge', mergeMsg: "Merge branch 'b'" }, '', "Merge branch 'b'"]] as const) {
+    handlers.status = () => status({ files })
+    handlers.last_commit = () => ({ message: 'cuối ở main', pushed: true })
+    render(<App />)
+    fireEvent.click(await amend())
+    await waitFor(async () => expect((await box()).value).toBe('cuối ở main'))
+    if (typed) fireEvent.change(await box(), { target: { value: typed } })
+    handlers.status = () => status({ files, ...now })
+    fireEvent.focus(window)
+    await waitFor(async () => expect((await amend()).getAttribute('aria-checked')).toBe('false'))
+    expect((await box()).value).toBe(left)
+    if (!left) {
+      handlers.last_commit = () => ({ message: 'cuối ở b', pushed: false })
+      fireEvent.click(await amend())
+      await waitFor(async () => expect((await box()).value).toBe('cuối ở b'))
+      fireEvent.click(await amend())
+    }
+    fireEvent.click(await button(/^Ghi vào/))
+    await waitFor(() => expect(called('commit').at(-1)?.args).toEqual({ repo: 'C:/a', message: left || 'cuối ở b', amend: false }))
+    cleanup()
+    calls = []
+  }
+})
+
 test('đang merge dở: điền sẵn nội dung, còn xung đột thì chưa commit được', async () => {
   handlers.status = () => status({ state: 'merge', mergeMsg: "Merge branch 'b'", files: [file('x.txt', { conflict: true })] })
   render(<App />)
@@ -215,6 +244,35 @@ test('cherry-pick commit đã có sẵn thì chỉ cách bỏ qua, không hiện
   await waitFor(async () => expect((await button('Bỏ qua bản ghi này')).matches(':disabled')).toBe(false))
   fireEvent.click(await button('Bỏ qua bản ghi này'))
   await waitFor(() => expect(called('resume')[0].args.step).toBe('skip'))
+})
+
+test('cherry-pick commit đã có sẵn khi còn file chưa theo dõi: vẫn chỉ cách bỏ qua, không dọa mất file đó', async () => {
+  let state: string | null = null
+  handlers.status = () => status({ state, files: [file('ghi chú.txt', { worktree: '?', untracked: true })] })
+  handlers.branches = () => [branch('main', 'aaaa', { current: true })]
+  handlers.log = () => [commit('bbbb', ['aaaa']), commit('aaaa')]
+  handlers.cherry_pick = () => { state = 'cherry-pick'; throw 'The previous cherry-pick is now empty' }
+  render(<App />)
+  fireEvent.click(await screen.findByText('Lịch sử'))
+  await menu('tiêu đề bbbb', 'Chép vào main')
+  await screen.findByText(/không còn thay đổi nào để thêm/)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect((await button('Tiếp tục')).disabled).toBe(true)
+  await waitFor(async () => expect((await button('Hủy chép…')).matches(':disabled')).toBe(false))
+  fireEvent.click(await button('Hủy chép…'))
+  const box = within(await screen.findByRole('alertdialog'))
+  expect(box.queryByText('ghi chú.txt')).toBeNull()
+  fireEvent.click(box.getByText('Đóng'))
+  fireEvent.click(await button('Bỏ qua bản ghi này'))
+  await waitFor(() => expect(called('resume')[0].args.step).toBe('skip'))
+})
+
+test('đang dở mà không có file nào: việc khác hỏng vẫn phải báo lỗi', async () => {
+  handlers.status = () => status({ branch: null, state: 'rebase', rebasing: 'feat', step: [1, 2] })
+  handlers.push = () => { throw 'DETACHED' }
+  render(<App />)
+  fireEvent.click(await button('Đẩy lên'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Bạn không ở nhánh nào.')
 })
 
 test('merge dừng vì hook thì vẫn phải thấy câu báo của hook', async () => {
@@ -274,7 +332,7 @@ test('bấm nhánh cũ thì tải thêm lịch sử tới khi thấy commit củ
   render(<App />)
   fireEvent.click(await screen.findByText('cũ'))
   await screen.findByText('tiêu đề id1200', { selector: 'p' })
-  expect(called('commit_files').at(-1)!.args.id).toBe('id1200')
+  await waitFor(() => expect(called('commit_files').at(-1)!.args.id).toBe('id1200'))
 }, 20000)
 
 test('bấm stash thì xem được file bên trong, kể cả file chưa theo dõi', async () => {
@@ -337,12 +395,35 @@ test('đổi sang tiếng Anh: cả app đổi theo, nội dung đang gõ vẫn 
   expect((await screen.findByRole('menuitemcheckbox', { name: 'Tiếng Việt' })).getAttribute('aria-checked')).toBe('true')
   fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'English' }))
   await button('Commit to main')
-  await screen.findAllByText('Stage hunk').catch(() => screen.findAllByText('Unstage hunk'))
+  await screen.findAllByText('Unstage hunk')
   expect(screen.getByLabelText<HTMLTextAreaElement>('Commit message').value).toBe('typing')
   expect(document.documentElement.lang).toBe('en')
   expect(localStorage.getItem('lang')).toBe('en')
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
   expect(document.body.innerHTML).not.toMatch(/[À-ỹ]/)
+})
+
+test('không ở nhánh nào: giao diện tiếng Việt không lộ chữ HEAD, (no branch) của Git', async () => {
+  handlers.status = () => status({ branch: null, oid: 'aaaa1111bbbb' })
+  handlers.log = () => [commit('aaaa1111bbbb', [], { refs: [{ name: 'HEAD', kind: 'head' }] })]
+  handlers.stashes = () => [{ index: 0, id: 's0', date: '2026-12-23T08:00:00+07:00', message: 'WIP on (no branch): aaaa111 tiêu đề' }]
+  render(<App />)
+  fireEvent.click(await screen.findByText('Lịch sử'))
+  await screen.findByText('Đang đứng ở đây')
+  screen.getByText('Chưa đặt tên')
+  fireEvent.click(await button('Nhánh mới'))
+  await screen.findByText(/^Bắt đầu từ aaaa111\./)
+  expect(document.body.innerHTML).not.toMatch(/HEAD|no branch/)
+})
+
+test('hộp chọn thư mục của Windows có tiêu đề tiếng Việt', async () => {
+  render(<App />)
+  for (const [item, then] of [['Thêm kho có sẵn…'], ['Sao chép kho về máy…', 'Chọn…']]) {
+    fireEvent.click(await button('a'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+    if (then) fireEvent.click(await button(then))
+  }
+  await waitFor(() => expect(called('plugin:dialog|open').map(c => c.args.options.title)).toEqual(['Chọn thư mục kho', 'Đặt trong thư mục']))
 })
 
 test('kho đã mất thư mục vẫn mở tới được để gỡ khỏi danh sách', async () => {

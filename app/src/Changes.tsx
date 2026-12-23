@@ -9,7 +9,8 @@ import { DiffView, Note } from './DiffView'
 import { t } from './text'
 import { FilePath, Letter, List, Split } from './ui'
 
-export interface Draft { text: string; amend: boolean; pushed: boolean }
+/** `oid` và `message` là của commit đang được amend. */
+export interface Draft { text: string; amend: boolean; pushed: boolean; oid?: string | null; message?: string }
 
 interface Props {
   repo: string
@@ -30,15 +31,17 @@ interface Props {
 function StateBar({ status, conflicts, onStep }: { status: Status; conflicts: number; onStep: (step: Step) => void }) {
   const { state, rebasing, step, files } = status
   const merge = state === 'merge'
-  const next = conflicts ? t.conflictsLeft(conflicts) : merge ? t.mergeReady : files.length ? t.resumeReady : t.nothingToAdd
+  // Chỉ phần đã stage mới vào commit; file chưa theo dõi hay chưa stage không giúp đi tiếp được.
+  const staged = files.some(f => f.index !== ' ')
+  const next = conflicts ? t.conflictsLeft(conflicts) : merge ? t.mergeReady : staged ? t.resumeReady : t.nothingToAdd
   return (
     <div className="flex shrink-0 items-center gap-2 border-b bg-warn-soft px-4 py-2 text-warn">
       <p className="min-w-0 flex-1">
         <b className="font-semibold">{t.inProgress(state!, rebasing, step)}</b> {next}
       </p>
       <Button variant="outline" onClick={() => onStep('abort')}>{t.abort(state!)}</Button>
-      {!merge && <Button variant="outline" onClick={() => onStep('skip')}>{t.skip}{files.length > 0 && '…'}</Button>}
-      {!merge && <Button disabled={conflicts > 0 || !files.length} onClick={() => onStep('continue')}>{t.resume}</Button>}
+      {!merge && <Button variant="outline" onClick={() => onStep('skip')}>{t.skip}{files.some(f => !f.untracked) && '…'}</Button>}
+      {!merge && <Button disabled={conflicts > 0 || !staged} onClick={() => onStep('continue')}>{t.resume}</Button>}
     </div>
   )
 }
@@ -54,7 +57,7 @@ function CommitBox({ status, draft, ready, onDraft, onAmend, onCommit }: Pick<Pr
         onKeyDown={e => { if (e.key === 'Enter' && e.ctrlKey) e.currentTarget.form!.requestSubmit() }} />
       {amend && draft?.pushed && <p className="text-[12px] text-warn">{t.amendPushed}</p>}
       <div className="flex items-center gap-3">
-        <label className="flex items-center gap-2" title={t.amendTitle}>
+        <label className="flex shrink-0 items-center gap-2" title={t.amendTitle}>
           <Checkbox checked={amend} disabled={!status.oid || !!status.state} onCheckedChange={onAmend} />{t.amend}
         </label>
         <Button type="submit" size="lg" className="ml-auto min-w-0 shrink" title="Ctrl+Enter" disabled={!can}>

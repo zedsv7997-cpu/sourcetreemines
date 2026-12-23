@@ -127,10 +127,12 @@ export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void
 
   const resume = (step: Step) => {
     const go = () => run(t.jobs.resume(step, state!), () => api.resume(repo, step))
-    if (step === 'continue' || (step === 'skip' && !status.files.length)) return go()
+    // Bỏ qua hay hủy đều không đụng tới file chưa theo dõi.
+    const files = status.files.filter(f => !f.untracked)
+    if (step === 'continue' || (step === 'skip' && !files.length)) return go()
     const abort = step === 'abort'
     confirm({
-      title: abort ? t.abortTitle(state!) : t.skipTitle, items: status.files.map(f => f.path),
+      title: abort ? t.abortTitle(state!) : t.skipTitle, items: files.map(f => f.path),
       note: abort ? t.abortHelp(state!) : t.skipHelp(state!), action: abort ? t.abortRun(state!) : t.skipRun,
     }, go)
   }

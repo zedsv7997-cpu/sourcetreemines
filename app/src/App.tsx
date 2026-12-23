@@ -160,9 +160,9 @@ export function App() {
     }
     // Dừng giữa chừng thì phần Thay đổi có thanh chỉ cách đi tiếp. Dừng vì xung đột hoặc vì không còn gì
     // để thêm thì thanh đó nói rõ hơn câu của Git.
-    const stopped = data?.status.state && data.status
+    const stopped = data?.status.state
     if (stopped) setView('changes')
-    if (!stopped || (stopped.files.length > 0 && !String(error).includes('CONFLICT'))) fail(error, job.failed)
+    if (!stopped || !/CONFLICT|is now empty/.test(String(error))) fail(error, job.failed)
     return false
   }
   const run: Run = (...args) => work(false, ...args)
@@ -188,7 +188,10 @@ export function App() {
     setJump(n => n + 1)
   }
 
-  const draft = repo ? drafts[repo] : undefined
+  /** Commit cuối đã khác (chuyển nhánh, pull…) hoặc có thao tác đang dở thì thôi amend, chỉ giữ nội dung người dùng tự gõ. */
+  const live = (d: Draft | undefined) => !d?.amend || (d.oid === loaded?.status.oid && !loaded?.status.state) ? d
+    : d.text === d.message ? undefined : { ...d, amend: false }
+  const draft = live(repo ? drafts[repo] : undefined)
   const setDraft = (d: Draft | undefined) => { if (repo) setDrafts(all => ({ ...all, [repo]: d })) }
 
   const setAmend = async (on: boolean) => {
@@ -196,7 +199,10 @@ export function App() {
     if (!on) return setDraft(draft?.text ? { ...draft, amend: false } : undefined)
     try {
       const last = await api.lastCommit(repo)
-      setDrafts(all => ({ ...all, [repo]: { amend: true, pushed: last.pushed, text: all[repo]?.text.trim() ? all[repo].text : last.message } }))
+      setDrafts(all => {
+        const text = live(all[repo])?.text
+        return { ...all, [repo]: { amend: true, oid: loaded?.status.oid, ...last, text: text?.trim() ? text : last.message } }
+      })
     } catch (e) {
       fail(e)
     }
@@ -239,7 +245,7 @@ export function App() {
       <Sidebar view={view === 'stash' && !stash ? 'changes' : view} changes={status.files.length} colors={colors} canBranch={!!status.oid}
         branches={loaded.branches} tags={loaded.tags} stashes={loaded.stashes} stash={stashId}
         onView={setView} onGoto={goto} onCheckout={act.checkout}
-        onNewBranch={() => setDialog({ kind: 'branch', start: status.oid!, from: branch ?? 'HEAD' })}
+        onNewBranch={() => setDialog({ kind: 'branch', start: status.oid!, from: branch ?? status.oid!.slice(0, 7) })}
         onStash={s => { setView('stash'); setStashId(s.id) }}
         onBranchMenu={(e, b) => openMenu(e, act.branchMenu(b))} onTagMenu={(e, t) => openMenu(e, act.tagMenu(t))}
         onStashMenu={(e, s) => openMenu(e, act.stashMenu(s))} />

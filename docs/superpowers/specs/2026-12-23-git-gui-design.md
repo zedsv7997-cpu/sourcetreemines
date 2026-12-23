@@ -124,7 +124,7 @@ src-tauri/src/  Rust
 - **Lịch sử:** tải 500 commit mỗi lần. Diff của commit merge so với cha thứ nhất.
 - **Pull:** theo cấu hình Git trên máy (hiện là merge).
 - **Push:** nhánh chưa có upstream thì tạo cùng tên trên remote. Bị từ chối thì báo cần pull trước.
-- **Amend:** cảnh báo nếu commit cuối đã được push.
+- **Amend:** cảnh báo nếu commit cuối đã được push. Commit cuối đổi (chuyển nhánh, pull…) hoặc có thao tác đang dở thì tự tắt, chỉ giữ nội dung người dùng tự gõ.
 - **Stash:** đặt được tên; có ô chọn gồm cả file chưa được Git theo dõi, mặc định bật.
 - **Từng đoạn:** nếu file đã đổi so với lúc hiện diff thì báo và không làm gì. Không có nút theo đoạn cho file mới, file đổi tên, file nhị phân, file xung đột, và đoạn bị cắt không hiện hết.
 - **Từng dòng:** bấm, kéo hoặc Shift+bấm trên các dòng thay đổi của một đoạn thì nút của đoạn đó chỉ làm với các dòng này. Chỗ nào có nút theo đoạn thì chọn được dòng.

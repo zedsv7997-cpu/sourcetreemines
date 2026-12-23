@@ -47,9 +47,11 @@ function Ref({ r, color }: { r: RefLabel; color: number }) {
   const style: Record<RefLabel['kind'], string> = {
     head: 'bg-(--c) font-semibold text-on-line', branch: 'bg-(--c)/20 font-medium', remote: 'border border-(--c)/60 text-muted-foreground', tag: 'gap-1 bg-muted text-muted-foreground',
   }
+  // Không ở nhánh nào thì Git ghi trơ chữ HEAD.
+  const name = r.name === 'HEAD' ? t.headHere : r.name
   return (
-    <span className={cn('flex h-5 max-w-56 min-w-10 items-center rounded-full px-2 text-[12px]', style[r.kind])} title={r.name} style={{ '--c': line(color) } as CSSProperties}>
-      {r.kind === 'tag' && <TagIcon className="size-3 shrink-0" />}<span className="truncate">{r.name}</span>
+    <span className={cn('flex h-5 max-w-56 min-w-10 items-center rounded-full px-2 text-[12px]', style[r.kind])} title={name} style={{ '--c': line(color) } as CSSProperties}>
+      {r.kind === 'tag' && <TagIcon className="size-3 shrink-0" />}<span className="truncate">{name}</span>
     </span>
   )
 }

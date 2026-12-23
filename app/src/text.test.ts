@@ -1,7 +1,28 @@
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { known, speak, t, type Lang } from './text'
 
 afterEach(() => speak('vi'))
+
+/** Nạp lại text.ts như lúc mở app, khi lựa chọn đã lưu là `saved`. */
+const launch = (saved: string | null) => {
+  localStorage.clear()
+  if (saved !== null) localStorage.setItem('lang', saved)
+  vi.resetModules()
+  return import('./text')
+}
+
+test('mở app lần đầu là tiếng Việt, dù máy đặt tiếng Anh', async () => {
+  expect(navigator.language).toBe('en-US')
+  document.documentElement.lang = ''
+  const { lang, t } = await launch(null)
+  expect([lang, t.changes, document.documentElement.lang]).toEqual(['vi', 'Thay đổi', 'vi'])
+})
+
+test('chỉ mở bằng tiếng Anh khi đã chọn tiếng Anh', async () => {
+  expect((await launch('en')).lang).toBe('en')
+  expect((await launch('vi')).lang).toBe('vi')
+  expect((await launch('fr')).lang).toBe('vi')
+})
 
 const VALUES = [0, 1, 2, true, false, null, 'merge', 'rebase', 'cherry-pick', 'revert', 'stage', 'unstage', 'discard', 'apply', 'pop', 'drop', 'continue', 'skip', 'abort']
 
@@ -55,6 +76,16 @@ test('nhận ra các lỗi hay gặp của Git', () => {
     ["fatal: 'a b' is not a valid branch name", 'badName'],
     ["fatal: cannot change to 'C:/b': No such file or directory", 'gone'],
     ['fatal: not a git repository (or any of the parent directories): .git', 'notRepo'],
+    [' ! [rejected]        v1 -> v1 (already exists)\nhint: Updates were rejected because the tag already exists in the remote.', 'tagTaken'],
+    ['mới.txt already exists, no checkout\nerror: could not restore untracked files from stash', 'overwrite'],
+    ['fatal: cannot switch branch while merging\nConsider "git merge --quit" or "git worktree add".', 'unfinished'],
+    ['fatal: cannot switch branch while cherry-picking', 'unfinished'],
+    ['error: You have not concluded your merge (MERGE_HEAD exists).\nhint: Please, commit your changes before merging.', 'unfinished'],
+    ['fatal: Cannot do a soft reset in the middle of a merge.', 'unfinished'],
+    ['fatal: It seems that there is already a rebase-merge directory, and\nI wonder if you are in the middle of another rebase.', 'unfinished'],
+    ['On branch main\nnothing to commit, working tree clean', 'nothing'],
+    ['On branch main\nChanges not staged for commit:\n\tmodified:   a.txt\nno changes added to commit (use "git add" and/or "git commit -a")', 'nothing'],
+    [' ! [remote rejected] main (refusing to delete the current branch: refs/heads/main)', 'defaultBranch'],
     ['error: lint hỏng', undefined],
   ]
   for (const [error, hint] of cases) expect([error, known(error)]).toEqual([error, hint])

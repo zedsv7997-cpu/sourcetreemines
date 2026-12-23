@@ -35,7 +35,7 @@ export const formatDate = (iso: string) => dates[lang].format(new Date(iso))
 
 /** Git ghi "On nhánh: tên" hoặc "WIP on nhánh: commit"; chỉ lấy phần người dùng cần. */
 export const stashName = (message: string) =>
-  /^On [^:]+: (.+)/.exec(message)?.[1] ?? message.replace(/^WIP on ([^:]+): .*/, (_, branch) => t.unnamedStash(branch))
+  /^On [^:]+: (.+)/.exec(message)?.[1] ?? message.replace(/^WIP on ([^:]+): .*/, (_, branch) => t.unnamedStash(branch === '(no branch)' ? null : branch))
 
 /** Hai ô có vách kéo được, app nhớ kích thước theo `id`. Ô thứ `fixed` giữ nguyên bề rộng khi đổi cỡ cửa sổ; `min`, `rest` là cỡ nhỏ nhất của nó và của ô kia. */
 export function Split({ id, vertical, fixed, size, min, rest = 160, children }: {

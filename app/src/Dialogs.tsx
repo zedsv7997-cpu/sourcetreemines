@@ -130,7 +130,7 @@ export function CloneDialog({ onDone, onClose }: { onDone: (path: string) => voi
         <FieldLabel htmlFor="parent">{t.intoFolder}</FieldLabel>
         <div className="flex gap-2">
           <Input id="parent" value={parent} disabled={!!work} onChange={e => setParent(e.target.value)} />
-          <Button type="button" variant="outline" disabled={!!work} onClick={async () => setParent(await open({ directory: true }) ?? parent)}>{t.browse}</Button>
+          <Button type="button" variant="outline" disabled={!!work} onClick={async () => setParent(await open({ directory: true, title: t.intoFolder }) ?? parent)}>{t.browse}</Button>
         </div>
       </Field>
       {work && <Working label={work} />}
