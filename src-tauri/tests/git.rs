@@ -27,6 +27,6 @@ fn limit_cuts_output() {
 
 #[test]
 fn stdin_reaches_git() {
-    let id = git(&Repo::new().path).args(["hash-object", "--stdin"]).stdin(b"abc".to_vec()).ok().unwrap();
-    assert_eq!(id.trim(), "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f");
+    let out = git(&Repo::new().path).args(["stripspace"]).stdin(b"abc  \n\n\n".to_vec()).ok().unwrap();
+    assert_eq!(out, "abc\n");
 }

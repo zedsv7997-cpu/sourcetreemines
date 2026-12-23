@@ -141,7 +141,7 @@ src-tauri/src/  Rust
 
 ## 9. Kiểm thử
 
-- Rust: test với Git thật trên repo tạm; dùng bare repo trên đĩa làm remote để thử push, pull, push bị từ chối, merge xung đột, stash.
+- Rust: test với Git thật trên repo tạm; chạy lại với biến môi trường `GIT_DEFAULT_HASH=sha256` để thử trên repo SHA-256; dùng bare repo trên đĩa làm remote để thử push, pull, push bị từ chối, merge xung đột, stash.
 - TypeScript: test thuật toán xếp nhánh, màu tuyến, đọc diff, và các luồng chính trên giao diện với Git giả. Có test chặn chữ của thứ tiếng này lẫn vào thứ tiếng kia.
 - App thật: script bấm chuột qua các luồng trên repo mẫu và bản clone, sáng và tối.
 - Tài khoản: kiểm tay trên 4 repo thật, chỉ dùng thao tác đọc (fetch, ls-remote).
@@ -156,15 +156,11 @@ src-tauri/src/  Rust
 6. Sơ đồ nhánh của một repo thật khớp với `git log --graph`.
 7. Bộ cài build được, cài và mở được trên máy này.
 
-## 10. Việc chuẩn bị: tạo lại repo này
+## 10. Repo này dùng SHA-256
 
-Repo `sourcetreemine` đang dùng SHA-256, nhiều khả năng không push lên GitHub được. Trước khi viết code:
+Repo `sourcetreemine` trên GitHub được tạo theo SHA-256, nên repo trên máy cũng phải là SHA-256 thì mới push được. Lúc đầu tôi đoán ngược lại và tạo lại repo trên máy bằng SHA-1; lần push thật đầu tiên bị GitHub từ chối, sau đó đã chuyển về SHA-256 và giữ nguyên mọi commit. App chạy được với cả hai kiểu.
 
-1. Kiểm lại là repo vẫn chưa có commit và stash nào. Nếu có thì dừng và hỏi.
-2. Xóa `.git`, tạo lại bằng `git init -b main --object-format=sha1`, thêm lại remote `origin` như cũ.
-3. Gắn tài khoản `zedsv7997-cpu`.
-
-File trong thư mục không bị đụng tới. Trong lúc làm, tôi commit trên máy theo từng bước; **chỉ push khi bạn bảo** **[Đề xuất]**.
+Trong lúc làm, tôi commit trên máy theo từng bước; **chỉ push khi bạn bảo** **[Đề xuất]**.
 
 ## 11. Để người làm tự quyết
 
