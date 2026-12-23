@@ -1,4 +1,5 @@
 import { open } from '@tauri-apps/plugin-dialog'
+import { AlertCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -12,8 +13,8 @@ import { History, StashView } from './History'
 import { RearrangeDialog } from './Rearrange'
 import { Sidebar } from './Sidebar'
 import { known, lang, LANGS, speak, t, type Job, type Lang } from './text'
-import { TitleBar, type View } from './TitleBar'
-import { ErrorBody, menuAt, PointerMenu, rawError, Split, TextMenu, type MenuItem, type MenuState } from './ui'
+import { TitleBar, type Theme, type View } from './TitleBar'
+import { AppLogo, ErrorBody, menuAt, PointerMenu, rawError, Split, TextMenu, type MenuItem, type MenuState } from './ui'
 
 export interface Data {
   repo: string; status: Status; branches: Branch[]; tags: Tag[]; stashes: Stash[]; commits: Commit[]; account: Account
@@ -36,8 +37,14 @@ export type Run = (job: Job, action: () => Promise<void>, options?: { quiet?: bo
 
 const folder = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
 
-const Center = ({ title, children }: { title: string; children?: ReactNode }) => (
-  <main className="grid h-full place-content-center place-items-center gap-2 p-6 text-center">
+const readTheme = (): Theme => {
+  const v = localStorage.getItem('theme')
+  return v === 'light' || v === 'dark' ? v : 'system'
+}
+
+const Center = ({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) => (
+  <main className="grid h-full place-content-center place-items-center gap-2.5 bg-background p-6 text-center">
+    {icon && <span className="grid size-12 place-items-center rounded-2xl border bg-surface-2 text-primary shadow-2xs" aria-hidden>{icon}</span>}
     <h1 className="text-base font-semibold">{title}</h1>{children}
   </main>
 )
@@ -52,11 +59,28 @@ export function App() {
   const [view, setView] = useState<View>('changes')
   const [commitId, setCommitId] = useState<string | null>(null)
   const [jump, setJump] = useState(0)
+  const [focusCommit, setFocusCommit] = useState(0)
   const [stashId, setStashId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<Ask | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({})
   const [, setLang] = useState(lang)
+  const [theme, setTheme] = useState<Theme>(readTheme)
+
+  useEffect(() => {
+    const root = document.documentElement
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)')
+    const apply = () => {
+      const resolved = theme === 'system' ? (media?.matches ? 'dark' : 'light') : theme
+      root.dataset.theme = resolved
+    }
+    apply()
+    if (theme === 'system') localStorage.removeItem('theme')
+    else localStorage.setItem('theme', theme)
+    if (theme !== 'system' || !media) return
+    media.addEventListener?.('change', apply)
+    return () => media.removeEventListener?.('change', apply)
+  }, [theme])
 
   const repoRef = useRef<string | null>(null)
   const busyRef = useRef(false)
@@ -74,14 +98,13 @@ export function App() {
   const refresh = useCallback(async (): Promise<Data | null> => {
     const repo = repoRef.current
     if (!repo) return null
-    const id = ++loadId.current
+    const id = ++loadId.current, count = pages.current * PAGE
     try {
-      const [status, branches, tags, stashes, account, ...log] = await Promise.all([
-        api.status(repo), api.branches(repo), api.tags(repo), api.stashes(repo), api.account(repo),
-        ...Array.from({ length: pages.current }, (_, i) => api.log(repo, i * PAGE)),
+      const [status, branches, tags, stashes, account, commits] = await Promise.all([
+        api.status(repo), api.branches(repo), api.tags(repo), api.stashes(repo), api.account(repo), api.log(repo, count),
       ])
       if (id !== loadId.current) return null
-      const data = { repo, status, branches, tags, stashes, account, commits: log.flat(), more: log.at(-1)!.length === PAGE }
+      const data = { repo, status, branches, tags, stashes, account, commits, more: commits.length === count }
       speak(lang, account.github)
       setData(data)
       return data
@@ -239,62 +262,93 @@ export function App() {
   const clone = () => setDialog({ kind: 'clone' })
   const status = loaded?.status
   const stash = view === 'stash' ? loaded?.stashes.find(s => s.id === stashId) : undefined
+  const activeView: View = view === 'stash' && !stash ? 'changes' : view
+  const langMenu: MenuItem[] = LANGS.map(([l, label]) => ({ label, checked: l === lang, run: () => changeLang(l) }))
+  const themeMenu: MenuItem[] = ([
+    ['system', t.themeSystem],
+    ['light', t.themeLight],
+    ['dark', t.themeDark],
+  ] as [Theme, string][]).map(([mode, label]) => ({ label, checked: mode === theme, run: () => setTheme(mode) }))
+  const newBranch = () => status?.oid && setDialog({ kind: 'branch', start: status.oid, from: branch ?? status.oid.slice(0, 7) })
+  const newTag = () => status?.oid && setDialog({ kind: 'tag', id: status.oid, from: branch ?? status.oid.slice(0, 7) })
+  const localBranches = loaded?.branches.filter(b => !b.remote) ?? []
+  const remoteBranches = loaded?.branches.filter(b => b.remote) ?? []
+  const branchMenu: MenuItem[] = loaded && act && status ? [
+    ...localBranches.map(b => ({ label: b.name, checked: b.current, run: () => act.checkout(b) })),
+    ...(status.oid ? [...(localBranches.length ? ['-' as const] : []), { label: `${t.newBranch}…`, run: newBranch }] : []),
+  ] : []
+  const otherLocal = localBranches.filter(b => !b.current)
+  const mergeMenu: MenuItem[] = loaded && status?.branch ? [
+    ...otherLocal.map(b => ({ label: b.name, run: () => { run(t.jobs.merge(b.name, status.branch!), () => api.merge(repo!, b.name)) } })),
+    ...(otherLocal.length && remoteBranches.length ? ['-' as const] : []),
+    ...remoteBranches.map(b => ({ label: b.name, run: () => { run(t.jobs.merge(b.name, status.branch!), () => api.merge(repo!, b.name)) } })),
+  ] : []
+  const pushMenu: MenuItem[] = act?.forcePush ? [{ label: t.forcePush, danger: true, run: act.forcePush }] : []
+  const addMenu: MenuItem[] = [{ label: t.addRepo, run: add }, { label: t.cloneRepo, run: clone }]
 
   const page = loaded && act && status && repo && (
-    <Split id="main" fixed={0} size={232} min={160}>
-      <Sidebar colors={colors} canBranch={!!status.oid} account={loaded.account}
+    <Split id="main" fixed={0} size={236} min={180}>
+      <Sidebar status={status} view={activeView} onView={setView} colors={colors} account={loaded.account}
         branches={loaded.branches} tags={loaded.tags} stashes={loaded.stashes} stash={stash?.id ?? null}
         onGoto={goto} onCheckout={act.checkout} onAccount={() => setDialog({ kind: 'account' })}
-        onNewBranch={() => setDialog({ kind: 'branch', start: status.oid!, from: branch ?? status.oid!.slice(0, 7) })}
         onStash={s => { setView('stash'); setStashId(s.id) }}
         onBranchMenu={(e, b) => openMenu(e, act.branchMenu(b))} onTagMenu={(e, t) => openMenu(e, act.tagMenu(t))}
         onStashMenu={(e, s) => openMenu(e, act.stashMenu(s))} />
-      {view === 'history'
-        ? <History key={repo} repo={repo} commits={loaded.commits} more={loaded.more} names={colors} selected={commitId} jump={jump} onSelect={setCommitId}
-            onMenu={(e, c) => openMenu(e, act.commitMenu(c))} onMore={() => { pages.current++; refresh() }} />
-        : stash ? <StashView key={stash.id} repo={repo} stash={stash} onOp={act.stashOp} />
-        : <Changes key={repo} repo={repo} status={status} draft={draft} onDraft={setDraft} onAmend={setAmend}
-            onStage={p => run(t.jobs.stage, () => api.stage(repo, p), { quiet: true })}
-            onUnstage={p => run(t.jobs.unstage, () => api.unstage(repo, p), { quiet: true })}
-            onDiscard={act.discard} onHunk={act.hunk} onStep={act.resume} onCommit={commit}
-            onEdit={p => api.editConflict(repo, p).catch(fail)} />}
+      <div className="h-full bg-background">
+        {view === 'history'
+          ? <History key={repo} repo={repo} commits={loaded.commits} more={loaded.more} names={colors} selected={commitId} jump={jump} onSelect={setCommitId}
+              onMenu={(e, c) => openMenu(e, act.commitMenu(c))} onMore={() => { pages.current++; refresh() }} />
+          : stash ? <StashView key={stash.id} repo={repo} stash={stash} onOp={act.stashOp} />
+          : <Changes key={repo} repo={repo} status={status} draft={draft} focusCommit={focusCommit} onDraft={setDraft} onAmend={setAmend}
+              onStage={p => run(t.jobs.stage, () => api.stage(repo, p), { quiet: true })}
+              onUnstage={p => run(t.jobs.unstage, () => api.unstage(repo, p), { quiet: true })}
+              onDiscard={act.discard} onHunk={act.hunk} onStep={act.resume} onCommit={commit}
+              onEdit={p => api.editConflict(repo, p).catch(fail)} />}
+      </div>
     </Split>
   )
 
   // Đổi `key` để phần đã ghi nhớ cũng được vẽ lại bằng thứ tiếng mới.
   return (
-    <TextMenu key={lang} className="flex h-full flex-col">
-      <TitleBar repo={repo} busy={busy} status={status ?? null} view={view === 'stash' && !stash ? 'changes' : view} onView={setView}
+    <TextMenu key={lang} className="flex h-full flex-col bg-sidebar">
+      <TitleBar repos={repos} repo={repo} addMenu={addMenu} branchMenu={branchMenu} mergeMenu={mergeMenu} pushMenu={pushMenu}
+        theme={theme} themeMenu={themeMenu} langMenu={langMenu} busy={busy} status={status ?? null} view={activeView}
+        onView={v => { setView(v); if (v === 'changes') setFocusCommit(n => n + 1) }}
+        onSelectRepo={r => openRepo(r, true)}
+        onFetch={() => online(t.jobs.fetch, () => api.fetch(repo!), { done: d => t.fetched(d.status.behind) })}
+        onPull={() => online(t.jobs.pull, () => api.pull(repo!))}
+        onPush={() => online(t.jobs.push(branch ?? null), () => api.push(repo!, false))}
+        onStash={() => setDialog({ kind: 'stash' })}
+        onNewBranch={newBranch} onNewTag={newTag}
+        onOpenFolder={() => repo && api.openFolder(repo).catch(fail)}
+        onOpenTerminal={() => repo && api.openTerminal(repo).catch(fail)}
         repoMenu={[
           ...repos.filter(r => r !== repo).map(r => ({ label: folder(r), run: () => { openRepo(r, true) } })),
           ...(repos.length > 1 ? ['-' as const] : []),
           { label: t.addRepo, run: add },
           { label: t.cloneRepo, run: clone },
           ...(repo ? ['-' as const, { label: t.removeRepo(folder(repo)), run: remove }] : []),
-          '-', { label: t.language, items: LANGS.map(([l, label]) => ({ label, checked: l === lang, run: () => changeLang(l) })) },
-        ]}
-        onFetch={() => online(t.jobs.fetch, () => api.fetch(repo!), { done: d => t.fetched(d.status.behind) })}
-        onPull={() => online(t.jobs.pull, () => api.pull(repo!))}
-        onPush={() => online(t.jobs.push(branch ?? null), () => api.push(repo!, false))}
-        pushMenu={act?.forcePush ? [{ label: t.forcePush, danger: true, run: act.forcePush }] : []}
-        onStash={() => setDialog({ kind: 'stash' })} />
+          '-', { label: t.language, items: langMenu },
+        ]} />
 
       {error && (
-        <div role="alert" className="flex shrink-0 items-start gap-3 border-b bg-del/10 py-2.5 pr-2.5 pl-4">
+        <div role="alert" className="flex shrink-0 items-start gap-2.5 border-b bg-del/10 py-2.5 pr-2.5 pl-4">
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-del" aria-hidden />
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-del">{error.title}</p>
             <ErrorBody error={error.text} />
           </div>
-          {known(error.text) === 'account' && loaded?.account.needed && <Button variant="outline" onClick={() => setDialog({ kind: 'account' })}>{t.switchAccount}</Button>}
-          <Button variant="ghost" onClick={() => setError(null)}>{t.dismiss}</Button>
+          {known(error.text) === 'account' && loaded?.account.needed && <Button variant="outline" size="sm" onClick={() => setDialog({ kind: 'account' })}>{t.switchAccount}</Button>}
+          <Button variant="ghost" size="sm" onClick={() => setError(null)}>{t.dismiss}</Button>
         </div>
       )}
 
       <div className="min-h-0 flex-1">
         <fieldset disabled={busy} className="contents">
-          {noGit ? <Center title={t.noGit}><p className="text-muted-foreground">{t.noGitHelp}</p></Center>
+          {noGit ? <Center icon={<AlertCircle className="size-5 text-del" />} title={t.noGit}><p className="max-w-80 text-muted-foreground">{t.noGitHelp}</p></Center>
           : page || (repo ? <Center title={error ? t.notOpened(folder(repo)) : t.opening} /> : (
             <Center title={t.firstRepo}>
+              <AppLogo className="mb-1 size-14 shadow-md" />
               <p className="max-w-80 text-balance text-muted-foreground">{t.firstRepoHelp}</p>
               <div className="mt-2 flex gap-2">
                 <Button size="lg" onClick={add}>{t.addRepo}</Button>

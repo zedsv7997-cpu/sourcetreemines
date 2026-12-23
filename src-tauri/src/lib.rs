@@ -8,19 +8,19 @@ pub mod repos;
 use accounts::Account;
 use git::Running;
 use ops::{HunkOp, ResetMode, StashOp, Step, Todo};
-use read::{Branch, Commit, CommitFile, DiffText, LastCommit, Stash, Status, Tag};
+use read::{Branch, Commit, CommitFile, DiffText, FileChange, LastCommit, Stash, Status, Tag};
 use repos::Repos;
 use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
 };
-use tauri::{window::Color, AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, window::Color};
 
 type Res<T> = Result<T, String>;
 
 /// Nền tối của giao diện, là `--background` trong app/src/index.css.
-const DARK: Color = Color(38, 38, 38, 255);
+const DARK: Color = Color(18, 22, 31, 255);
 
 #[derive(Default)]
 struct App {
@@ -79,8 +79,8 @@ fn status(repo: PathBuf) -> Res<Status> {
 }
 
 #[tauri::command(async)]
-fn log(repo: PathBuf, skip: usize) -> Res<Vec<Commit>> {
-    read::log(&repo, skip)
+fn log(repo: PathBuf, count: usize) -> Res<Vec<Commit>> {
+    read::log(&repo, count)
 }
 
 #[tauri::command(async)]
@@ -114,13 +114,13 @@ fn stash_files(repo: PathBuf, id: String) -> Res<Vec<CommitFile>> {
 }
 
 #[tauri::command(async)]
-fn diff_file(repo: PathBuf, path: String, staged: bool) -> Res<DiffText> {
-    read::diff_file(&repo, &path, staged)
+fn diff_file(repo: PathBuf, file: FileChange, staged: bool) -> Res<DiffText> {
+    read::diff_file(&repo, &file, staged)
 }
 
 #[tauri::command(async)]
-fn diff_commit(repo: PathBuf, id: String, path: String) -> Res<DiffText> {
-    read::diff_commit(&repo, &id, &path)
+fn diff_commit(repo: PathBuf, file: CommitFile) -> Res<DiffText> {
+    read::diff_commit(&repo, &file)
 }
 
 #[tauri::command(async)]
@@ -239,6 +239,20 @@ fn edit_conflict(repo: PathBuf, path: String) -> Res<()> {
     Command::new(editor).arg(repo.join(&path)).spawn().map(drop).map_err(|e| e.to_string())
 }
 
+#[tauri::command(async)]
+fn open_folder(repo: PathBuf) -> Res<()> {
+    Command::new("explorer.exe").arg(&repo).spawn().map(drop).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn open_terminal(repo: PathBuf) -> Res<()> {
+    let wt = std::env::var_os("LOCALAPPDATA").map(|d| Path::new(&d).join("Microsoft/WindowsApps/wt.exe"));
+    if let Some(exe) = wt.filter(|p| p.exists()) {
+        return Command::new(exe).arg("-d").arg(&repo).spawn().map(drop).map_err(|e| e.to_string());
+    }
+    Command::new("cmd.exe").args(["/C", "start", "", "powershell.exe", "-NoExit"]).current_dir(&repo).spawn().map(drop).map_err(|e| e.to_string())
+}
+
 // ---- mạng và tài khoản
 
 #[tauri::command(async)]
@@ -351,6 +365,8 @@ pub fn run() {
             stash_push,
             stash_op,
             edit_conflict,
+            open_folder,
+            open_terminal,
             fetch,
             pull,
             push,

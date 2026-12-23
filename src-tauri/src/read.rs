@@ -4,17 +4,19 @@ use crate::{
     git::{Cmd, git},
     patch,
 };
-use serde::Serialize;
-use std::{fs, path::Path};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-const PAGE: usize = 500;
 const DIFF_BYTES: usize = 5 * 1024 * 1024;
 const DIFF_LINES: usize = 5000;
 const LINE_CHARS: usize = 2000;
 /// Cấu hình diff riêng của người dùng (bỏ tiền tố, đổi số dòng ngữ cảnh…) sẽ làm `git apply` không đọc được.
 const DIFF: [&str; 6] = ["--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--src-prefix=a/", "--dst-prefix=b/"];
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FileChange {
     pub path: String,
     pub orig: Option<String>,
@@ -81,7 +83,7 @@ pub struct Stash {
     pub message: String,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct CommitFile {
     pub status: char,
     pub path: String,
@@ -111,6 +113,12 @@ fn read<'a>(repo: &Path) -> Cmd<'a> {
 /// Mã commit từ giao diện phải là hex, để không thành tham số khác của Git.
 pub fn check_id(id: &str) -> Result<(), String> {
     if id.len() >= 4 && id.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { Err("BAD_ID".into()) }
+}
+
+/// Nơi Git ghi việc đang dở. Ở worktree phụ và submodule thì .git là một file ghi đường dẫn tới nơi đó.
+fn git_dir(repo: &Path) -> PathBuf {
+    let dot = repo.join(".git");
+    fs::read_to_string(&dot).map_or(dot, |link| repo.join(link.trim().trim_start_matches("gitdir: ")))
 }
 
 pub fn status(repo: &Path) -> Result<Status, String> {
@@ -176,8 +184,7 @@ pub fn status(repo: &Path) -> Result<Status, String> {
         }
     }
 
-    let dir = read(repo).args(["rev-parse", "--absolute-git-dir"]).ok()?;
-    let dir = Path::new(dir.trim_end());
+    let dir = git_dir(repo);
     let states = [
         ("rebase-merge", "rebase"),
         ("rebase-apply", "rebase"),
@@ -225,18 +232,13 @@ fn label(full: &str) -> Option<RefLabel> {
     Some(RefLabel { name: name.into(), kind })
 }
 
-pub fn log(repo: &Path, skip: usize) -> Result<Vec<Commit>, String> {
-    let born = read(repo).args(["rev-parse", "-q", "--verify", "HEAD"]).run()?.code == 0;
-    let max = format!("--max-count={PAGE}");
-    let skip = format!("--skip={skip}");
-    let mut args = vec!["log", "-z", "--topo-order", "--decorate=full", &max, &skip];
-    args.push("--format=%H%x1f%P%x1f%an%x1f%aI%x1f%D%x1f%s%x1f%b");
-    args.extend(["--branches", "--remotes", "--tags"]);
-    if born {
-        args.push("HEAD");
-    }
-    args.push("--");
-    let out = read(repo).args(args).ok()?;
+/// `count` commit mới nhất.
+pub fn log(repo: &Path, count: usize) -> Result<Vec<Commit>, String> {
+    let max = format!("--max-count={count}");
+    let format = "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%D%x1f%s%x1f%b";
+    // Nhánh chưa có commit nào thì chưa có HEAD, lúc đó bỏ qua nó.
+    let from = ["--ignore-missing", "--branches", "--remotes", "--tags", "HEAD", "--"];
+    let out = read(repo).args(["log", "-z", "--topo-order", "--decorate=full", &max, format]).args(from).ok()?;
     let commit = |rec: &str| {
         let mut f = rec.splitn(7, '\x1f').map(String::from);
         Some(Commit {
@@ -280,7 +282,8 @@ pub fn only_on(repo: &Path, name: &str, remote: bool) -> Result<usize, String> {
 }
 
 pub fn stashes(repo: &Path) -> Result<Vec<Stash>, String> {
-    let out = read(repo).args(["stash", "list", "-z", "--format=%H%x1f%aI%x1f%gs"]).ok()?;
+    // `git stash list` mở thêm một tiến trình `git log` đúng như dưới đây. Viết [h] để chưa có stash nào cũng không lỗi.
+    let out = read(repo).args(["log", "-g", "-z", "--format=%H%x1f%aI%x1f%gs", "--glob=refs/stas[h]", "--"]).ok()?;
     let stash = |(index, rec): (usize, &str)| {
         let mut f = rec.splitn(3, '\x1f').map(String::from);
         Some(Stash { index, id: f.next()?, date: f.next()?, message: f.next()? })
@@ -289,17 +292,11 @@ pub fn stashes(repo: &Path) -> Result<Vec<Stash>, String> {
 }
 
 /// So với cha thứ nhất; commit gốc thì so với cây rỗng.
-fn range(repo: &Path, id: &str) -> Result<Vec<String>, String> {
-    check_id(id)?;
-    let parent = read(repo).args(["rev-parse", "-q", "--verify", &format!("{id}^1")]).run()?;
-    Ok(match parent.code {
-        0 => vec![String::from_utf8_lossy(&parent.stdout).trim().to_string(), id.into()],
-        _ => vec!["--root".into(), id.into()],
-    })
-}
+const ONE_COMMIT: [&str; 3] = ["--no-commit-id", "--root", "--diff-merges=first-parent"];
 
 pub fn commit_files(repo: &Path, id: &str) -> Result<Vec<CommitFile>, String> {
-    let out = read(repo).args(["diff-tree", "-r", "-z", "-M", "--name-status", "--no-commit-id"]).args(range(repo, id)?).ok()?;
+    check_id(id)?;
+    let out = read(repo).args(["diff-tree", "-r", "-z", "-M", "--name-status"]).args(ONE_COMMIT).args([id]).ok()?;
     let mut fields = out.split('\0').filter(|f| !f.is_empty()).map(String::from);
     let mut files = Vec::new();
     while let (Some(status), Some(first)) = (fields.next(), fields.next()) {
@@ -359,11 +356,8 @@ pub fn tracked_diff<'a>(repo: &Path, path: &str, staged: bool) -> Cmd<'a> {
     cmd.args(["--", path]).limit(DIFF_BYTES)
 }
 
-pub fn diff_file(repo: &Path, path: &str, staged: bool) -> Result<DiffText, String> {
-    let files = status(repo)?.files;
-    let Some(file) = files.iter().find(|f| f.path == path) else {
-        return Ok(DiffText { text: String::new(), cut: false, hunks: Vec::new() });
-    };
+pub fn diff_file(repo: &Path, file: &FileChange, staged: bool) -> Result<DiffText, String> {
+    let path = &file.path;
     let cmd = read(repo).args(["--literal-pathspecs", "diff"]).args(DIFF);
     match &file.orig {
         _ if file.untracked => clip(cmd.args(["--no-index", "--", "/dev/null", path]), false),
@@ -375,18 +369,10 @@ pub fn diff_file(repo: &Path, path: &str, staged: bool) -> Result<DiffText, Stri
     }
 }
 
-pub fn diff_commit(repo: &Path, id: &str, path: &str) -> Result<DiffText, String> {
-    let orig = commit_files(repo, id)?.into_iter().find(|f| f.path == path).and_then(|f| f.orig);
-    clip(
-        read(repo)
-            .args(["--literal-pathspecs", "diff-tree", "-p", "-M", "--no-commit-id"])
-            .args(DIFF)
-            .args(range(repo, id)?)
-            .args(["--"])
-            .args(orig)
-            .args([path]),
-        false,
-    )
+pub fn diff_commit(repo: &Path, file: &CommitFile) -> Result<DiffText, String> {
+    check_id(&file.id)?;
+    let cmd = read(repo).args(["--literal-pathspecs", "diff-tree", "-p", "-M"]).args(ONE_COMMIT).args(DIFF);
+    clip(cmd.args([&file.id, "--"]).args(&file.orig).args([&file.path]), false)
 }
 
 pub fn last_commit(repo: &Path) -> Result<LastCommit, String> {

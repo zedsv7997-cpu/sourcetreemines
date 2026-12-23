@@ -116,12 +116,14 @@ src-tauri/src/  Rust
   lib.rs        các lệnh giao diện được gọi
 ```
 
+- App tên là TreeMine. Tên tạm lúc đầu là SourceTreeMine, đổi vì gần giống Sourcetree của Atlassian. Mã định danh vẫn là `vn.sourcetreemine.desktop`, vì thư mục dữ liệu đặt theo mã này: đổi là mất danh sách repo đã thêm.
 - Giao diện chỉ gọi được các hành động có tên (`commit`, `push`…), không gửi được lệnh Git tùy ý.
 - Tên nhánh, URL bắt đầu bằng `-` bị từ chối; đường dẫn file truyền qua stdin, không ghép vào dòng lệnh.
 - Diff và nội dung commit luôn hiện dạng chữ thuần, không dựng thành HTML.
 - Lỗi do phần Rust tự báo là một mã (`DETACHED`, `CHANGED`…), giao diện dịch ra chữ.
 - Mỗi repo chỉ chạy một thao tác ghi tại một thời điểm; trong lúc chạy các nút bị khóa.
 - Làm mới khi cửa sổ được chọn lại, sau mỗi thao tác và khi bấm F5. Không theo dõi file liên tục.
+- Trên Windows, riêng việc mở `git.exe` đã mất khoảng 60 ms, nên mỗi lần đọc chỉ gọi Git một lần và các lần đọc của một đợt làm mới chạy cùng lúc.
 
 ## 8. Hành vi cần đúng
 
@@ -169,4 +171,4 @@ Trong lúc làm, tôi commit trên máy theo từng bước; **chỉ push khi b�
 
 ## 11. Để người làm tự quyết
 
-Thư viện giao diện nhỏ, icon, phím tắt, kích thước cửa sổ, cách chia component, tên app (tạm gọi SourceTreeMine).
+Thư viện giao diện nhỏ, icon, phím tắt, kích thước cửa sổ, cách chia component.

@@ -1,4 +1,4 @@
-# SourceTreeMine
+# TreeMine
 
 Ứng dụng Git có giao diện cho Windows, mặc định tiếng Việt. Mỗi kho gắn với một tài khoản GitHub: chọn một lần, những lần sau không bị hỏi lại, máy có nhiều tài khoản cũng không lẫn.
 

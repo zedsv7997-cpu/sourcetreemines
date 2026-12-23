@@ -130,6 +130,7 @@ impl<'a> Cmd<'a> {
             let mut buf = Vec::new();
             let _ = stdout.by_ref().take(self.limit as u64).read_to_end(&mut buf);
             let cut = buf.len() == self.limit && matches!(stdout.read(&mut [0]), Ok(1));
+            drop(stdout);
             if cut {
                 let _ = child.kill();
             }

@@ -1,7 +1,7 @@
 mod common;
 use common::Repo;
-use sourcetreemine_lib::{ops::*, read::*};
 use std::fs;
+use treemine_lib::{ops::*, read::*};
 
 fn p(paths: &[&str]) -> Vec<String> {
     paths.iter().map(|s| s.to_string()).collect()
@@ -118,7 +118,7 @@ fn amend_replaces() {
     let r = Repo::new();
     r.commit("a.txt", "1", "sai");
     commit(&r.path, "đúng", true).unwrap();
-    let l = log(&r.path, 0).unwrap();
+    let l = log(&r.path, 500).unwrap();
     assert_eq!((l.len(), l[0].subject.as_str()), (1, "đúng"));
 }
 
@@ -129,7 +129,7 @@ fn failing_hook_returns_message() {
     r.write("a.txt", "1");
     stage(&r.path, &p(&["a.txt"])).unwrap();
     assert!(commit(&r.path, "x", false).unwrap_err().contains("lint hỏng"));
-    assert!(log(&r.path, 0).unwrap().is_empty());
+    assert!(log(&r.path, 500).unwrap().is_empty());
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn merge_conflict_then_commit() {
     r.write("a.txt", "đã gộp\n");
     stage(&r.path, &p(&["a.txt"])).unwrap();
     commit(&r.path, &status(&r.path).unwrap().merge_msg.unwrap(), false).unwrap();
-    assert_eq!(log(&r.path, 0).unwrap()[0].parents.len(), 2);
+    assert_eq!(log(&r.path, 500).unwrap()[0].parents.len(), 2);
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn stash_pop_conflict_keeps_stash() {
 }
 
 fn names(r: &Repo) -> Vec<String> {
-    log(&r.path, 0).unwrap().into_iter().map(|c| c.subject).collect()
+    log(&r.path, 500).unwrap().into_iter().map(|c| c.subject).collect()
 }
 
 #[test]
@@ -353,7 +353,7 @@ fn cherry_pick_clean_and_conflict() {
     r.write("a.txt", "đã gộp\n");
     stage(&r.path, &p(&["a.txt"])).unwrap();
     resume(&r.path, Step::Continue).unwrap();
-    assert_eq!(log(&r.path, 0).unwrap().iter().find(|c| c.refs.iter().any(|x| x.kind == "head")).unwrap().subject, "sửa ở b");
+    assert_eq!(log(&r.path, 500).unwrap().iter().find(|c| c.refs.iter().any(|x| x.kind == "head")).unwrap().subject, "sửa ở b");
 }
 
 #[test]
@@ -392,8 +392,8 @@ fn stash_files_include_untracked() {
     let id = stashes(&r.path).unwrap().remove(0).id;
     let files = stash_files(&r.path, &id).unwrap();
     assert_eq!(files.iter().map(|f| (f.status, f.path.as_str())).collect::<Vec<_>>(), [('M', "a.txt"), ('?', "mới có dấu.txt")]);
-    assert!(diff_commit(&r.path, &files[0].id, "a.txt").unwrap().text.contains("-1\n+2"));
-    assert!(diff_commit(&r.path, &files[1].id, "mới có dấu.txt").unwrap().text.contains("+nội dung mới"));
+    assert!(diff_commit(&r.path, &files[0]).unwrap().text.contains("-1\n+2"));
+    assert!(diff_commit(&r.path, &files[1]).unwrap().text.contains("+nội dung mới"));
     // Stash không gồm file mới thì không có phần đó.
     r.write("a.txt", "3\n");
     stash_push(&r.path, "", false).unwrap();
@@ -471,7 +471,7 @@ fn rearrange_moves_squashes_drops_and_renames() {
     assert!(!r.exists("b"));
     let s = status(&r.path).unwrap();
     assert_eq!((s.branch.as_deref(), s.state, s.files.len()), (Some("main"), None, 0));
-    assert!(!r.exists(".git/sourcetreemine"));
+    assert!(!r.exists(".git/treemine"));
 }
 
 #[test]

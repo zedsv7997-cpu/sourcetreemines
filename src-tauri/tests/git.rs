@@ -1,6 +1,6 @@
 mod common;
 use common::Repo;
-use sourcetreemine_lib::git::git;
+use treemine_lib::git::git;
 
 #[test]
 fn ok_returns_stdout() {

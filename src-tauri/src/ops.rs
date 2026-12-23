@@ -182,7 +182,7 @@ pub fn rearrange(repo: &Path, todo: &[Todo]) -> Done {
     // Trình soạn thảo của Git chỉ là lệnh chép các file này vào thư mục rebase. Nhờ vậy dừng vì xung đột rồi
     // tiếp tục vẫn còn đủ nội dung mới, và Git tự dọn khi xong hoặc khi hủy.
     let dir = git(repo).read_only().args(["rev-parse", "--absolute-git-dir"]).ok()?;
-    let dir = format!("{}/sourcetreemine", dir.trim_end());
+    let dir = format!("{}/treemine", dir.trim_end());
     let write = || {
         fs::create_dir_all(&dir)?;
         let mut list = String::new();

@@ -25,7 +25,7 @@ export type Step = 'continue' | 'skip' | 'abort'
 /** Một dòng của danh sách rebase. Có `message` thì làm xong dòng này sẽ đặt lại nội dung commit. */
 export interface Todo { id: string; action: 'pick' | 'fixup' | 'drop'; message: string | null }
 
-/** Số commit mỗi trang, khớp với PAGE trong read.rs. */
+/** Số commit tải thêm mỗi lần. */
 export const PAGE = 500
 
 export const api = {
@@ -34,15 +34,15 @@ export const api = {
   removeRepo: (path: string) => invoke<Repos>('remove_repo', { path }),
 
   status: (repo: string) => invoke<Status>('status', { repo }),
-  log: (repo: string, skip: number) => invoke<Commit[]>('log', { repo, skip }),
+  log: (repo: string, count: number) => invoke<Commit[]>('log', { repo, count }),
   branches: (repo: string) => invoke<Branch[]>('branches', { repo }),
   tags: (repo: string) => invoke<Tag[]>('tags', { repo }),
   onlyOn: (repo: string, name: string, remote: boolean) => invoke<number>('only_on', { repo, name, remote }),
   stashes: (repo: string) => invoke<Stash[]>('stashes', { repo }),
   commitFiles: (repo: string, id: string) => invoke<CommitFile[]>('commit_files', { repo, id }),
   stashFiles: (repo: string, id: string) => invoke<CommitFile[]>('stash_files', { repo, id }),
-  diffFile: (repo: string, path: string, staged: boolean) => invoke<DiffText>('diff_file', { repo, path, staged }),
-  diffCommit: (repo: string, id: string, path: string) => invoke<DiffText>('diff_commit', { repo, id, path }),
+  diffFile: (repo: string, file: FileChange, staged: boolean) => invoke<DiffText>('diff_file', { repo, file, staged }),
+  diffCommit: (repo: string, file: CommitFile) => invoke<DiffText>('diff_commit', { repo, file }),
   lastCommit: (repo: string) => invoke<{ message: string; pushed: boolean }>('last_commit', { repo }),
 
   stage: (repo: string, paths: string[]) => invoke<void>('stage', { repo, paths }),
@@ -67,6 +67,8 @@ export const api = {
   stashPush: (repo: string, message: string, untracked: boolean) => invoke<void>('stash_push', { repo, message, untracked }),
   stashOp: (repo: string, s: Stash, op: StashOp) => invoke<void>('stash_op', { repo, index: s.index, id: s.id, op }),
   editConflict: (repo: string, path: string) => invoke<void>('edit_conflict', { repo, path }),
+  openFolder: (repo: string) => invoke<void>('open_folder', { repo }),
+  openTerminal: (repo: string) => invoke<void>('open_terminal', { repo }),
 
   fetch: (repo: string) => invoke<void>('fetch', { repo }),
   pull: (repo: string) => invoke<void>('pull', { repo }),

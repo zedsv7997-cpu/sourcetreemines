@@ -328,7 +328,7 @@ test('nhánh chưa gắn upstream nhưng đã có trên remote vẫn force push 
 
 test('bấm nhánh cũ thì tải thêm lịch sử tới khi thấy commit của nó', async () => {
   handlers.branches = () => [branch('cũ', 'id1200')]
-  handlers.log = ({ skip }) => Array.from({ length: Math.min(500, 1300 - skip) }, (_, i) => commit(`id${skip + i}`, [`id${skip + i + 1}`]))
+  handlers.log = ({ count }) => Array.from({ length: Math.min(count, 1300) }, (_, i) => commit(`id${i}`, [`id${i + 1}`]))
   render(<App />)
   fireEvent.click(await screen.findByText('cũ'))
   await screen.findByText('tiêu đề id1200', { selector: 'p' })
@@ -341,7 +341,7 @@ test('bấm stash thì xem được file bên trong, kể cả file chưa theo d
   render(<App />)
   fireEvent.click(await screen.findByText('cất tạm'))
   fireEvent.click(await screen.findByText('mới.txt'))
-  await waitFor(() => expect(called('diff_commit').at(-1)!.args).toEqual({ repo: 'C:/a', id: 'u0', path: 'mới.txt' }))
+  await waitFor(() => expect(called('diff_commit').at(-1)!.args).toEqual({ repo: 'C:/a', file: { status: '?', path: 'mới.txt', orig: null, id: 'u0' } }))
   fireEvent.click(await button('Lấy ra và xóa'))
   await waitFor(() => expect(called('stash_op')[0].args).toEqual({ repo: 'C:/a', index: 0, id: 's0', op: 'pop' }))
 })
@@ -460,7 +460,7 @@ test('kho đã mất thư mục vẫn mở tới được để gỡ khỏi danh
 })
 
 test('hết commit cũ thì không còn nút tải thêm', async () => {
-  handlers.log = ({ skip }) => skip ? [] : Array.from({ length: 500 }, (_, i) => commit(`id${i}`, i < 499 ? [`id${i + 1}`] : []))
+  handlers.log = () => Array.from({ length: 500 }, (_, i) => commit(`id${i}`, i < 499 ? [`id${i + 1}`] : []))
   render(<App />)
   fireEvent.click(await screen.findByText('Lịch sử'))
   fireEvent.click(await button('Tải thêm bản ghi cũ hơn'))
@@ -472,9 +472,9 @@ test('phần Thay đổi và Lịch sử, tài khoản, nhánh đang đứng ở
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
   render(<App />)
   const bar = within(await screen.findByRole('banner')), side = within(await screen.findByRole('navigation'))
-  expect(bar.getAllByRole('tab').map(e => [e.textContent, e.getAttribute('aria-selected')])).toEqual([['Thay đổi2', 'true'], ['Lịch sử', 'false']])
+  expect(side.getAllByRole('tab').map(e => [e.textContent, e.getAttribute('aria-selected')])).toEqual([['Thay đổi2', 'true'], ['Lịch sử', 'false']])
   expect(bar.getByTitle('Nhánh đang đứng').textContent).toBe('main')
-  expect(side.queryByRole('tab')).toBeNull()
+  expect(bar.queryByRole('tab')).toBeNull()
   fireEvent.click(side.getByRole('button', { name: 'toi' }))
   await screen.findByText('Kho này dùng tài khoản GitHub nào?')
 })
@@ -662,4 +662,60 @@ test('rebase interactive: vướng commit merge thì không mở, còn thay đ�
   await menu('tiêu đề c3', 'Sắp xếp lại từ đây…')
   expect((await screen.findByRole('alert')).textContent).toContain('Còn thay đổi chưa ghi.')
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('nút Thao tác ở Lịch sử, chuyển nhánh nhanh và đổi ngôn ngữ ở thanh bên đều dùng được không cần chuột phải', async () => {
+  handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
+  handlers.log = () => [commit('bbbb', ['aaaa']), commit('aaaa', [], { refs: [{ name: 'main', kind: 'head' }] })]
+  render(<App />)
+  // Chuyển nhánh nhanh ngay từ thanh bên.
+  fireEvent.click(await button('Chuyển sang feat'))
+  await waitFor(() => expect(called('checkout')[0].args).toEqual({ repo: 'C:/a', name: 'feat', remote: false }))
+  // Ở Lịch sử, bấm nút Thao tác trong phần chi tiết bản ghi để mở menu mà không cần chuột phải.
+  fireEvent.click(await screen.findByRole('tab', { name: 'Lịch sử' }))
+  fireEvent.click(await button('Thao tác'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Đưa main về đây…' }))
+  await screen.findByText(/xóa hết mọi thay đổi sau đó/)
+  fireEvent.click(await button('Đóng'))
+  // Đổi ngôn ngữ nhanh ở đáy thanh bên.
+  fireEvent.click(await button('Ngôn ngữ'))
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'English' }))
+  await button('Actions')
+})
+
+test('khung khác biệt hiện mẹo chọn từng dòng và nút bỏ chọn dòng đang chọn', async () => {
+  handlers.status = () => status({ files: [file('x')] })
+  handlers.diff_file = () => ({ text: LINES, cut: false, hunks: ['h1', 'h2'] })
+  render(<App />)
+  await screen.findByText(/Mẹo: bấm hoặc kéo trên cột số dòng/)
+  drag('cũ một', 1)
+  await screen.findByText('Đang chọn 1 dòng')
+  fireEvent.click(await button('Bỏ chọn'))
+  await waitFor(() => expect(screen.queryByText('Đang chọn 1 dòng')).toBeNull())
+})
+
+test('đổi nhanh giao diện Sáng / Tối ngay trên thanh trên cùng', async () => {
+  render(<App />)
+  fireEvent.click(await button('Giao diện'))
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Tối' }))
+  expect(document.documentElement.dataset.theme).toBe('dark')
+  expect(localStorage.getItem('theme')).toBe('dark')
+  fireEvent.click(await button('Giao diện'))
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Sáng' }))
+  expect(document.documentElement.dataset.theme).toBe('light')
+  expect(localStorage.getItem('theme')).toBe('light')
+})
+
+test('thanh công cụ Sourcetree có đủ nút Gộp, Thư mục, Cửa sổ lệnh và nút Ghi đặt con trỏ vào ô nhập', async () => {
+  handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
+  render(<App />)
+  fireEvent.click(await button('Gộp'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'feat' }))
+  await waitFor(() => expect(called('merge')[0].args).toEqual({ repo: 'C:/a', branch: 'feat' }))
+  fireEvent.click(await button('Thư mục'))
+  await waitFor(() => expect(called('open_folder')[0].args).toEqual({ repo: 'C:/a' }))
+  fireEvent.click(await button('Cửa sổ lệnh'))
+  await waitFor(() => expect(called('open_terminal')[0].args).toEqual({ repo: 'C:/a' }))
+  fireEvent.click(await button('Ghi'))
+  expect(document.activeElement).toBe(screen.getByLabelText('Nội dung bản ghi'))
 })

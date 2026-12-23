@@ -1,11 +1,11 @@
 [package]
-name = "sourcetreemine"
+name = "treemine"
 version = "0.1.0"
 description = "App Git có giao diện, mỗi repo gắn một tài khoản"
 edition = "2024"
 
 [lib]
-name = "sourcetreemine_lib"
+name = "treemine_lib"
 
 [build-dependencies]
 tauri-build = { version = "2.8.0", features = [] }

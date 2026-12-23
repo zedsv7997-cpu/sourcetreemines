@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
-use sourcetreemine_lib::git::git;
 use std::{fs, path::PathBuf};
 use tempfile::TempDir;
+use treemine_lib::{git::git, read::*};
 
 /// Repo tạm có sẵn người commit; tự xóa khi hết test.
 pub struct Repo {
@@ -70,6 +70,18 @@ impl Repo {
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "-m", message]);
         self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// Khác biệt của một file như khi bấm vào nó trong phần Thay đổi. File không còn trong danh sách thì trống.
+    pub fn diff(&self, path: &str, staged: bool) -> DiffText {
+        let file = status(&self.path).unwrap().files.into_iter().find(|f| f.path == path);
+        file.map_or(DiffText { text: String::new(), cut: false, hunks: vec![] }, |f| diff_file(&self.path, &f, staged).unwrap())
+    }
+
+    /// Như khi bấm vào một file của commit trong phần Lịch sử.
+    pub fn diff_in(&self, id: &str, path: &str) -> DiffText {
+        let file = commit_files(&self.path, id).unwrap().into_iter().find(|f| f.path == path).unwrap();
+        diff_commit(&self.path, &file).unwrap()
     }
 
     /// main và nhánh "b" cùng sửa a.txt.

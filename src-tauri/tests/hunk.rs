@@ -1,7 +1,7 @@
 mod common;
 use common::Repo;
-use sourcetreemine_lib::{git::git, ops::*, read::*};
 use std::fs;
+use treemine_lib::{git::git, ops::*, read::*};
 
 const X: &str = "x\n";
 
@@ -11,7 +11,7 @@ fn lines(changed: &[usize]) -> String {
 }
 
 fn hunks(r: &Repo, path: &str, staged: bool) -> Vec<String> {
-    diff_file(&r.path, path, staged).unwrap().hunks
+    r.diff(path, staged).hunks
 }
 
 /// Nội dung file trong index.
@@ -154,7 +154,7 @@ fn cut_hunks_are_not_offered() {
     let r = Repo::new();
     r.commit("a.txt", &(lines(&[]) + &X.repeat(20)), "một");
     r.write("a.txt", &(lines(&[5]) + &X.repeat(20) + &"thêm\n".repeat(9000)));
-    let d = diff_file(&r.path, "a.txt", false).unwrap();
+    let d = r.diff("a.txt", false);
     assert!(d.cut);
     assert_eq!((d.text.matches("\n@@ ").count(), d.hunks.len()), (2, 1));
     hunk(&r.path, "a.txt", &d.hunks[0], None, HunkOp::Stage).unwrap();
@@ -276,7 +276,7 @@ fn random_lines_match_a_simple_model() {
         if op == HunkOp::Unstage {
             r.git(&["add", &file]);
         }
-        let d = diff_file(&r.path, &file, op == HunkOp::Unstage).unwrap();
+        let d = r.diff(&file, op == HunkOp::Unstage);
         let which = rnd(d.hunks.len());
         let hunk_text = d.text.split("\n@@ ").nth(which + 1).unwrap();
         let (header, body) = hunk_text.split_once('\n').unwrap();

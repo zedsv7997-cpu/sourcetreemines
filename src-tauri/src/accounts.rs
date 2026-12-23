@@ -23,10 +23,11 @@ pub fn check_username(name: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err("BAD_ACCOUNT".into()) }
 }
 
-/// Mọi địa chỉ remote của repo, kể cả địa chỉ riêng để push: (khóa trong cấu hình, URL).
-fn remote_urls(repo: &Path) -> Result<Vec<(String, String)>, String> {
-    // Mã thoát 1 nghĩa là không có remote nào.
-    let out = git(repo).read_only().args(["config", "-z", "--get-regexp", r"^remote\..*\.(push)?url$"]).run()?;
+/// Tài khoản đã lưu và mọi địa chỉ remote của repo, kể cả địa chỉ riêng để push: (khóa trong cấu hình, giá trị).
+fn config(repo: &Path) -> Result<Vec<(String, String)>, String> {
+    let keys = format!(r"^({}|remote\..*\.(push)?url)$", KEY.replace('.', r"\."));
+    // Mã thoát 1 nghĩa là không có khóa nào.
+    let out = git(repo).read_only().args(["config", "-z", "--get-regexp", &keys]).run()?;
     let out = String::from_utf8_lossy(&out.stdout);
     Ok(out.split('\0').filter_map(|rec| rec.split_once('\n')).map(|(key, url)| (key.into(), url.into())).collect())
 }
@@ -53,7 +54,7 @@ fn github_remotes(urls: &[(String, String)]) -> Vec<(String, Option<String>)> {
 }
 
 pub fn account(repo: &Path) -> Result<Account, String> {
-    let urls = remote_urls(repo)?;
+    let (saved, urls): (Vec<_>, Vec<_>) = config(repo)?.into_iter().partition(|(key, _)| key == KEY);
     let github = !urls.is_empty() && urls.iter().all(|(_, url)| on_github(url));
     let remotes = github_remotes(&urls);
     if remotes.is_empty() {
@@ -63,9 +64,9 @@ pub fn account(repo: &Path) -> Result<Account, String> {
         Ok(()) => user,
         Err(_) => "(URL)".into(),
     });
-    let saved = git(repo).read_only().args(["config", "--get", KEY]).run()?;
-    let saved = String::from_utf8_lossy(&saved.stdout).trim().to_string();
-    Ok(Account { needed: true, username: in_url.or((!saved.is_empty()).then_some(saved)), github })
+    // Có ở nhiều nơi thì Git dùng giá trị cuối.
+    let saved = saved.into_iter().next_back().map(|(_, name)| name).filter(|name| !name.is_empty());
+    Ok(Account { needed: true, username: in_url.or(saved), github })
 }
 
 pub fn accounts() -> Result<Vec<String>, String> {
@@ -80,7 +81,7 @@ pub fn login(r: &Running) -> Result<(), String> {
 /// Thử kết nối trước, được mới lưu vào cấu hình của repo.
 pub fn set_account(repo: &Path, username: &str, r: &Running) -> Result<(), String> {
     check_username(username)?;
-    let remotes = github_remotes(&remote_urls(repo)?);
+    let remotes = github_remotes(&config(repo)?);
     let remote = remotes.iter().find(|(n, _)| n == "origin").or(remotes.first());
     let (remote, _) = remote.ok_or("NOT_GITHUB")?;
     git(repo)

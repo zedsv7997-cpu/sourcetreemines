@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="48" y1="24" x2="464" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17153b"/>
+      <stop offset="50%" stop-color="#3730a3"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="18%" r="62%">
+      <stop offset="0%" stop-color="#a5b4fc" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#4f46e5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#090d1f" stop-opacity="0.38"/>
+    </linearGradient>
+    <linearGradient id="leftBranch" x1="154" y1="210" x2="256" y2="344" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+    <linearGradient id="rightBranch" x1="358" y1="176" x2="256" y2="304" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7dd3fc"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="gemLeft" x1="212" y1="80" x2="256" y2="168" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#c7d2fe"/>
+    </linearGradient>
+    <linearGradient id="gemRight" x1="256" y1="80" x2="300" y2="168" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e0e7ff"/>
+      <stop offset="100%" stop-color="#a5b4fc"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#080b1c" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <!-- Nền biểu tượng bo góc mềm có ánh sáng trên -->
+  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#bg)"/>
+  <rect x="8" y="8" width="496" height="496" rx="116" fill="url(#glow)"/>
+  <rect x="11" y="11" width="490" height="490" rx="113" fill="none" stroke="url(#rim)" stroke-width="6"/>
+
+  <!-- Biểu tượng cây nhánh Git + đỉnh tinh thể -->
+  <g filter="url(#shadow)">
+    <!-- Hai nhánh trái / phải uốn mềm thanh thoát -->
+    <path d="M256 348 C256 284 156 288 156 238" fill="none" stroke="url(#leftBranch)" stroke-width="28" stroke-linecap="round"/>
+    <path d="M256 306 C256 244 356 248 356 202" fill="none" stroke="url(#rightBranch)" stroke-width="28" stroke-linecap="round"/>
+    <!-- Thân chính (main), dừng gọn gàng đúng điểm nối tinh thể -->
+    <path d="M256 376 L256 176" fill="none" stroke="#ffffff" stroke-width="28" stroke-linecap="round"/>
+
+    <!-- Điểm gốc (root) đồng bộ kiểu vòng sáng -->
+    <circle cx="256" cy="398" r="28" fill="#231f63" stroke="#ffffff" stroke-width="20"/>
+    <!-- Nút nhánh trái -->
+    <circle cx="156" cy="212" r="28" fill="#231f63" stroke="#6ee7b7" stroke-width="20"/>
+    <!-- Nút nhánh phải -->
+    <circle cx="356" cy="176" r="28" fill="#231f63" stroke="#7dd3fc" stroke-width="20"/>
+
+    <!-- Đỉnh tinh thể (HEAD / Mine) cân đối, sắc nét -->
+    <polygon points="256,74 302,122 256,170 210,122" fill="url(#gemRight)"/>
+    <polygon points="256,74 256,170 210,122" fill="url(#gemLeft)"/>
+    <polygon points="256,74 302,122 256,126 210,122" fill="#ffffff" fill-opacity="0.42"/>
+  </g>
+</svg>

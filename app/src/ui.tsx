@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { usePanelRef } from 'react-resizable-panels'
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
@@ -53,8 +53,8 @@ export const stashName = (message: string) =>
   /^On [^:]+: (.+)/.exec(message)?.[1] ?? message.replace(/^WIP on ([^:]+): .*/, (_, branch) => t.unnamedStash(branch === '(no branch)' ? null : branch))
 
 /** Hai ô có vách kéo được. Ô thứ `fixed` giữ nguyên cỡ khi đổi cỡ cửa sổ, app nhớ cỡ của nó theo `id`; `min`, `rest` là cỡ nhỏ nhất của nó và của ô kia. */
-export function Split({ id, vertical, fixed, size, min, rest = 160, children }: {
-  id: string; vertical?: boolean; fixed: 0 | 1; size: number; min: number; rest?: number; children: [ReactNode, ReactNode]
+export function Split({ id, vertical, fixed, size, min, rest = 160, seamless, children }: {
+  id: string; vertical?: boolean; fixed: 0 | 1; size: number; min: number; rest?: number; seamless?: boolean; children: [ReactNode, ReactNode]
 }) {
   const key = `size-${id}`, own = usePanelRef()
   const panel = (n: 0 | 1) => (
@@ -75,7 +75,7 @@ export function Split({ id, vertical, fixed, size, min, rest = 160, children }: 
   const save = () => requestAnimationFrame(() => localStorage.setItem(key, String(own.current!.getSize().inPixels)))
   return (
     <ResizablePanelGroup orientation={vertical ? 'vertical' : 'horizontal'} onLayoutChanged={(_, change) => { if (change.isUserInteraction) save() }}>
-      {panel(0)}<ResizableHandle />{panel(1)}
+      {panel(0)}<ResizableHandle className={seamless ? 'w-1 bg-transparent hover:bg-primary/25 data-[separator=active]:bg-primary/40' : undefined} />{panel(1)}
     </ResizablePanelGroup>
   )
 }
@@ -147,12 +147,52 @@ export function TextMenu({ children, ...props }: ComponentProps<'div'>) {
 /** Chấm màu của một nhánh. */
 export const Dot = ({ color }: { color: string }) => <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: color }} />
 
-const COLORS: Record<string, string> = { A: 'text-add', '?': 'text-add', D: 'text-del', U: 'text-del' }
+/** Biểu tượng TreeMine: cây phân nhánh Git với đỉnh tinh thể. */
+export function AppLogo({ className }: { className?: string }) {
+  const uid = useId()
+  return (
+    <svg viewBox="0 0 512 512" aria-hidden className={cn('shrink-0', className)}>
+      <defs>
+        <linearGradient id={`${uid}-bg`} x1="48" y1="24" x2="464" y2="488" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#17153b" />
+          <stop offset="50%" stopColor="#3730a3" />
+          <stop offset="100%" stopColor="#6366f1" />
+        </linearGradient>
+        <linearGradient id={`${uid}-l`} x1="154" y1="210" x2="256" y2="344" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#6ee7b7" />
+          <stop offset="100%" stopColor="#10b981" />
+        </linearGradient>
+        <linearGradient id={`${uid}-r`} x1="358" y1="176" x2="256" y2="304" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#7dd3fc" />
+          <stop offset="100%" stopColor="#0ea5e9" />
+        </linearGradient>
+      </defs>
+      <rect x="8" y="8" width="496" height="496" rx="116" fill={`url(#${uid}-bg)`} />
+      <path d="M256 348 C256 284 156 288 156 238" fill="none" stroke={`url(#${uid}-l)`} strokeWidth="28" strokeLinecap="round" />
+      <path d="M256 306 C256 244 356 248 356 202" fill="none" stroke={`url(#${uid}-r)`} strokeWidth="28" strokeLinecap="round" />
+      <path d="M256 376 L256 176" fill="none" stroke="#ffffff" strokeWidth="28" strokeLinecap="round" />
+      <circle cx="256" cy="398" r="28" fill="#231f63" stroke="#ffffff" strokeWidth="20" />
+      <circle cx="156" cy="212" r="28" fill="#231f63" stroke="#6ee7b7" strokeWidth="20" />
+      <circle cx="356" cy="176" r="28" fill="#231f63" stroke="#7dd3fc" strokeWidth="20" />
+      <polygon points="256,74 302,122 256,170 210,122" fill="#c7d2fe" />
+      <polygon points="256,74 256,170 210,122" fill="#ffffff" />
+      <polygon points="256,74 302,122 256,126 210,122" fill="#ffffff" fillOpacity="0.45" />
+    </svg>
+  )
+}
 
-/** Tệp mới, sửa hay xóa. */
+const COLORS: Record<string, string> = {
+  A: 'bg-add-soft text-add',
+  '?': 'bg-add-soft text-add',
+  M: 'bg-primary-soft text-primary',
+  D: 'bg-del-soft text-del',
+  U: 'bg-del-soft text-del',
+}
+
+/** Tệp mới, sửa hay xóa dạng nhãn gọn dễ nhìn. */
 export function Kind({ code }: { code: string }) {
   const [word, title] = t.kinds[code] ?? [code, code]
-  return <span title={title} className={cn('shrink-0 text-[12px]', COLORS[code] ?? 'text-faint')}>{word}</span>
+  return <span title={title} className={cn('shrink-0 rounded-md px-1.5 py-0.25 text-[11px] font-semibold', COLORS[code] ?? 'bg-muted text-muted-foreground')}>{word}</span>
 }
 
 /** Tên file trước, thư mục mờ phía sau. */

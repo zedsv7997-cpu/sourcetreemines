@@ -4,32 +4,31 @@
 @import "@fontsource-variable/mona-sans";
 @import "@fontsource-variable/jetbrains-mono";
 
-/* Sáng/tối theo Windows. */
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/* Hỗ trợ đổi nhanh Sáng / Tối / Theo Windows qua data-theme trên <html>. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 @theme inline {
   --font-sans: "Mona Sans Variable", "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono Variable", Consolas, monospace;
   --font-heading: var(--font-sans);
-  /* Ở cỡ nhỏ thì nét thường của Mona Sans hơi mảnh, nên nhích đậm lên một chút. */
   --font-weight-normal: 430;
-  --font-weight-medium: 550;
-  --font-weight-semibold: 680;
-  /* Cỡ chữ chính của app. Nhỏ hơn 13px thì dấu tiếng Việt dính vào nhau. */
-  --text-xs: 0.8125rem;
-  /* Dòng chữ và các khoảng cách phía trên phần khác biệt đều là bội số của 4px. Nhờ vậy khi Windows phóng 125%, 150%, 175%
-     mép các dòng tô màu vẫn rơi đúng điểm ảnh, không hở khe. */
+  --font-weight-medium: 540;
+  --font-weight-semibold: 650;
+  /* Cỡ chữ chính 13.5px để dấu tiếng Việt thoáng và rõ nét. */
+  --text-xs: 0.84375rem;
   --text-xs--line-height: 1.25rem;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-sidebar: var(--sidebar);
+  --color-surface-2: var(--surface-2);
   --color-card: var(--background);
   --color-card-foreground: var(--foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--foreground);
-  --color-primary: var(--foreground);
-  --color-primary-foreground: var(--on-line);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
   --color-secondary: var(--muted);
   --color-secondary-foreground: var(--foreground);
   --color-muted: var(--muted);
@@ -40,7 +39,7 @@
   --color-destructive: var(--del);
   --color-border: var(--border);
   --color-input: var(--input);
-  --color-ring: var(--foreground);
+  --color-ring: var(--primary);
   --color-on-line: var(--on-line);
   --color-hover: var(--hover);
   --color-selected: var(--selected);
@@ -51,51 +50,61 @@
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
 
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
+  --radius-sm: calc(var(--radius) * 0.65);
+  --radius-md: calc(var(--radius) * 0.85);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-xl: calc(var(--radius) * 1.45);
 }
 
 :root {
   color-scheme: light dark;
-  --radius: 0.4375rem;
+  --radius: 0.5rem;
 
-  /* Khung không có màu, để chỉ nhánh và phần thêm, xóa, cảnh báo là có màu. */
-  --background: light-dark(#ffffff, #262626);
-  --sidebar: light-dark(#f2f2f2, #1e1e1e);
-  --popover: light-dark(#ffffff, #303030);
-  --muted: light-dark(#e4e4e4, #323232);
-  --accent: light-dark(#ececec, #434343);
-  --hover: light-dark(rgb(0 0 0 / 4%), rgb(255 255 255 / 4%));
-  --selected: light-dark(rgb(0 0 0 / 9%), rgb(255 255 255 / 9%));
-  --foreground: light-dark(#191919, #f2f2f2);
-  --muted-foreground: light-dark(#5a5a5a, #b0b0b0);
-  /* Chữ phụ nhất: thư mục, giờ, số đếm. */
-  --faint: light-dark(#6c6c6c, #919191);
-  --border: light-dark(#e0e0e0, #383838);
-  --input: light-dark(#8c8c8c, #7a7a7a);
+  /* Bảng màu hiện đại kiểu Linear / Cursor: nền xanh-đen sâu (tối) và trắng thanh lịch (sáng), điểm nhấn chàm-lam. */
+  --background: light-dark(#ffffff, #12161f);
+  --sidebar: light-dark(#f5f7fb, #0c0f16);
+  --surface-2: light-dark(#f8fafc, #171c27);
+  --popover: light-dark(#ffffff, #181e2b);
+  --muted: light-dark(#eef2f7, #1d2433);
+  --accent: light-dark(#e6ecf5, #252e42);
+  --hover: light-dark(rgb(15 23 42 / 3.8%), rgb(255 255 255 / 4.5%));
+  --selected: light-dark(rgb(79 70 229 / 9%), rgb(99 102 241 / 16%));
+  --foreground: light-dark(#0f172a, #edf2fa);
+  --muted-foreground: light-dark(#475569, #9ba6bc);
+  --faint: light-dark(#64748b, #69758d);
+  --border: light-dark(rgb(15 23 42 / 9%), rgb(255 255 255 / 8%));
+  --input: light-dark(rgb(15 23 42 / 18%), rgb(255 255 255 / 15%));
 
-  --add: light-dark(#117044, #63d493);
-  --add-soft: light-dark(color-mix(in srgb, var(--add) 9%, var(--background)), color-mix(in srgb, var(--add) 12%, var(--background)));
-  --del: light-dark(#c02626, #ff8583);
-  --del-soft: light-dark(color-mix(in srgb, var(--del) 8%, var(--background)), color-mix(in srgb, var(--del) 12%, var(--background)));
-  --warn: light-dark(#855600, #eebd55);
-  --warn-soft: color-mix(in srgb, var(--warn) 12%, var(--background));
+  --primary: light-dark(#4f46e5, #6366f1);
+  --primary-foreground: #ffffff;
+  --primary-soft: light-dark(rgb(79 70 229 / 10%), rgb(99 102 241 / 17%));
 
-  /* Màu nhánh, xem graph.ts. Màu 0 là của main. */
-  --line-0: light-dark(#191919, #f2f2f2);
-  --line-1: light-dark(#b04500, #ff9b57);
-  --line-2: light-dark(#8138cc, #c99cff);
-  --line-3: light-dark(#0a7369, #4fcfc4);
-  --line-4: light-dark(#bd2a75, #ff8fc0);
-  --line-5: light-dark(#1260c4, #74b2ff);
-  --line-6: light-dark(#736023, #cdb67c);
-  /* Chữ trên nền màu nhánh và trên nút chính. */
-  --on-line: light-dark(#ffffff, #1a1a1a);
+  --add: light-dark(#059669, #34d399);
+  --add-soft: light-dark(rgb(16 185 129 / 9%), rgb(52 211 153 / 11%));
+  --del: light-dark(#e11d48, #fb7185);
+  --del-soft: light-dark(rgb(225 29 72 / 8%), rgb(251 113 133 / 11%));
+  --warn: light-dark(#b45309, #fbbf24);
+  --warn-soft: light-dark(rgb(245 158 11 / 11%), rgb(251 191 36 / 12%));
+
+  /* Màu nhánh nổi bật trên nền sâu. Màu 0 là của main. */
+  --line-0: light-dark(#4f46e5, #818cf8);
+  --line-1: light-dark(#ea580c, #fb923c);
+  --line-2: light-dark(#9333ea, #c084fc);
+  --line-3: light-dark(#0d9488, #2dd4bf);
+  --line-4: light-dark(#db2777, #f472b6);
+  --line-5: light-dark(#0284c7, #38bdf8);
+  --line-6: light-dark(#65a30d, #a3e635);
+  --on-line: light-dark(#ffffff, #0b0f17);
 
   /* Màu của nhánh đang đứng, App đặt lại. */
   --here: var(--line-0);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 @layer base {
@@ -103,21 +112,21 @@
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb {
     border: 3px solid transparent;
-    border-radius: 5px;
-    background: color-mix(in oklab, var(--foreground) 25%, transparent) content-box;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--foreground) 18%, transparent) content-box;
   }
-  ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in oklab, var(--foreground) 45%, transparent); }
+  ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in oklab, var(--foreground) 34%, transparent); }
   ::-webkit-scrollbar-corner { background: transparent; }
   html, body, #root { height: 100%; }
-  body { @apply overflow-hidden bg-background font-sans text-xs font-normal text-foreground select-none; }
-  :focus-visible { outline: 2px solid var(--muted-foreground); outline-offset: -2px; }
+  body { @apply overflow-hidden bg-sidebar font-sans text-xs font-normal text-foreground antialiased select-none; }
+  :focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 75%, transparent); outline-offset: -2px; }
   /* Danh sách đang nhận phím thì đánh dấu ở dòng đang chọn. */
   [role=listbox]:focus-visible { outline: none; }
-  [role=listbox]:focus-visible [aria-selected=true] { box-shadow: inset 2px 0 var(--foreground); }
+  [role=listbox]:focus-visible [aria-selected=true] { box-shadow: inset 2px 0 var(--primary); }
 }
 
 @layer components {
-  .row { @apply flex h-7 shrink-0 cursor-default items-center gap-2.25 px-3.5; }
+  .row { @apply flex h-8 shrink-0 cursor-default items-center gap-2.5 px-3.5 transition-colors duration-100; }
   .row:hover { @apply bg-hover; }
   .row:is([aria-selected=true], [aria-current=true]) {
     --faint: var(--muted-foreground);
@@ -125,8 +134,10 @@
   }
 }
 
-/* Nền hộp thoại và menu sáng hơn khung app, nên đường kẻ ở đó cũng phải sáng hơn. */
-:is([data-slot=dialog-content], [data-slot=alert-dialog-content], [data-slot^=dropdown-menu]) { --border: light-dark(#dcdcdc, #4d4d4d); }
+/* Hộp thoại và menu nổi bật với bóng đổ nhẹ và viền thanh. */
+:is([data-slot=dialog-content], [data-slot=alert-dialog-content], [data-slot^=dropdown-menu]) {
+  --border: light-dark(rgb(15 23 42 / 11%), rgb(255 255 255 / 12%));
+}
 
 /* Chữ hoa hai dấu như Ẩ, Ổ, Ế cao hơn dòng: rút gọn thì chỉ cắt chiều ngang. */
 .truncate { min-width: 0; overflow: clip visible; }

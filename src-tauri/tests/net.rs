@@ -1,7 +1,7 @@
 mod common;
 use common::Repo;
-use sourcetreemine_lib::{accounts::*, git::Running, ops, read::*, repos};
 use std::fs;
+use treemine_lib::{accounts::*, git::Running, ops, read::*, repos};
 
 #[test]
 fn push_sets_upstream() {
@@ -61,7 +61,7 @@ fn clone_saves_account() {
     let dest = ops::clone(url.to_str().unwrap(), dir.path(), Some("ten-toi"), &Running::default()).unwrap();
     assert_eq!(dest, dir.path().join("r"));
     assert!(dest.join("a.txt").exists());
-    let saved = sourcetreemine_lib::git::git(&dest).args(["config", "--local", "--get", KEY]).ok().unwrap();
+    let saved = treemine_lib::git::git(&dest).args(["config", "--local", "--get", KEY]).ok().unwrap();
     assert_eq!(saved.trim(), "ten-toi");
 }
 
@@ -97,7 +97,12 @@ fn github_only_when_every_remote_is_there() {
     for url in ["https://github.com/a/b.git", "https://ten-toi@GitHub.com/a/b"].into_iter().chain(ssh) {
         assert!(account_of(url).github, "{url}");
     }
-    for url in ["https://bitbucket.org/a/b.git", "https://github.com.evil.example/a/b", "git@github.cong-ty.vn:a/b.git", "C:/github.com/b.git"] {
+    for url in [
+        "https://bitbucket.org/a/b.git",
+        "https://github.com.evil.example/a/b",
+        "git@github.cong-ty.vn:a/b.git",
+        "C:/github.com/b.git",
+    ] {
         assert!(!account_of(url).github, "{url}");
     }
     let r = Repo::new();
