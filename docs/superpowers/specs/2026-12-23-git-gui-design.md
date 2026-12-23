@@ -1,6 +1,6 @@
 # Thiết kế: app Git thay SourceTree
 
-Trạng thái: đã duyệt bản đầu. Đợt 2 (cùng ngày) thêm phần Git còn thiếu và vẽ lại giao diện bằng shadcn theo yêu cầu của bạn.
+Trạng thái: đã duyệt bản đầu. Đợt 2 (cùng ngày) thêm phần Git còn thiếu và vẽ lại giao diện bằng shadcn theo yêu cầu của bạn. Đợt 3 (cùng ngày) thêm stage từng dòng, rebase interactive và hai thứ tiếng **[Bạn chốt]**.
 
 Ký hiệu: **[Bạn chốt]** là điều bạn đã quyết; **[Đề xuất]** là tôi tự chọn, bạn sửa được.
 
@@ -23,18 +23,19 @@ App này là công cụ Git có giao diện, chạy trên Windows, cho một ng�
 |---|---|
 | Repo | Thêm thư mục có sẵn, clone từ URL, gỡ khỏi danh sách (không xóa file) |
 | Tài khoản | Chọn tài khoản cho từng repo, thêm tài khoản mới |
-| Thay đổi | Danh sách file, diff, stage/bỏ stage/bỏ thay đổi theo file **và theo từng đoạn**, commit, amend |
-| Lịch sử | Sơ đồ nhánh, nhãn nhánh/tag, file và diff của từng commit, **cherry-pick, revert**, reset về một commit |
+| Thay đổi | Danh sách file, diff, stage/bỏ stage/bỏ thay đổi theo file, **theo từng đoạn và từng dòng**, commit, amend |
+| Lịch sử | Sơ đồ nhánh, nhãn nhánh/tag, file và diff của từng commit, **cherry-pick, revert**, reset về một commit, **rebase interactive: đổi thứ tự, gộp, bỏ, sửa nội dung commit** |
 | Nhánh | Tạo, chuyển, merge, **rebase, xóa (trên máy và trên remote), bấm vào nhánh để nhảy tới commit của nó** |
 | Tag | **Tạo, push, xóa trên máy, bấm để nhảy tới commit** |
 | Mạng | Fetch, pull, push, **force push** |
 | Stash | Tạo, **xem nội dung**, apply, pop, xóa |
 | Đang làm dở | Merge: xử lý xung đột, commit hoặc hủy. **Rebase, cherry-pick, revert: tiếp tục, bỏ qua commit, hủy** |
 | Khung | **Kéo giãn được, app nhớ kích thước** |
+| Ngôn ngữ | **Tiếng Việt hoặc tiếng Anh, đổi trong app** |
 
-Chữ đậm là phần thêm ở đợt 2. Push tag và xóa tag trên máy là tôi thêm **[Đề xuất]**: tạo tag mà không push hay sửa sai được thì chưa dùng được.
+Chữ đậm là phần thêm ở đợt 2 và 3. Push tag và xóa tag trên máy là tôi thêm **[Đề xuất]**: tạo tag mà không push hay sửa sai được thì chưa dùng được.
 
-**Chưa làm:** stage từng dòng, rebase tương tác (gộp hay đổi thứ tự commit), submodule, LFS, git-flow, Mercurial, pull request, tự fetch định kỳ, tự cập nhật app, macOS/Linux.
+**Chưa làm:** submodule, LFS, git-flow, Mercurial, pull request, tự fetch định kỳ, tự cập nhật app, macOS/Linux.
 
 ## 4. Các cách đã cân nhắc
 
@@ -53,7 +54,9 @@ Chữ đậm là phần thêm ở đợt 2. Push tag và xóa tag trên máy là
 
 ## 5. Giao diện
 
-Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Chữ tiếng Việt, giữ nguyên thuật ngữ Git. Sáng/tối theo Windows.
+Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Sáng/tối theo Windows.
+
+**Hai thứ tiếng [Bạn chốt]:** mỗi lúc cả app chỉ dùng một thứ tiếng, đổi ở cuối menu tên repo, mặc định tiếng Việt. Bản tiếng Việt dịch cả thuật ngữ Git (commit là "bản ghi", stage là "chọn", push là "đẩy lên"…). Những thứ app không dịch được: nguyên văn lỗi của Git và GitHub, nội dung do Git tự đặt như "Merge branch …", hộp chọn thư mục của Windows và cửa sổ đăng nhập GitHub.
 
 **Ý chính [Đề xuất]: lịch sử là bản đồ tàu điện, mỗi nhánh là một tuyến có màu riêng.** Màu tính từ tên nhánh nên mở lại vẫn như cũ; `main` luôn cùng một màu. Có 7 màu, hai nhánh chỉ chung màu khi đã hết màu trống, nên thêm nhánh mới có thể làm một nhánh khác đổi màu. Màu đó theo nhánh đi khắp app: đường trong sơ đồ, chấm ở thanh bên, nhãn commit, và nút Commit khi đang đứng ở nhánh đó. Phần còn lại giữ màu trung tính; xanh lá/đỏ/vàng chỉ dành cho thêm/xóa/cảnh báo.
 
@@ -63,17 +66,17 @@ Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Chữ tiế
 - Diff có số dòng, ẩn phần đầu kỹ thuật của Git, mỗi đoạn có nút riêng.
 
 ```
-┌ cua-hang-game ▾  fix-ui      Fetch  Pull 2  Push 1 ▾  Stash      tai-khoan-github ▾  ─ □ ✕ ┐
-├───────────────┬───────────────────────────┬──────────────────────────────────────────────┤
-│ Thay đổi    3 │ Đã stage 1                │ main.ts  app/src              Stage file      │
-│ Lịch sử       │ ☑ main.ts  app/src      M │ Dòng 10–14          Bỏ đoạn…  Stage đoạn      │
-│ Nhánh       + │ Chưa stage 2              │  10 10   const a = 5                          │
-│ ● fix-ui      │ ☐ ghi chú.md  thư mục   M │  11    − const b = 2                          │
-│ ○ main        │ ☐ [id].ts  app/src      ? │     11 + const b = 3                          │
-│ Remote        ├───────────────────────────┤                                              │
-│ Tag           │ Nội dung commit           │                                              │
-│ Stash         │ ☐ Amend  [Commit vào …]   │                                              │
-└───────────────┴───────────────────────────┴──────────────────────────────────────────────┘
+┌ cua-hang-game ▾  fix-ui   Kiểm tra  Kéo về 2  Đẩy lên 1 ▾  Cất tạm   tai-khoan-github  ─ □ ✕ ┐
+├───────────────┬───────────────────────────┬──────────────────────────────────────────────────┤
+│ Thay đổi    3 │ Đã chọn 1                 │ main.ts  app/src                       Chọn tệp  │
+│ Lịch sử       │ ☑ main.ts  app/src      S │ Dòng 10–14                 Bỏ đoạn…  Chọn đoạn   │
+│ Nhánh       + │ Chưa chọn 2               │  10 10   const a = 5                             │
+│ ● fix-ui      │ ☐ ghi chú.md  thư mục   S │  11    − const b = 2                             │
+│ ○ main        │ ☐ [id].ts  app/src      ? │     11 + const b = 3                             │
+│ Trên máy chủ  ├───────────────────────────┤                                                  │
+│ Thẻ           │ Nội dung bản ghi          │                                                  │
+│ Cất tạm       │ ☐ Sửa cuối   [Ghi vào …]  │                                                  │
+└───────────────┴───────────────────────────┴──────────────────────────────────────────────────┘
 ```
 
 ## 6. Tài khoản
@@ -94,12 +97,14 @@ Token do Git Credential Manager giữ trong kho mật khẩu Windows. App không
 app/src/      React + TypeScript + Vite + Tailwind + shadcn
   App.tsx       trạng thái, làm mới, chạy từng thao tác
   actions.ts    các thao tác Git, menu và hộp xác nhận của chúng
+  text.ts       toàn bộ chữ của app ở hai thứ tiếng, lời giải thích cho lỗi hay gặp
+  Rearrange.tsx hộp rebase interactive
   graph.ts      xếp làn, màu tuyến theo nhánh
   diff.ts       đọc diff thành từng đoạn có số dòng
 src-tauri/src/  Rust
   git.rs        chạy git.exe: thư mục, tham số, stdin; trả stdout/stderr/mã thoát
   read.rs       đọc: status, log, nhánh, tag, stash, diff
-  patch.rs      cắt diff thành từng đoạn để stage riêng
+  patch.rs      cắt diff thành từng đoạn, hoặc chỉ vài dòng của đoạn, để stage riêng
   ops.rs        ghi: stage, commit, nhánh, merge, rebase, stash, push…
   accounts.rs   mục 6
   repos.rs      danh sách repo đã thêm (file JSON, chỉ chứa đường dẫn)
@@ -109,8 +114,9 @@ src-tauri/src/  Rust
 - Giao diện chỉ gọi được các hành động có tên (`commit`, `push`…), không gửi được lệnh Git tùy ý.
 - Tên nhánh, URL bắt đầu bằng `-` bị từ chối; đường dẫn file truyền qua stdin, không ghép vào dòng lệnh.
 - Diff và nội dung commit luôn hiện dạng chữ thuần, không dựng thành HTML.
+- Lỗi do phần Rust tự báo là một mã (`DETACHED`, `CHANGED`…), giao diện dịch ra chữ.
 - Mỗi repo chỉ chạy một thao tác ghi tại một thời điểm; trong lúc chạy các nút bị khóa.
-- Làm mới khi cửa sổ được chọn lại và sau mỗi thao tác. Không theo dõi file liên tục.
+- Làm mới khi cửa sổ được chọn lại, sau mỗi thao tác và khi bấm F5. Không theo dõi file liên tục.
 
 ## 8. Hành vi cần đúng
 
@@ -121,12 +127,14 @@ src-tauri/src/  Rust
 - **Amend:** cảnh báo nếu commit cuối đã được push.
 - **Stash:** đặt được tên; có ô chọn gồm cả file chưa được Git theo dõi, mặc định bật.
 - **Từng đoạn:** nếu file đã đổi so với lúc hiện diff thì báo và không làm gì. Không có nút theo đoạn cho file mới, file đổi tên, file nhị phân, file xung đột, và đoạn bị cắt không hiện hết.
+- **Từng dòng:** bấm, kéo hoặc Shift+bấm trên các dòng thay đổi của một đoạn thì nút của đoạn đó chỉ làm với các dòng này. Chỗ nào có nút theo đoạn thì chọn được dòng.
+- **Rebase interactive:** từ commit được bấm tới đầu nhánh. Không làm khi có commit merge ở giữa, khi còn thay đổi chưa commit, hoặc khi nhánh đã đổi từ lúc mở hộp. Có commit đã push thì báo trước là phải force push. Gặp xung đột thì xử lý như rebase thường, hủy thì về như cũ.
 - **Xóa nhánh:** hộp xác nhận ghi số commit chỉ có trên nhánh đó, tức là sẽ mất.
 - **Force push:** dùng `--force-with-lease --force-if-includes`, nên không ghi đè được commit của người khác mà bạn chưa gộp.
 - **Cherry-pick, revert một commit merge:** tính theo cha thứ nhất, giống phần diff.
 - **Hỏi xác nhận, có ghi tên file/nhánh, trước khi:** bỏ thay đổi, reset hard, xóa stash, xóa nhánh/tag, rebase, force push, hủy thao tác đang dở. File chưa được Git theo dõi khi bỏ sẽ bị xóa hẳn, hộp thoại nói rõ điều đó.
 - **Đang làm dở:** hiện thanh báo nói rõ bước tiếp theo. Merge: xử lý hết xung đột thì commit để kết thúc. Rebase, cherry-pick, revert: bấm Tiếp tục, app dùng lại nội dung commit cũ. Stash pop bị xung đột thì chỉ hiện file xung đột, stash vẫn còn.
-- **Lỗi:** hiện nguyên văn thông báo của Git. Riêng lỗi do sai tài khoản thì nói rõ là không có quyền và có nút đổi tài khoản. Dừng vì xung đột thì thanh báo thay cho câu của Git.
+- **Lỗi:** lỗi hay gặp thì giải thích bằng tiếng đang dùng, nguyên văn của Git nằm ngay bên dưới; lỗi khác hiện thẳng nguyên văn. Riêng lỗi do sai tài khoản thì nói rõ là không có quyền và có nút đổi tài khoản. Dừng vì xung đột thì thanh báo thay cho câu của Git.
 - **Thao tác mạng:** có nút Hủy.
 - **Không tìm thấy Git:** hiện màn hình báo cần cài Git.
 - **Repo chưa có commit nào:** mở được và commit lần đầu được.
@@ -134,7 +142,7 @@ src-tauri/src/  Rust
 ## 9. Kiểm thử
 
 - Rust: test với Git thật trên repo tạm; dùng bare repo trên đĩa làm remote để thử push, pull, push bị từ chối, merge xung đột, stash.
-- TypeScript: test thuật toán xếp nhánh, màu tuyến, đọc diff, và các luồng chính trên giao diện với Git giả.
+- TypeScript: test thuật toán xếp nhánh, màu tuyến, đọc diff, và các luồng chính trên giao diện với Git giả. Có test chặn chữ của thứ tiếng này lẫn vào thứ tiếng kia.
 - App thật: script bấm chuột qua các luồng trên repo mẫu và bản clone, sáng và tối.
 - Tài khoản: kiểm tay trên 4 repo thật, chỉ dùng thao tác đọc (fetch, ls-remote).
 
