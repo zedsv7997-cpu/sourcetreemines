@@ -45,9 +45,35 @@ pub enum Step {
     Abort,
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum TodoAction {
+    Pick,
+    Fixup,
+    Drop,
+}
+
+/// Một dòng của danh sách rebase. Có `message` thì làm xong dòng này sẽ đặt lại nội dung commit.
+#[derive(Deserialize)]
+pub struct Todo {
+    pub id: String,
+    pub action: TodoAction,
+    pub message: Option<String>,
+}
+
 /// Tên nhánh/URL bắt đầu bằng '-' sẽ bị Git hiểu thành tùy chọn.
 fn check_name(name: &str) -> Done {
-    if name.is_empty() || name.starts_with('-') { Err(format!("Tên không hợp lệ: {name}")) } else { Ok(()) }
+    if name.is_empty() || name.starts_with('-') { Err(format!("BAD_NAME\t{name}")) } else { Ok(()) }
+}
+
+/// Tag trùng tên được Git ưu tiên hơn nhánh, khi đó phải gọi nhánh bằng tên đầy đủ.
+fn branch_ref(repo: &Path, name: &str) -> Result<String, String> {
+    check_name(name)?;
+    if !read::tags(repo)?.iter().any(|t| t.name == name) {
+        return Ok(name.into());
+    }
+    let remote = read::branches(repo)?.iter().any(|b| b.remote && b.name == name);
+    Ok(format!("refs/{}/{name}", if remote { "remotes" } else { "heads" }))
 }
 
 /// Đường dẫn đi qua stdin: không giới hạn độ dài dòng lệnh, và `[id]`, `*` không bị hiểu thành mẫu.
@@ -83,11 +109,11 @@ pub fn discard(repo: &Path, paths: &[String]) -> Done {
     for path in paths {
         match files.iter().find(|f| f.path == *path) {
             Some(f) if f.untracked && path.ends_with('/') => {
-                return Err(format!("{path} là một repo khác, app không xóa."));
+                return Err(format!("NESTED\t{path}"));
             }
             Some(f) if f.untracked => untracked.push(repo.join(path)),
             Some(f) if !f.conflict && f.worktree != ' ' => tracked.push(path.clone()),
-            _ => return Err(format!("Không bỏ thay đổi được: {path}. Hãy làm mới rồi thử lại.")),
+            _ => return Err(format!("CANT_DISCARD\t{path}")),
         }
     }
     with_paths(repo, &["restore", "--worktree"], &tracked)?;
@@ -98,12 +124,13 @@ pub fn discard(repo: &Path, paths: &[String]) -> Done {
 }
 
 /// Tính lại diff rồi tìm đúng đoạn người dùng đã thấy; file đã đổi thì dấu vân tay không khớp nữa.
-pub fn hunk(repo: &Path, path: &str, id: &str, op: HunkOp) -> Done {
+/// `lines`: chỉ làm với các dòng này của đoạn.
+pub fn hunk(repo: &Path, path: &str, id: &str, lines: Option<&[usize]>, op: HunkOp) -> Done {
     let diff = read::tracked_diff(repo, path, op == HunkOp::Unstage).run()?.stdout;
     let parts = patch::split(&diff);
     let hunk = parts.hunks.iter().find(|h| patch::id(h) == id);
     let reverse = op != HunkOp::Stage;
-    let one = hunk.and_then(|h| parts.only(h, reverse)).ok_or(format!("{path} đã thay đổi. Hãy xem lại rồi thử lại."))?;
+    let one = hunk.and_then(|h| parts.only(h, lines, reverse)).ok_or(format!("CHANGED\t{path}"))?;
     let mut args = vec!["apply", "--whitespace=nowarn"];
     if op != HunkOp::Discard {
         args.push("--cached");
@@ -137,13 +164,49 @@ pub fn checkout(repo: &Path, name: &str, remote: bool) -> Done {
 }
 
 pub fn merge(repo: &Path, branch: &str) -> Done {
-    check_name(branch)?;
-    git(repo).args(["merge", "--no-edit", branch]).ok().map(drop)
+    git(repo).args(["merge", "--no-edit", &branch_ref(repo, branch)?]).ok().map(drop)
 }
 
 pub fn rebase(repo: &Path, onto: &str) -> Done {
-    check_name(onto)?;
-    git(repo).args(["rebase", onto]).ok().map(drop)
+    git(repo).args(["rebase", &branch_ref(repo, onto)?]).ok().map(drop)
+}
+
+/// Rebase interactive các commit mới nhất của nhánh đang đứng. `todo` xếp từ cũ tới mới và phải đủ mặt các commit đó.
+pub fn rearrange(repo: &Path, todo: &[Todo]) -> Done {
+    let max = format!("--max-count={}", todo.len());
+    let out = git(repo).read_only().args(["rev-list", "--first-parent", "--parents", &max, "HEAD"]).ok()?;
+    let chain: Vec<Vec<&str>> = out.lines().map(|l| l.split(' ').collect()).collect();
+    let same = chain.len() == todo.len() && chain.iter().all(|c| c.len() <= 2 && todo.iter().any(|t| t.id == c[0]));
+    let Some(oldest) = chain.last().filter(|_| same) else { return Err("BRANCH_CHANGED".into()) };
+
+    // Trình soạn thảo của Git chỉ là lệnh chép các file này vào thư mục rebase. Nhờ vậy dừng vì xung đột rồi
+    // tiếp tục vẫn còn đủ nội dung mới, và Git tự dọn khi xong hoặc khi hủy.
+    let dir = git(repo).read_only().args(["rev-parse", "--absolute-git-dir"]).ok()?;
+    let dir = format!("{}/sourcetreemine", dir.trim_end());
+    let write = || {
+        fs::create_dir_all(&dir)?;
+        let mut list = String::new();
+        for (i, t) in todo.iter().enumerate() {
+            let action = match t.action {
+                TodoAction::Pick => "pick",
+                TodoAction::Fixup => "fixup",
+                TodoAction::Drop => "drop",
+            };
+            list += &format!("{action} {}\n", t.id);
+            if let Some(message) = &t.message {
+                fs::write(format!("{dir}/message-{i}"), message)?;
+                list += "exec git commit -q --amend --no-verify --allow-empty --cleanup=whitespace ";
+                list += &format!("-F \"$(git rev-parse --git-path rebase-merge/message-{i})\"\n");
+            }
+        }
+        fs::write(format!("{dir}/git-rebase-todo"), list)
+    };
+    let done = write().map_err(|e: std::io::Error| format!("{dir}: {e}")).and_then(|()| {
+        let cmd = git(repo).args(["rebase", "-i", oldest.get(1).unwrap_or(&"--root")]);
+        cmd.env("STM_TODO", &dir).env("GIT_SEQUENCE_EDITOR", r#"f() { cp "$STM_TODO"/* "${1%/*}"; }; f"#).ok().map(drop)
+    });
+    let _ = fs::remove_dir_all(&dir);
+    done
 }
 
 /// Commit merge thì tính theo cha thứ nhất, giống phần diff.
@@ -163,7 +226,7 @@ pub fn revert(repo: &Path, id: &str) -> Done {
 
 /// Tiếp tục, bỏ qua hoặc hủy thao tác đang dở. Tên trạng thái cũng là tên lệnh Git.
 pub fn resume(repo: &Path, step: Step) -> Done {
-    let state = read::status(repo)?.state.ok_or("Không còn thao tác nào đang dở.")?;
+    let state = read::status(repo)?.state.ok_or("NO_STATE")?;
     let step = match step {
         Step::Continue => "--continue",
         Step::Skip => "--skip",
@@ -214,7 +277,7 @@ pub fn stash_push(repo: &Path, message: &str, untracked: bool) -> Done {
 /// Số thứ tự stash đổi khi terminal thêm/bớt stash, nên phải khớp cả mã.
 pub fn stash_op(repo: &Path, index: usize, id: &str, op: StashOp) -> Done {
     if !read::stashes(repo)?.iter().any(|s| s.index == index && s.id == id) {
-        return Err("Danh sách stash đã thay đổi. Hãy xem lại rồi thử lại.".into());
+        return Err("STASH_CHANGED".into());
     }
     let op = match op {
         StashOp::Apply => "apply",
@@ -236,19 +299,19 @@ pub fn pull(repo: &Path, r: &Running) -> Done {
 fn default_remote(repo: &Path) -> Result<String, String> {
     let remotes = git(repo).read_only().args(["remote"]).ok()?;
     let remote = remotes.lines().find(|n| *n == "origin").or(remotes.lines().next());
-    remote.map(String::from).ok_or("Repo chưa có remote nào.".into())
+    remote.map(String::from).ok_or("NO_REMOTE".into())
 }
 
 pub fn push(repo: &Path, force: bool, r: &Running) -> Done {
     let status = read::status(repo)?;
-    let branch = status.branch.ok_or("HEAD đang tách rời, hãy chuyển sang một nhánh trước khi push.")?;
+    let branch = status.branch.ok_or("DETACHED")?;
     let mut args = vec!["push".to_string()];
     if force {
         // Chỉ ghi đè những commit mà nhánh này đã từng có, không đụng commit người khác vừa đẩy lên.
         args.extend(["--force-with-lease".into(), "--force-if-includes".into()]);
     }
     if status.upstream.is_none() {
-        args.extend(["-u".into(), default_remote(repo)?, branch]);
+        args.extend(["-u".into(), default_remote(repo)?, format!("refs/heads/{branch}")]);
     }
     git(repo).args(args).running(r).ok().map(drop)
 }
@@ -262,7 +325,7 @@ pub fn push_tag(repo: &Path, name: &str, r: &Running) -> Done {
 pub fn delete_remote_branch(repo: &Path, name: &str, r: &Running) -> Done {
     let remotes = git(repo).read_only().args(["remote"]).ok()?;
     let split = remotes.lines().filter_map(|remote| Some((remote, name.strip_prefix(remote)?.strip_prefix('/')?)));
-    let (remote, branch) = split.max_by_key(|(remote, _)| remote.len()).ok_or(format!("Không rõ {name} thuộc remote nào."))?;
+    let (remote, branch) = split.max_by_key(|(remote, _)| remote.len()).ok_or(format!("UNKNOWN_REMOTE\t{name}"))?;
     match git(repo).args(["push", remote, "--delete", &format!("refs/heads/{branch}")]).running(r).ok() {
         // Người khác đã xóa trước: chỉ còn dọn bản ghi trên máy.
         Err(e) if e != CANCELLED && e.contains("remote ref does not exist") => {
@@ -278,7 +341,7 @@ pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Re
     let name = url.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or_default();
     let name = name.strip_suffix(".git").unwrap_or(name);
     if name.is_empty() || name == "." || name == ".." {
-        return Err(format!("Không lấy được tên repo từ {url}"));
+        return Err(format!("NO_REPO_NAME\t{url}"));
     }
     let dest = parent.join(name);
     let mut cmd = git_global().args(["clone"]);

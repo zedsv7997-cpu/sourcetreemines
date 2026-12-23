@@ -7,7 +7,7 @@ pub mod repos;
 
 use accounts::Account;
 use git::Running;
-use ops::{HunkOp, ResetMode, StashOp, Step};
+use ops::{HunkOp, ResetMode, StashOp, Step, Todo};
 use read::{Branch, Commit, CommitFile, DiffText, LastCommit, Stash, Status, Tag};
 use repos::Repos;
 use std::{
@@ -28,7 +28,7 @@ struct App {
 impl App {
     /// Mỗi lúc chỉ một thao tác ghi.
     fn write<T>(&self, f: impl FnOnce(&Running) -> Res<T>) -> Res<T> {
-        let _guard = self.busy.try_lock().map_err(|_| "Đang có thao tác khác chạy.")?;
+        let _guard = self.busy.try_lock().map_err(|_| "BUSY")?;
         f(&self.running)
     }
 }
@@ -143,8 +143,8 @@ fn discard(app: State<App>, repo: PathBuf, paths: Vec<String>) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn hunk(app: State<App>, repo: PathBuf, path: String, id: String, op: HunkOp) -> Res<()> {
-    app.write(|_| ops::hunk(&repo, &path, &id, op))
+fn hunk(app: State<App>, repo: PathBuf, path: String, id: String, lines: Option<Vec<usize>>, op: HunkOp) -> Res<()> {
+    app.write(|_| ops::hunk(&repo, &path, &id, lines.as_deref(), op))
 }
 
 #[tauri::command(async)]
@@ -170,6 +170,11 @@ fn merge(app: State<App>, repo: PathBuf, branch: String) -> Res<()> {
 #[tauri::command(async)]
 fn rebase(app: State<App>, repo: PathBuf, onto: String) -> Res<()> {
     app.write(|_| ops::rebase(&repo, &onto))
+}
+
+#[tauri::command(async)]
+fn rearrange(app: State<App>, repo: PathBuf, todo: Vec<Todo>) -> Res<()> {
+    app.write(|_| ops::rearrange(&repo, &todo))
 }
 
 #[tauri::command(async)]
@@ -221,7 +226,7 @@ fn stash_op(app: State<App>, repo: PathBuf, index: usize, id: String, op: StashO
 #[tauri::command(async)]
 fn edit_conflict(repo: PathBuf, path: String) -> Res<()> {
     if !read::status(&repo)?.files.iter().any(|f| f.conflict && f.path == path) {
-        return Err(format!("{path} không còn xung đột."));
+        return Err(format!("RESOLVED\t{path}"));
     }
     let code = ["LOCALAPPDATA", "ProgramFiles"].iter().filter_map(std::env::var_os).map(|dir| {
         let dir = Path::new(&dir);
@@ -284,11 +289,6 @@ fn set_account(app: State<App>, repo: PathBuf, username: String) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn account_hint(error: String) -> bool {
-    accounts::hint(&error)
-}
-
-#[tauri::command(async)]
 fn cancel(app: State<App>) {
     app.running.cancel();
 }
@@ -303,10 +303,11 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // Mục Dán trong menu của app cần đọc clipboard, chỉ bật được khi tự tạo cửa sổ.
+            let config = &app.config().app.windows[0];
+            let w = tauri::WebviewWindowBuilder::from_config(app, config)?.enable_clipboard_access().build()?;
             // WebView2 trắng tới khi vẽ xong trang: đặt sẵn màu nền để không nháy trắng lúc mở ở chế độ tối.
-            if let Some(w) = app.get_webview_window("main")
-                && w.theme().ok() == Some(tauri::Theme::Dark)
-            {
+            if w.theme().ok() == Some(tauri::Theme::Dark) {
                 let _ = w.set_background_color(Some(tauri::window::Color(25, 32, 43, 255)));
             }
             Ok(())
@@ -337,6 +338,7 @@ pub fn run() {
             delete_branch,
             merge,
             rebase,
+            rearrange,
             cherry_pick,
             revert,
             resume,
@@ -356,7 +358,6 @@ pub fn run() {
             list_accounts,
             login,
             set_account,
-            account_hint,
             cancel
         ])
         .run(tauri::generate_context!())

@@ -82,7 +82,7 @@ fn discard_nested_repo_refused() {
     r.git(&["init", "-q", "lồng"]);
     r.write("lồng/a.txt", "1");
     assert_eq!(st(&r), [" ? lồng/"]);
-    assert!(discard(&r.path, &p(&["lồng/"])).unwrap_err().contains("repo khác"));
+    assert!(discard(&r.path, &p(&["lồng/"])).unwrap_err().starts_with("NESTED\t"));
     assert!(r.exists("lồng/a.txt"));
 }
 
@@ -214,7 +214,7 @@ fn stash_changed_is_refused() {
     let seen = stashes(&r.path).unwrap().remove(0);
     r.write("a.txt", "3");
     r.git(&["stash", "push", "-q", "-m", "từ terminal"]);
-    assert!(stash_op(&r.path, 0, &seen.id, StashOp::Drop).unwrap_err().contains("đã thay đổi"));
+    assert!(stash_op(&r.path, 0, &seen.id, StashOp::Drop).unwrap_err().starts_with("STASH_CHANGED"));
     assert_eq!(stashes(&r.path).unwrap().len(), 2);
 }
 
@@ -326,7 +326,7 @@ fn rebase_skip_and_abort() {
     resume(&r.path, Step::Abort).unwrap();
     assert_eq!(r.read("a.txt"), "từ b lần 2\n");
     assert_eq!(status(&r.path).unwrap().branch.as_deref(), Some("b"));
-    assert!(resume(&r.path, Step::Abort).unwrap_err().contains("Không còn"));
+    assert!(resume(&r.path, Step::Abort).unwrap_err().starts_with("NO_STATE"));
 }
 
 #[test]
@@ -419,4 +419,103 @@ fn empty_cherry_pick_can_be_skipped() {
         resume(&r.path, Step::Skip).unwrap();
     }
     assert_eq!((status(&r.path).unwrap().state, names(&r).len()), (None, 3));
+}
+
+/// Tag và nhánh cùng tên: thao tác với nhánh phải dùng đúng nhánh.
+#[test]
+fn branch_with_the_same_name_as_a_tag() {
+    let r = Repo::new();
+    let first = r.commit("a.txt", "1\n", "một");
+    r.git(&["tag", "v1"]);
+    create_branch(&r.path, "v1", &first).unwrap();
+    let tip = r.commit("b.txt", "1\n", "chỉ có trên nhánh");
+    checkout(&r.path, "main", false).unwrap();
+    merge(&r.path, "v1").unwrap();
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), tip);
+    r.git(&["reset", "-q", "--hard", &first]);
+    r.commit("c.txt", "1\n", "của main");
+    rebase(&r.path, "v1").unwrap();
+    assert_eq!(r.git(&["rev-parse", "HEAD~1"]), tip);
+    checkout(&r.path, "v1", false).unwrap();
+    assert_eq!(status(&r.path).unwrap().branch.as_deref(), Some("v1"));
+}
+
+fn todo(id: &str, action: TodoAction, message: Option<&str>) -> Todo {
+    Todo { id: id.into(), action, message: message.map(String::from) }
+}
+
+/// Một commit gốc rồi mỗi commit thêm một file cùng tên.
+fn chain(names: &[&str]) -> (Repo, Vec<String>) {
+    let r = Repo::new();
+    r.commit("gốc", "1\n", "gốc");
+    let ids = names.iter().map(|n| r.commit(n, "1\n", n)).collect();
+    (r, ids)
+}
+
+fn subjects(r: &Repo) -> Vec<String> {
+    r.git(&["log", "--format=%s"]).lines().map(String::from).collect()
+}
+
+#[test]
+fn rearrange_moves_squashes_drops_and_renames() {
+    use TodoAction::*;
+    let (r, c) = chain(&["a", "b", "c", "d"]);
+    // Hook của repo không được chặn việc đổi nội dung.
+    r.write(".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+    let text = "#9 gộp a và d\n\nthân \"có\" $dấu `lạ`\n# giữ dòng này";
+    let list = [todo(&c[2], Pick, None), todo(&c[1], Drop, None), todo(&c[0], Pick, None), todo(&c[3], Fixup, Some(text))];
+    rearrange(&r.path, &list).unwrap();
+    assert_eq!(subjects(&r), ["#9 gộp a và d", "c", "gốc"]);
+    assert_eq!(r.git(&["log", "-1", "--format=%B"]), text);
+    assert_eq!(r.git(&["show", "--format=", "--name-only", "HEAD"]), "a\nd");
+    assert!(!r.exists("b"));
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.branch.as_deref(), s.state, s.files.len()), (Some("main"), None, 0));
+    assert!(!r.exists(".git/sourcetreemine"));
+}
+
+#[test]
+fn rearrange_can_reach_the_first_commit() {
+    let (r, c) = chain(&["a"]);
+    let root = r.git(&["rev-list", "--max-parents=0", "HEAD"]);
+    rearrange(&r.path, &[todo(&c[0], TodoAction::Pick, Some("đứng đầu")), todo(&root, TodoAction::Pick, None)]).unwrap();
+    assert_eq!(subjects(&r), ["gốc", "đứng đầu"]);
+}
+
+/// Dừng vì xung đột rồi mới tiếp tục: nội dung mới vẫn được dùng, và số bước không tính lệnh app chèn vào.
+#[test]
+fn rearrange_survives_a_conflict() {
+    use TodoAction::*;
+    let r = Repo::new();
+    r.commit("a", "1\n", "gốc");
+    let one = r.commit("a", "2\n", "một");
+    let two = r.commit("a", "3\n", "hai");
+    let three = r.commit("b", "1\n", "ba");
+    let list = [todo(&two, Pick, Some("hai, viết lại")), todo(&one, Drop, None), todo(&three, Pick, Some("ba, viết lại"))];
+    assert!(rearrange(&r.path, &list).unwrap_err().contains("CONFLICT"));
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.state.as_deref(), s.rebasing.as_deref(), s.step), (Some("rebase"), Some("main"), Some((1, 3))));
+    r.write("a", "3\n");
+    stage(&r.path, &p(&["a"])).unwrap();
+    resume(&r.path, Step::Continue).unwrap();
+    assert_eq!(subjects(&r), ["ba, viết lại", "hai, viết lại", "gốc"]);
+}
+
+#[test]
+fn rearrange_refuses_a_stale_or_merged_list() {
+    use TodoAction::*;
+    let (r, c) = chain(&["a", "b"]);
+    let list = [todo(&c[1], Pick, None), todo(&c[0], Pick, None)];
+    let newer = r.commit("c", "1\n", "thêm ở terminal");
+    assert!(rearrange(&r.path, &list).unwrap_err().starts_with("BRANCH_CHANGED"));
+    assert!(rearrange(&r.path, &[]).unwrap_err().starts_with("BRANCH_CHANGED"));
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), newer);
+
+    r.git(&["switch", "-q", "-c", "b", &c[0]]);
+    r.commit("d", "1\n", "ở b");
+    r.git(&["switch", "-q", "main"]);
+    r.git(&["merge", "-q", "--no-edit", "b"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    assert!(rearrange(&r.path, &[todo(&newer, Pick, None), todo(&head, Pick, None)]).unwrap_err().starts_with("BRANCH_CHANGED"));
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
 }

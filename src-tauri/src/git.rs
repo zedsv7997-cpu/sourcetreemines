@@ -14,7 +14,8 @@ use std::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Giao diện nhận ra hai chuỗi này để hiện màn hình riêng / bỏ qua.
+/// Lỗi do app tự báo là một mã viết hoa, có thể kèm một tham số sau dấu tab; giao diện dịch sang chữ (text.ts).
+/// Còn lại là nguyên văn của Git. Hai mã này được xử lý riêng: hiện màn hình khác, và bỏ qua.
 pub const GIT_NOT_FOUND: &str = "GIT_NOT_FOUND";
 pub const CANCELLED: &str = "CANCELLED";
 
@@ -158,6 +159,6 @@ impl<'a> Cmd<'a> {
             return Ok(stdout);
         }
         let msg = format!("{}\n{}", out.stderr, stdout.trim()).trim().to_string();
-        Err(if msg.is_empty() { format!("Git thoát với mã {}", out.code) } else { msg })
+        Err(if msg.is_empty() { format!("EXIT\t{}", out.code) } else { msg })
     }
 }

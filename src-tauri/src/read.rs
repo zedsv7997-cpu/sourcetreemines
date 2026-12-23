@@ -110,7 +110,7 @@ fn read<'a>(repo: &Path) -> Cmd<'a> {
 
 /// Mã commit từ giao diện phải là hex, để không thành tham số khác của Git.
 pub fn check_id(id: &str) -> Result<(), String> {
-    if id.len() >= 4 && id.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { Err("Mã commit không hợp lệ".into()) }
+    if id.len() >= 4 && id.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { Err("BAD_ID".into()) }
 }
 
 pub fn status(repo: &Path) -> Result<Status, String> {
@@ -192,10 +192,16 @@ pub fn status(repo: &Path) -> Result<Status, String> {
         s.merge_msg = Some(msg.trim().to_string());
         let text = |file: &str| fs::read_to_string(dir.join(file)).ok().map(|t| t.trim().to_string());
         let number = |file: &str| text(file)?.parse().ok();
-        for (dir, now, end) in [("rebase-merge", "msgnum", "end"), ("rebase-apply", "next", "last")] {
+        // Đếm commit, không đếm lệnh "exec" mà `ops::rearrange` chèn vào.
+        let commits =
+            |file: &str| text(file).map(|t| t.lines().filter(|l| !l.is_empty() && !l.starts_with("exec ")).count() as u32);
+        for dir in ["rebase-merge", "rebase-apply"] {
             if let Some(head) = text(&format!("{dir}/head-name")) {
                 s.rebasing = head.strip_prefix("refs/heads/").map(String::from);
-                s.step = number(&format!("{dir}/{now}")).zip(number(&format!("{dir}/{end}")));
+                s.step = match commits(&format!("{dir}/done")).zip(commits(&format!("{dir}/git-rebase-todo"))) {
+                    Some((done, left)) => Some((done, done + left)),
+                    None => number(&format!("{dir}/next")).zip(number(&format!("{dir}/last"))),
+                };
             }
         }
     }

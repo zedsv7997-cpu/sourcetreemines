@@ -10,7 +10,10 @@
   },
   "app": {
     "windows": [
-      { "title": "SourceTreeMine", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560, "decorations": false }
+      {
+        "title": "SourceTreeMine", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560, "decorations": false,
+        "browserAcceleratorKeys": false, "create": false
+      }
     ],
     "security": {
       "dangerousDisableAssetCspModification": ["style-src"],

@@ -46,9 +46,9 @@ fn push_rejected_then_pull_merges() {
 fn push_without_remote_or_branch() {
     let r = Repo::new();
     let id = r.commit("a.txt", "1", "một");
-    assert!(ops::push(&r.path, false, &Running::default()).unwrap_err().contains("chưa có remote"));
+    assert!(ops::push(&r.path, false, &Running::default()).unwrap_err().starts_with("NO_REMOTE"));
     r.git(&["switch", "-q", "--detach", &id]);
-    assert!(ops::push(&r.path, false, &Running::default()).unwrap_err().contains("tách rời"));
+    assert!(ops::push(&r.path, false, &Running::default()).unwrap_err().starts_with("DETACHED"));
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn account_needed_only_for_github_https() {
 fn account_from_url_userinfo() {
     assert_eq!(account_of("https://ten-toi@github.com/a/b.git").username.as_deref(), Some("ten-toi"));
     let token = format!("ghp_{}", "a".repeat(36));
-    assert_eq!(account_of(&format!("https://{token}@github.com/a/b.git")).username.as_deref(), Some("(ghi trong URL)"));
+    assert_eq!(account_of(&format!("https://{token}@github.com/a/b.git")).username.as_deref(), Some("(URL)"));
 }
 
 #[test]
@@ -105,16 +105,6 @@ fn account_from_config() {
     assert_eq!(account(&r.path).unwrap(), Account { needed: true, username: None });
     r.git(&["config", KEY, "ten-toi"]);
     assert_eq!(account(&r.path).unwrap().username.as_deref(), Some("ten-toi"));
-}
-
-#[test]
-fn hint_cases() {
-    assert!(hint("remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found"));
-    assert!(hint(
-        "remote: Permission to a/b.git denied to c.\nfatal: unable to access '...': The requested URL returned error: 403"
-    ));
-    assert!(!hint("! [rejected] main -> main (fetch first)"));
-    assert!(!hint("fatal: unable to access '...': Could not resolve host: github.com"));
 }
 
 #[test]
@@ -199,7 +189,7 @@ fn delete_remote_branch_here_and_there() {
     assert_eq!(left(&o).len(), 3);
     ops::delete_remote_branch(&o.path, "origin/feat/x", &run).unwrap();
     assert_eq!(left(&o), ["origin/feat/y", "origin/main"]);
-    assert!(ops::delete_remote_branch(&r.path, "khác/main", &run).unwrap_err().contains("remote nào"));
+    assert!(ops::delete_remote_branch(&r.path, "khác/main", &run).unwrap_err().starts_with("UNKNOWN_REMOTE"));
 }
 
 /// Nhánh chưa gắn upstream nhưng đã có trên remote, ví dụ sau khi rebase một nhánh chỉ mới checkout về.
@@ -214,5 +204,16 @@ fn force_push_without_upstream() {
     assert!(ops::push(&r.path, false, &run).is_err());
     ops::push(&r.path, true, &run).unwrap();
     assert_eq!(r.other().git(&["log", "-1", "--format=%s"]), "một, sửa lại");
+    assert_eq!(status(&r.path).unwrap().upstream.as_deref(), Some("origin/main"));
+}
+
+/// Tag trùng tên nhánh: đẩy lần đầu phải đẩy đúng nhánh.
+#[test]
+fn first_push_of_a_branch_named_like_a_tag() {
+    let r = Repo::with_remote();
+    let id = r.commit("a.txt", "1\n", "một");
+    r.git(&["tag", "main"]);
+    ops::push(&r.path, false, &Running::default()).unwrap();
+    assert!(r.git(&["ls-remote", "origin", "refs/heads/main"]).starts_with(&id));
     assert_eq!(status(&r.path).unwrap().upstream.as_deref(), Some("origin/main"));
 }

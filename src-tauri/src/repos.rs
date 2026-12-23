@@ -11,7 +11,7 @@ pub struct Repos {
 
 pub fn load(file: &Path) -> Result<Repos, String> {
     match fs::read(file) {
-        Ok(data) => serde_json::from_slice(&data).map_err(|e| format!("File danh sách repo bị hỏng ({}): {e}", file.display())),
+        Ok(data) => serde_json::from_slice(&data).map_err(|e| format!("BROKEN_LIST\t{}: {e}", file.display())),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(Repos::default()),
         Err(e) => Err(format!("{}: {e}", file.display())),
     }
