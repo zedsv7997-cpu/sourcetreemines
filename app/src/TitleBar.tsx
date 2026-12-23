@@ -106,7 +106,7 @@ export function TitleBar(p: Bar) {
     <header className={cn('relative shrink-0 bg-sidebar', status && LINE)}>
       {/* Hàng 1: Logo TreeMine + Tab dự án kiểu Sourcetree + nút giao diện, ngôn ngữ, cửa sổ */}
       <div data-tauri-drag-region="deep" className="flex h-10 items-end justify-between gap-2 border-b pl-2.5">
-        <fieldset disabled={busy} className="flex min-w-0 items-end gap-1 overflow-x-auto pt-1.5">
+        <fieldset disabled={busy} className="flex min-w-0 items-end gap-1 overflow-x-auto overflow-y-hidden pt-1.5 [&::-webkit-scrollbar]:hidden">
           <AppLogo className="mr-1.5 mb-1.75 size-5.5" />
           {ordered.length === 0 ? (
             <DropdownMenu>
