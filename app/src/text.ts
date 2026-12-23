@@ -33,7 +33,7 @@ const en = {
   // lỗi
   gitError: 'Git reported an error', repoNotOpened: 'Could not open the repo',
   askTrust: (name: string) => `Do you trust ${name}?`, trustRepo: 'I trust this repo', dropRepo: 'Remove from the list',
-  askTrustHelp: 'This repo comes with settings that can run programs on your computer or expose your sign-in, so it has not been opened. Trust it only if you made these settings or know who did.',
+  askTrustHelp: 'This repo has settings that can run programs on your computer, send your code somewhere else or expose your sign-in, so it is not open. Trust it only if you made these settings or know who did.',
   switchAccount: 'Switch account', dismiss: 'Dismiss', details: 'What Git said', loading: 'Loading', notices: 'Notifications',
 
   // thanh bên
@@ -218,6 +218,8 @@ const en = {
   /** Mã lỗi do phần Rust trả về, có thể kèm một tham số. */
   errors: {
     BUSY: () => 'Another operation is still running.',
+    UNTRUSTED: () => 'The settings of this repo have just changed, so nothing was done. Review them first.',
+    UNKNOWN_REPO: () => 'This repo is no longer in the list. Add it again.',
     BAD_NAME: (name: string) => `Invalid name: ${name}`,
     BAD_ID: () => 'Invalid commit ID.',
     BAD_ACCOUNT: () => 'Invalid account name.',
@@ -299,7 +301,7 @@ const vi = (server: string): Text => ({
 
   gitError: 'Git báo lỗi', repoNotOpened: 'Không mở được kho',
   askTrust: name => `Bạn có tin kho ${name} không?`, trustRepo: 'Tôi tin kho này', dropRepo: 'Gỡ khỏi danh sách',
-  askTrustHelp: 'Kho này mang theo cài đặt có thể chạy chương trình trên máy bạn hoặc làm lộ đăng nhập, nên chưa được mở. Chỉ tin nếu bạn tự đặt các cài đặt này hoặc biết rõ ai đặt.',
+  askTrustHelp: 'Kho này có cài đặt có thể chạy chương trình trên máy bạn, gửi code sang nơi khác hoặc làm lộ đăng nhập, nên chưa được mở. Chỉ tin nếu bạn tự đặt các cài đặt này hoặc biết rõ ai đặt.',
   switchAccount: 'Đổi tài khoản', dismiss: 'Đóng', details: 'Nguyên văn của Git', loading: 'Đang tải', notices: 'Thông báo',
 
   workspace: 'Làm việc',
@@ -464,6 +466,8 @@ const vi = (server: string): Text => ({
 
   errors: {
     BUSY: () => 'Đang có việc khác chạy.',
+    UNTRUSTED: () => 'Cài đặt của kho vừa thay đổi nên chưa làm gì cả. Hãy xem lại các cài đặt đó trước.',
+    UNKNOWN_REPO: () => 'Kho này không còn trong danh sách. Hãy thêm lại.',
     BAD_NAME: name => `Tên không hợp lệ: ${name}`,
     BAD_ID: () => 'Mã bản ghi không hợp lệ.',
     BAD_ACCOUNT: () => 'Tên tài khoản không hợp lệ.',

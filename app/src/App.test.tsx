@@ -822,25 +822,32 @@ test('thanh công cụ Sourcetree có đủ nút Gộp, Thư mục, Cửa sổ l
 })
 
 const TRAP = ['core.fsmonitor = calc.exe', '.git/hooks/pre-commit (0123456789ab)']
-/** Các lệnh Git có thể làm bẫy trong repo sập. */
-const touched = () => calls.filter(c => ['status', 'log', 'branches', 'tags', 'stashes', 'account'].includes(c.cmd) && c.args.repo === 'C:/a')
+/** Phần Rust từ chối mọi lệnh đụng tới kho `repo` cho tới khi người dùng tin danh sách `shown`. */
+const untrusted = (repo: string, shown: string[]) => {
+  let trusted = false
+  for (const cmd of ['status', 'log', 'branches', 'tags', 'stashes', 'account', 'missing_account', 'push']) {
+    const real = handlers[cmd]
+    handlers[cmd] = args => { if (!trusted && args.repo === repo) throw 'UNTRUSTED'; return real?.(args) ?? null }
+  }
+  handlers.risks = args => trusted || args.repo !== repo ? [] : shown
+  handlers.trust_repo = args => { trusted = JSON.stringify(args.shown) === JSON.stringify(shown); return null }
+}
 
-test('kho có cài đặt chạy chương trình: liệt kê ra và chưa đụng tới kho', async () => {
-  handlers.risks = () => TRAP
+test('kho có cài đặt chạy chương trình: liệt kê ra và chưa mở kho', async () => {
+  untrusted('C:/a', TRAP)
   render(<App />)
   await screen.findByText(TRAP[0])
   screen.getByText(TRAP[1])
   fireEvent.keyDown(window, { key: 'F5' })
   fireEvent.focus(window)
   await new Promise(r => setTimeout(r, 50))
-  expect(touched()).toEqual([])
+  screen.getByText(TRAP[0])
   expect(screen.queryByRole('button', { name: 'Gửi lên GitHub' })).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
 })
 
 test('tin kho thì mở ra, và chỉ tin đúng những gì đã hiện', async () => {
-  let trusted = false
-  handlers.risks = () => trusted ? [] : TRAP
-  handlers.trust_repo = () => { trusted = true; return null }
+  untrusted('C:/a', TRAP)
   render(<App />)
   fireEvent.click(await button('Tôi tin kho này'))
   await button('Gửi lên GitHub')
@@ -849,21 +856,34 @@ test('tin kho thì mở ra, và chỉ tin đúng những gì đã hiện', async
 })
 
 test('không tin kho thì gỡ khỏi danh sách, chuyển sang kho khác', async () => {
-  handlers.risks = ({ repo }) => repo === 'C:/a' ? TRAP : []
+  untrusted('C:/a', TRAP)
   handlers.remove_repo = () => ({ repos: ['C:/b'], last: null })
   render(<App />)
   fireEvent.click(await button('Gỡ khỏi danh sách'))
   await button('Gửi lên GitHub')
   expect(called('remove_repo')[0].args).toEqual({ path: 'C:/a' })
-  expect(touched()).toEqual([])
+  expect(screen.queryByText(TRAP[0])).toBeNull()
 })
 
-test('mỗi lần mở kho chỉ xem cài đặt một lần', async () => {
+test('kho đang mở mà cài đặt đổi: che kho lại và hỏi ngay ở lần làm mới kế tiếp', async () => {
   render(<App />)
   await button('Gửi lên GitHub')
-  fireEvent.keyDown(window, { key: 'F5' })
-  await waitFor(() => expect(called('status').length).toBe(2))
-  expect(called('risks').length).toBe(1)
+  expect(called('risks')).toEqual([])
+  untrusted('C:/a', TRAP)
+  fireEvent.focus(window)
+  await screen.findByText(TRAP[0])
+  expect(screen.queryByRole('button', { name: 'Gửi lên GitHub' })).toBeNull()
+  fireEvent.click(await button('Tôi tin kho này'))
+  await button('Gửi lên GitHub')
+})
+
+test('cài đặt đổi rồi mới bấm gửi lên: không gửi, nói rõ lý do và hỏi', async () => {
+  render(<App />)
+  const push = await button('Gửi lên GitHub')
+  untrusted('C:/a', TRAP)
+  fireEvent.click(push)
+  await screen.findByText(TRAP[0])
+  expect((await screen.findByRole('alert')).textContent).toContain('Cài đặt của kho vừa thay đổi')
 })
 
 /** Bấm một mục trong menu của nút + trên thanh tab. */

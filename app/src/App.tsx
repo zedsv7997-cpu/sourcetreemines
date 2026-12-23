@@ -88,8 +88,6 @@ export function App() {
   const repoRef = useRef<string | null>(null)
   const busyRef = useRef(false)
   const loadId = useRef(0)
-  /** Repo đang mở không có cài đặt chạy chương trình, hoặc người dùng đã tin. */
-  const safeRef = useRef(false)
   const pages = useRef(1)
 
   const fail = useCallback((e: unknown, title = t.gitError) => {
@@ -105,13 +103,6 @@ export function App() {
     if (!repo) return null
     const id = ++loadId.current, count = pages.current * PAGE
     try {
-      if (!safeRef.current) {
-        const risks = await api.risks(repo)
-        if (id !== loadId.current) return null
-        setRisks(risks)
-        if (risks.length) return null
-        safeRef.current = true
-      }
       const [status, branches, tags, stashes, account, commits] = await Promise.all([
         api.status(repo), api.branches(repo), api.tags(repo), api.stashes(repo), api.account(repo), api.log(repo, count),
       ])
@@ -119,16 +110,23 @@ export function App() {
       const data = { repo, status, branches, tags, stashes, account, commits, more: commits.length === count }
       speak(lang, account.github)
       setData(data)
+      setRisks([])
       return data
     } catch (e) {
-      if (id === loadId.current) fail(e)
+      // Repo có cài đặt đáng ngờ, từ đầu hoặc vừa đổi: phần Rust không chạy lệnh nào cho tới khi người dùng tin.
+      const risks = rawError(e) === 'UNTRUSTED' ? await api.risks(repo).catch(() => []) : []
+      if (id !== loadId.current) return null
+      if (!risks.length) fail(e)
+      else {
+        setData(null)
+        setRisks(risks)
+      }
       return null
     }
   }, [fail])
 
   const show = useCallback(async (path: string | null) => {
     repoRef.current = path
-    safeRef.current = false
     pages.current = 1
     loadId.current++
     setRepo(path)
@@ -214,6 +212,7 @@ export function App() {
       setDialog(missing === 'gitlab' ? { kind: 'signIn', gitlab: true, then } : { kind: 'account', then, gone: loaded.account.username })
     } catch (e) {
       fail(e)
+      await refresh()
     }
     return false
   }

@@ -218,3 +218,18 @@ fn last_commit_pushed() {
     assert_eq!(l.message, "một\n\nthân bài");
     assert_eq!(log(&r.path, 500).unwrap()[0].body, "thân bài");
 }
+
+/// Đường dẫn do giao diện gửi xuống, không được đọc ra ngoài repo.
+#[test]
+fn diff_never_reads_outside_the_repo() {
+    let r = Repo::new();
+    r.write("trong.txt", "được");
+    fs::write(r.path.parent().unwrap().join("mat.txt"), "bí mật").unwrap();
+    let mut file = status(&r.path).unwrap().files.remove(0);
+    assert!(diff_file(&r.path, &file, false).unwrap().text.contains("được"));
+    let outside = r.path.parent().unwrap().join("mat.txt").to_str().unwrap().to_string();
+    for path in ["../mat.txt".into(), "a/../../mat.txt".into(), outside.replace('\\', "/"), outside, "/mat.txt".into()] {
+        file.path = path;
+        assert_eq!(diff_file(&r.path, &file, false).err(), Some(format!("BAD_NAME\t{}", file.path)));
+    }
+}

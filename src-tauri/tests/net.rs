@@ -51,6 +51,37 @@ fn push_without_remote_or_branch() {
     assert!(ops::push(&r.path, false, &Running::default()).unwrap_err().starts_with("DETACHED"));
 }
 
+/// Tên remote do .git/config của repo đặt, Git sẽ hiểu tên bắt đầu bằng '-' thành tùy chọn chạy chương trình.
+#[test]
+fn remote_named_like_an_option_is_refused() {
+    let r = Repo::new();
+    let id = r.commit("a.txt", "1", "một");
+    r.git(&["tag", "v1"]);
+    let mark = r.path.join("da-chay").to_str().unwrap().replace('\\', "/");
+    // Thư mục trùng tên với nhánh, tag để Git coi đó là nơi nhận.
+    for kho in ["refs/heads/main", "refs/tags/v1"] {
+        r.git(&["init", "-q", "--bare", kho]);
+    }
+    let run = Running::default();
+    let set = |option: &str| {
+        let name = format!("{option}=touch '{mark}'; false");
+        r.git(&["config", &format!("remote.{name}.url"), "https://example.com/a.git"]);
+        name
+    };
+    let name = set("--receive-pack");
+    let bad = Err(format!("BAD_NAME\t{name}"));
+    assert_eq!(ops::push(&r.path, false, &run), bad);
+    assert_eq!(ops::push_tag(&r.path, "v1", &run), bad);
+    r.git(&["update-ref", &format!("refs/remotes/{}/x", "a"), &id]);
+    assert_eq!(ops::delete_remote_branch(&r.path, &format!("{name}/x"), &run), bad);
+    // Có thêm một remote thật thì `git fetch --all` vẫn gọi tới tên kia.
+    let bare = Repo::with_remote();
+    r.git(&["remote", "add", "origin", &bare.git(&["remote", "get-url", "origin"])]);
+    set("--upload-pack");
+    assert!(ops::fetch(&r.path, &run).unwrap_err().starts_with("BAD_NAME\t"));
+    assert!(!r.exists("da-chay"));
+}
+
 #[test]
 fn clone_saves_account() {
     let r = Repo::with_remote();
@@ -86,6 +117,11 @@ fn clone_url_with_secret_refused() {
         "https://oauth2:glpat-abc@gitlab.com/a/b.git".into(),
         "https://glpat-aaaaaaaaaaaaaaaaaaaa@gitlab.com/a/b.git".into(),
         "ssh://ten-toi:matkhau@may-chu/a/b.git".into(),
+        "https://gldt-aaaaaaaaaaaaaaaaaaaa@gitlab.com/a/b.git".into(),
+        "https://glcbt-64_aaaaaaaaaaaaaaaaaaaa@gitlab.com/a/b.git".into(),
+        "https://glft-aaaaaaaaaaaaaaaaaaaa@gitlab.com/a/b.git".into(),
+        "https://glrt-aaaaaaaaaaaaaaaaaaaa@gitlab.com/a/b.git".into(),
+        "https://gloas-aaaaaaaaaaaaaaaaaaaa@gitlab.com/a/b.git".into(),
     ] {
         let error = ops::clone(&url, dir.path(), None, &Running::default()).unwrap_err();
         assert_eq!(error, "URL_SECRET", "{url}");
@@ -98,6 +134,7 @@ fn clone_url_with_only_a_username_is_fine() {
     for url in [
         "https://ten-toi@github.com/a/b",
         "https://ten.toi@bitbucket.org/a/b",
+        "https://glen-nguyen@gitlab.com/a/b",
         "git@github.com:a/b.git",
         "ssh://git@may-chu:22/a/b",
         "https://github.com/a/b@c:d",

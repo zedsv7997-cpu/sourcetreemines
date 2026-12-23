@@ -58,7 +58,7 @@ fn config(repo: &Path) -> Result<Vec<(String, String)>, String> {
 }
 
 /// URL trỏ tới GitHub, cả dạng https://github.com/… lẫn dạng git@github.com:….
-fn on_github(url: &str) -> bool {
+pub fn on_github(url: &str) -> bool {
     let host = url.split_once("://").map_or(url, |(_, rest)| rest).split('/').next().unwrap_or_default();
     let host = host.rsplit('@').next().unwrap_or_default().split(':').next().unwrap_or_default();
     ["github.com", "ssh.github.com"].iter().any(|h| host.eq_ignore_ascii_case(h))

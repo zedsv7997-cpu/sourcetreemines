@@ -7,7 +7,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 const DIFF_BYTES: usize = 5 * 1024 * 1024;
@@ -358,6 +358,10 @@ pub fn tracked_diff<'a>(repo: &Path, path: &str, staged: bool) -> Cmd<'a> {
 
 pub fn diff_file(repo: &Path, file: &FileChange, staged: bool) -> Result<DiffText, String> {
     let path = &file.path;
+    // `--no-index` đọc được mọi file trên máy.
+    if file.untracked && !Path::new(path).components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(format!("BAD_NAME\t{path}"));
+    }
     let cmd = read(repo).args(["--literal-pathspecs", "diff"]).args(DIFF);
     match &file.orig {
         _ if file.untracked => clip(cmd.args(["--no-index", "--", "/dev/null", path]), false),

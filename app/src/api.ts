@@ -37,7 +37,7 @@ export const api = {
   repos: () => invoke<Repos>('repos'),
   openRepo: (path: string) => invoke<string>('open_repo', { path }),
   removeRepo: (path: string) => invoke<Repos>('remove_repo', { path }),
-  /** Các cài đặt chạy chương trình mà người dùng chưa tin. Phải gọi trước mọi lệnh đọc repo ở dưới. */
+  /** Những cài đặt cần hỏi khi một lệnh khác báo lỗi UNTRUSTED. */
   risks: (repo: string) => invoke<string[]>('risks', { repo }),
   trustRepo: (repo: string, shown: string[]) => invoke<void>('trust_repo', { repo, shown }),
 

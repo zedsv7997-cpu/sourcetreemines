@@ -121,15 +121,17 @@ src-tauri/src/  Rust
   ops.rs        ghi: stage, commit, nhánh, merge, rebase, stash, push…
   accounts.rs   mục 6
   repos.rs      danh sách repo, tài khoản, repo đã tin (file JSON, không có mật khẩu hay token)
-  trust.rs      tìm cài đặt và hook chạy chương trình trong repo
+  trust.rs      tìm cài đặt và hook đáng ngờ trong repo, chặn mọi lệnh khi chưa được tin
   lib.rs        các lệnh giao diện được gọi
 ```
 
 - App tên là TreeMine. Tên tạm lúc đầu là SourceTreeMine, đổi vì gần giống Sourcetree của Atlassian. Mã định danh vẫn là `vn.sourcetreemine.desktop`, vì thư mục dữ liệu đặt theo mã này: đổi là mất danh sách repo đã thêm.
 - Giao diện chỉ gọi được các hành động có tên (`commit`, `push`…), không gửi được lệnh Git tùy ý.
-- Tên nhánh, URL bắt đầu bằng `-` bị từ chối; đường dẫn file truyền qua stdin, không ghép vào dòng lệnh.
+- Tên nhánh, tên remote, URL bắt đầu bằng `-` bị từ chối; đường dẫn file truyền qua stdin, không ghép vào dòng lệnh.
 - Diff và nội dung commit luôn hiện dạng chữ thuần, không dựng thành HTML.
-- **Repo cài bẫy:** `.git/config` và hook của người khác (repo tải dạng ZIP) có thể chạy chương trình ngay ở `git status`. Mỗi lần mở repo, `risks` chạy trước mọi lệnh đọc khác, chỉ dùng `git config`, `git rev-parse`, `git hash-object --no-filters` là những lệnh không chạy gì theo cấu hình. Có gì đáng ngờ thì hiện màn hình hỏi. App nhớ đúng danh sách người dùng đã thấy, kể cả mã nội dung của hook, khác đi là hỏi lại. Không chọn cách tự tắt các cài đặt đó vì sẽ hỏng repo dùng hook hay LFS thật.
+- **Repo cài bẫy:** `.git/config` và hook của người khác (repo tải dạng ZIP) có thể chạy chương trình ngay ở `git status`. Mọi lệnh đụng tới repo nhận kiểu `Trusted` (`lib.rs`), kiểu này xem lại repo ngay trước khi lệnh chạy, vì chuyển nhánh hay pull cũng làm cấu hình đổi (`include`, `includeIf`, hook nằm trong repo). Việc xem chỉ dùng `git config`, `git rev-parse`, `git ls-files`, `git hash-object --no-filters` là những lệnh không chạy gì theo cấu hình. Có gì đáng ngờ thì lệnh báo `UNTRUSTED` và giao diện hiện màn hình hỏi. App nhớ đúng danh sách người dùng đã thấy, kể cả mã nội dung của hook, khác đi là hỏi lại. Các lệnh của một đợt làm mới dùng chung một lần xem, thêm khoảng 80 ms. Không chọn cách tự tắt các cài đặt đó vì sẽ hỏng repo dùng hook hay LFS thật.
+- Đáng ngờ gồm: cài đặt chứa lệnh, chương trình hoặc file cấu hình khác; đổi hướng địa chỉ (`insteadOf`, `proxy`); đường dẫn sang máy khác (Windows gửi thông tin đăng nhập tới đó); remote là thư mục đi kèm repo (gửi lên thì Git chạy hook của thư mục đó); `core.worktree` trỏ ra ngoài; và mọi thứ đó trong submodule. `uploadpack.packObjectsHook` không tính, vì Git bỏ qua khóa này trong cấu hình của repo.
+- **Chưa chặn được:** file mà hook gọi tới (Husky, npm) bị đổi, và hook trong repo bị thay ngay trong lệnh pull rồi chạy ở chính lệnh đó.
 - Cửa sổ lệnh: PowerShell gọi bằng đường dẫn đầy đủ vì `start` tìm trong repo trước; Windows Terminal nhận repo qua thư mục đang đứng vì nó hiểu `;` trong tham số là lệnh mới.
 - URL có mật khẩu hoặc token bị từ chối khi clone, vì Git lưu nguyên vào `.git/config`.
 - Giao diện chỉ có đúng các quyền cửa sổ nó dùng (`capabilities/main.json`), không dùng bộ `core:default`.

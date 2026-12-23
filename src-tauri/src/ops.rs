@@ -288,6 +288,7 @@ pub fn stash_op(repo: &Path, index: usize, id: &str, op: StashOp) -> Done {
 }
 
 pub fn fetch(repo: &Path, r: &Running) -> Done {
+    remotes(repo)?;
     no_prompt(repo).args(["fetch", "--all"]).running(r).ok().map(drop)
 }
 
@@ -295,11 +296,17 @@ pub fn pull(repo: &Path, r: &Running) -> Done {
     no_prompt(repo).args(["pull", "--no-edit"]).running(r).ok().map(drop)
 }
 
+/// Tên remote do .git/config đặt, mà `git fetch --all` cũng ghép thẳng vào dòng lệnh của nó.
+fn remotes(repo: &Path) -> Result<Vec<String>, String> {
+    let out = git(repo).read_only().args(["remote"]).ok()?;
+    out.lines().map(|name| check_name(name).map(|()| name.to_string())).collect()
+}
+
 /// Remote để đẩy lên khi nhánh chưa gắn với remote nào.
 fn default_remote(repo: &Path) -> Result<String, String> {
-    let remotes = git(repo).read_only().args(["remote"]).ok()?;
-    let remote = remotes.lines().find(|n| *n == "origin").or(remotes.lines().next());
-    remote.map(String::from).ok_or("NO_REMOTE".into())
+    let mut names = remotes(repo)?;
+    let i = names.iter().position(|n| n == "origin").unwrap_or(0);
+    if names.is_empty() { Err("NO_REMOTE".into()) } else { Ok(names.swap_remove(i)) }
 }
 
 pub fn push(repo: &Path, force: bool, r: &Running) -> Done {
@@ -311,22 +318,22 @@ pub fn push(repo: &Path, force: bool, r: &Running) -> Done {
         args.extend(["--force-with-lease".into(), "--force-if-includes".into()]);
     }
     if status.upstream.is_none() {
-        args.extend(["-u".into(), default_remote(repo)?, format!("refs/heads/{branch}")]);
+        args.extend(["-u".into(), "--".into(), default_remote(repo)?, format!("refs/heads/{branch}")]);
     }
     no_prompt(repo).args(args).running(r).ok().map(drop)
 }
 
 pub fn push_tag(repo: &Path, name: &str, r: &Running) -> Done {
     check_name(name)?;
-    no_prompt(repo).args(["push", &default_remote(repo)?, &format!("refs/tags/{name}")]).running(r).ok().map(drop)
+    no_prompt(repo).args(["push", "--", &default_remote(repo)?, &format!("refs/tags/{name}")]).running(r).ok().map(drop)
 }
 
 /// `name` có cả tên remote, ví dụ "origin/fix-ui".
 pub fn delete_remote_branch(repo: &Path, name: &str, r: &Running) -> Done {
-    let remotes = git(repo).read_only().args(["remote"]).ok()?;
-    let split = remotes.lines().filter_map(|remote| Some((remote, name.strip_prefix(remote)?.strip_prefix('/')?)));
+    let remotes = remotes(repo)?;
+    let split = remotes.iter().filter_map(|remote| Some((remote, name.strip_prefix(remote.as_str())?.strip_prefix('/')?)));
     let (remote, branch) = split.max_by_key(|(remote, _)| remote.len()).ok_or(format!("UNKNOWN_REMOTE\t{name}"))?;
-    match no_prompt(repo).args(["push", remote, "--delete", &format!("refs/heads/{branch}")]).running(r).ok() {
+    match no_prompt(repo).args(["push", "--delete", "--", remote, &format!("refs/heads/{branch}")]).running(r).ok() {
         // Người khác đã xóa trước: chỉ còn dọn bản ghi trên máy.
         Err(e) if e != CANCELLED && e.contains("remote ref does not exist") => {
             git(repo).args(["branch", "-dr", name]).ok().map(drop)
@@ -335,12 +342,18 @@ pub fn delete_remote_branch(repo: &Path, name: &str, r: &Running) -> Done {
     }
 }
 
+/// Phần đầu của các loại token GitLab.
+const GITLAB_TOKENS: [&str; 13] = [
+    "glagent-", "glcbt-", "gldt-", "glffct-", "glft-", "glimt-", "gloas-", "glpat-", "glptt-", "glrt-", "glrtr-", "glsoat-",
+    "glwt-",
+];
+
 /// Địa chỉ có mật khẩu hoặc token. Chỉ có tên tài khoản thì không sao.
 pub fn has_secret(url: &str) -> bool {
     let Some((_, rest)) = url.split_once("://") else { return false };
     let Some((user, _)) = rest.split('/').next().unwrap_or_default().rsplit_once('@') else { return false };
     // Token GitHub từ 40 ký tự, token GitLab ngắn hơn nhưng có phần đầu riêng.
-    user.contains(':') || user.len() >= 40 || user.starts_with("glpat-")
+    user.contains(':') || user.len() >= 40 || GITLAB_TOKENS.iter().any(|t| user.starts_with(t))
 }
 
 pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Result<PathBuf, String> {

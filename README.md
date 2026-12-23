@@ -32,7 +32,9 @@ App không giữ mật khẩu hay token. Git Credential Manager, có sẵn trong
 
 ## Bảo mật
 
-- Kho tải về dạng ZIP có thể mang sẵn cài đặt Git và hook tự chạy chương trình. App xem trước, có thì liệt kê ra và hỏi bạn có tin kho không, chưa tin thì chưa mở. Tin rồi thì chỉ hỏi lại khi các cài đặt đó thay đổi.
+- Kho tải về dạng ZIP có thể mang sẵn cài đặt Git và hook tự chạy chương trình, gửi code sang nơi khác hoặc làm lộ đăng nhập. App xem trước, kể cả trong kho con (submodule), có thì liệt kê ra và hỏi bạn có tin kho không, chưa tin thì chưa mở.
+- App xem lại trước mọi thao tác. Tin rồi thì chỉ hỏi lại khi các cài đặt hoặc hook đó thay đổi.
+- Giới hạn: hook gọi sang file khác trong kho (ví dụ Husky) thì file đó đổi app không biết. Hook nằm trong kho mà bị thay ngay trong lúc lấy về thì vẫn có thể chạy ở chính lần đó. Nên chỉ tin kho của người bạn tin.
 - Địa chỉ kho có kèm mật khẩu hoặc token thì app không sao chép, vì Git sẽ lưu nó thành chữ thường trên máy.
 
 ## Cài đặt
