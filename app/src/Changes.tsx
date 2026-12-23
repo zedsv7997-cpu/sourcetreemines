@@ -1,5 +1,5 @@
 import { Undo2 } from 'lucide-react'
-import { useCallback, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Textarea } from '@/components/ui/textarea'
@@ -104,7 +104,8 @@ export function Changes(p: Props) {
   )
   const click = (run: () => void) => (e: { stopPropagation: () => void }) => { e.stopPropagation(); run() }
 
-  const files = (
+  // Có thể tới cả nghìn file: gõ nội dung commit không được vẽ lại danh sách và diff.
+  const files = useMemo(() => (
     <List className="h-full overflow-y-auto px-2 pb-2" aria-label="File thay đổi">
       {conflicts.length > 0 && <>
         <Head title="Xung đột" count={conflicts.length} />
@@ -128,7 +129,7 @@ export function Changes(p: Props) {
           aria-label={`Bỏ thay đổi ${f.path}`} onClick={click(() => p.onDiscard([f]))}><Undo2 /></Button>
       )))}
     </List>
-  )
+  ), [status, sel])
 
   const hunk = (id: string, title: string) => {
     const act = (op: HunkOp) => () => p.onHunk(file!.path, id, op, title)
@@ -138,6 +139,27 @@ export function Changes(p: Props) {
     </>
   }
 
+  const pane = useMemo(() => file ? (
+    <div className="flex h-full flex-col">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-2 pl-4">
+        <FilePath path={file.path} orig={shown.staged ? file.orig : null} />
+        {file.conflict ? <>
+          <Button variant="ghost" onClick={() => p.onEdit(file.path)}>Mở file</Button>
+          <Button variant="outline" onClick={() => p.onStage([file.path])}>Đã xử lý</Button>
+        </> : shown.staged ? <Button variant="outline" onClick={() => p.onUnstage([file.path])}>Bỏ stage file</Button> : <>
+          <Button variant="ghost" onClick={() => p.onDiscard([file])}>Bỏ thay đổi…</Button>
+          <Button variant="outline" onClick={() => p.onStage([file.path])}>Stage file</Button>
+        </>}
+      </div>
+      <div className="min-h-0 flex-1"><DiffView id={`${shown.staged} ${file.path}`} load={load} actions={hunk} /></div>
+    </div>
+  ) : (
+    <div className="grid h-full place-content-center gap-1 p-6 text-center">
+      <p className="text-sm font-semibold">Không có thay đổi nào</p>
+      <p className="text-muted-foreground">Sửa file trong repo rồi quay lại đây để commit.</p>
+    </div>
+  ), [status, sel])
+
   const commitBox = <CommitBox {...p} ready={!conflicts.length && (staged.length > 0 || status.state === 'merge')} />
   return (
     <div className="flex h-full flex-col">
@@ -146,26 +168,7 @@ export function Changes(p: Props) {
         <Split id="changes" fixed={0} size={400} min={300}>
           {/* Rebase, cherry-pick, revert tự commit khi bấm Tiếp tục. */}
           {status.state && status.state !== 'merge' ? files : <Split id="commit" vertical fixed={1} size={190} min={130}>{files}{commitBox}</Split>}
-          {file ? (
-            <div className="flex h-full flex-col">
-              <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-2 pl-4">
-                <FilePath path={file.path} orig={shown.staged ? file.orig : null} />
-                {file.conflict ? <>
-                  <Button variant="ghost" onClick={() => p.onEdit(file.path)}>Mở file</Button>
-                  <Button variant="outline" onClick={() => p.onStage([file.path])}>Đã xử lý</Button>
-                </> : shown.staged ? <Button variant="outline" onClick={() => p.onUnstage([file.path])}>Bỏ stage file</Button> : <>
-                  <Button variant="ghost" onClick={() => p.onDiscard([file])}>Bỏ thay đổi…</Button>
-                  <Button variant="outline" onClick={() => p.onStage([file.path])}>Stage file</Button>
-                </>}
-              </div>
-              <div className="min-h-0 flex-1"><DiffView id={`${shown.staged} ${file.path}`} load={load} actions={hunk} /></div>
-            </div>
-          ) : (
-            <div className="grid h-full place-content-center gap-1 p-6 text-center">
-              <p className="text-sm font-semibold">Không có thay đổi nào</p>
-              <p className="text-muted-foreground">Sửa file trong repo rồi quay lại đây để commit.</p>
-            </div>
-          )}
+          {pane}
         </Split>
       </div>
     </div>
