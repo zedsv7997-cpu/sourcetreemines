@@ -24,11 +24,16 @@ Chưa có: submodule, LFS, pull request, tự kiểm tra định kỳ, tự cậ
 
 ## Tài khoản
 
-Mới cài thì app chưa có tài khoản nào: bạn đăng nhập GitHub trên trình duyệt, hoặc tự lấy một tài khoản có sẵn trong Windows. Gỡ tài khoản khỏi app thì Windows và các app khác vẫn giữ đăng nhập của nó.
+Mới cài thì app chưa có tài khoản nào, và phải đăng nhập ít nhất một tài khoản GitHub hoặc GitLab rồi mới thêm được kho. Bạn đăng nhập trên trình duyệt, hoặc tự lấy một tài khoản GitHub có sẵn trong Windows. GitHub dùng được nhiều tài khoản, GitLab (gitlab.com) chỉ một. Gỡ tài khoản khỏi app thì Windows và các app khác vẫn giữ đăng nhập của nó.
 
 Trước khi lấy về hoặc gửi lên, app kiểm tra tài khoản của kho còn đăng nhập trên máy không. Còn thì chạy luôn, không hỏi. Mất thì app báo rõ tên để bạn đăng nhập lại, Git không tự bật cửa sổ hỏi.
 
 App không giữ mật khẩu hay token. Git Credential Manager, có sẵn trong Git cho Windows, giữ chúng trong kho mật khẩu của Windows. App chỉ ghi tên tài khoản vào cấu hình của từng kho, nên lệnh `git` trong cửa sổ lệnh cũng dùng đúng tài khoản đó.
+
+## Bảo mật
+
+- Kho tải về dạng ZIP có thể mang sẵn cài đặt Git và hook tự chạy chương trình. App xem trước, có thì liệt kê ra và hỏi bạn có tin kho không, chưa tin thì chưa mở. Tin rồi thì chỉ hỏi lại khi các cài đặt đó thay đổi.
+- Địa chỉ kho có kèm mật khẩu hoặc token thì app không sao chép, vì Git sẽ lưu nó thành chữ thường trên máy.
 
 ## Cài đặt
 

@@ -75,6 +75,37 @@ fn clone_bad_input_refused() {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
+/// Git lưu nguyên địa chỉ vào .git/config, nên mật khẩu trong đó sẽ nằm trên đĩa dạng chữ thường.
+#[test]
+fn clone_url_with_secret_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = format!("ghp_{}", "a".repeat(36));
+    for url in [
+        format!("https://ten-toi:{token}@github.com/a/b.git"),
+        format!("https://{token}@github.com/a/b.git"),
+        "https://oauth2:glpat-abc@gitlab.com/a/b.git".into(),
+        "https://glpat-aaaaaaaaaaaaaaaaaaaa@gitlab.com/a/b.git".into(),
+        "ssh://ten-toi:matkhau@may-chu/a/b.git".into(),
+    ] {
+        let error = ops::clone(&url, dir.path(), None, &Running::default()).unwrap_err();
+        assert_eq!(error, "URL_SECRET", "{url}");
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn clone_url_with_only_a_username_is_fine() {
+    for url in [
+        "https://ten-toi@github.com/a/b",
+        "https://ten.toi@bitbucket.org/a/b",
+        "git@github.com:a/b.git",
+        "ssh://git@may-chu:22/a/b",
+        "https://github.com/a/b@c:d",
+    ] {
+        assert!(!ops::has_secret(url), "{url}");
+    }
+}
+
 fn account_of(url: &str) -> Account {
     let r = Repo::new();
     r.git(&["remote", "add", "origin", url]);
@@ -127,7 +158,7 @@ fn account_from_url_userinfo() {
 fn account_from_config() {
     let r = Repo::new();
     r.git(&["remote", "add", "origin", "https://github.com/a/b.git"]);
-    assert_eq!(account(&r.path, &[]).unwrap(), Account { needed: true, username: None, github: true });
+    assert_eq!(account(&r.path, &[]).unwrap(), Account { needed: true, username: None, github: true, gitlab: false });
     r.git(&["config", KEY, "ten-toi"]);
     assert_eq!(account(&r.path, &["ten-toi".into()]).unwrap().username.as_deref(), Some("ten-toi"));
 }
@@ -137,8 +168,12 @@ fn repos_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("sub/repos.json");
     assert_eq!(repos::load(&file).unwrap(), repos::Repos::default());
-    let list =
-        repos::Repos { repos: vec!["C:/dự án".into()], last: Some("C:/dự án".into()), accounts: vec!["ten-toi".into()] };
+    let list = repos::Repos {
+        repos: vec!["C:/dự án".into()],
+        last: Some("C:/dự án".into()),
+        accounts: vec!["ten-toi".into()],
+        trusted: [("C:/a".into(), vec!["x = y".into()])].into(),
+    };
     repos::save(&file, &list).unwrap();
     assert_eq!(repos::load(&file).unwrap(), list);
 }

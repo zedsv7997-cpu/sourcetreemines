@@ -35,7 +35,9 @@ beforeEach(() => {
     diff_file: () => ({ text: '', cut: false, hunks: [] }),
     diff_commit: () => ({ text: '', cut: false, hunks: [] }),
     list_accounts: () => [{ name: 'toi', signedIn: true }, { name: 'khac', signedIn: true }],
-    account_ready: () => true,
+    missing_account: () => null,
+    any_signed_in: () => true,
+    risks: () => [],
   }
   mockWindows('main')
   mockIPC((cmd, args) => {
@@ -84,6 +86,7 @@ test('commit lỗi giữ nội dung, commit được thì xóa', async () => {
 
 test('push khi chưa có tài khoản mở hộp chọn, chọn xong mới push', async () => {
   handlers.account = () => ({ needed: true, username: null, github: true })
+  handlers.missing_account = () => called('set_account').length ? null : 'github'
   render(<App />)
   fireEvent.click(await button('Gửi lên GitHub'))
   fireEvent.click(await screen.findByText('khac'))
@@ -96,6 +99,7 @@ test('push khi chưa có tài khoản mở hộp chọn, chọn xong mới push'
 
 test('chọn nhầm tài khoản: báo lỗi trong hộp, không push', async () => {
   handlers.account = () => ({ needed: true, username: null, github: true })
+  handlers.missing_account = () => 'github'
   handlers.set_account = () => { throw 'remote: Repository not found.' }
   render(<App />)
   fireEvent.click(await button('Gửi lên GitHub'))
@@ -113,7 +117,10 @@ const noneYet = (...windows: string[]) => {
   let added: string[] = []
   const add = (name: string) => { added = [...added, name]; return null }
   handlers.account = () => ({ needed: true, username: null, github: true })
-  handlers.account_ready = () => false
+  let used = false
+  handlers.missing_account = () => used ? null : 'github'
+  handlers.any_signed_in = () => added.length > 0
+  handlers.set_account = () => { used = true; return null }
   handlers.list_accounts = () => added.map(name => ({ name, signedIn: true }))
   handlers.windows_accounts = () => windows
   handlers.add_account = ({ name }) => add(name)
@@ -176,7 +183,7 @@ test('gỡ tài khoản khỏi danh sách', async () => {
 
 test('gửi lên khi tài khoản hết đăng nhập: không gọi Git, đăng nhập lại xong thì gửi tiếp', async () => {
   let signedIn = false
-  handlers.account_ready = () => signedIn
+  handlers.missing_account = () => signedIn ? null : 'github'
   handlers.list_accounts = () => [{ name: 'toi', signedIn }]
   handlers.login = () => { signedIn = true; return ['toi'] }
   render(<App />)
@@ -198,7 +205,7 @@ test('tài khoản còn đăng nhập thì gửi lên luôn, bao nhiêu lần c�
     await waitFor(() => expect(called('push').length).toBe(times))
   }
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(called('account_ready').length).toBe(3)
+  expect(called('missing_account').length).toBe(3)
 })
 
 test('lỗi do sai tài khoản có nút đổi tài khoản', async () => {
@@ -812,4 +819,146 @@ test('thanh công cụ Sourcetree có đủ nút Gộp, Thư mục, Cửa sổ l
   await waitFor(() => expect(called('open_terminal')[0].args).toEqual({ repo: 'C:/a' }))
   fireEvent.click(await button('Ghi'))
   expect(document.activeElement).toBe(screen.getByLabelText('Nội dung bản ghi'))
+})
+
+const TRAP = ['core.fsmonitor = calc.exe', '.git/hooks/pre-commit (0123456789ab)']
+/** Các lệnh Git có thể làm bẫy trong repo sập. */
+const touched = () => calls.filter(c => ['status', 'log', 'branches', 'tags', 'stashes', 'account'].includes(c.cmd) && c.args.repo === 'C:/a')
+
+test('kho có cài đặt chạy chương trình: liệt kê ra và chưa đụng tới kho', async () => {
+  handlers.risks = () => TRAP
+  render(<App />)
+  await screen.findByText(TRAP[0])
+  screen.getByText(TRAP[1])
+  fireEvent.keyDown(window, { key: 'F5' })
+  fireEvent.focus(window)
+  await new Promise(r => setTimeout(r, 50))
+  expect(touched()).toEqual([])
+  expect(screen.queryByRole('button', { name: 'Gửi lên GitHub' })).toBeNull()
+})
+
+test('tin kho thì mở ra, và chỉ tin đúng những gì đã hiện', async () => {
+  let trusted = false
+  handlers.risks = () => trusted ? [] : TRAP
+  handlers.trust_repo = () => { trusted = true; return null }
+  render(<App />)
+  fireEvent.click(await button('Tôi tin kho này'))
+  await button('Gửi lên GitHub')
+  expect(called('trust_repo').map(c => c.args)).toEqual([{ repo: 'C:/a', shown: TRAP }])
+  expect(screen.queryByText(TRAP[0])).toBeNull()
+})
+
+test('không tin kho thì gỡ khỏi danh sách, chuyển sang kho khác', async () => {
+  handlers.risks = ({ repo }) => repo === 'C:/a' ? TRAP : []
+  handlers.remove_repo = () => ({ repos: ['C:/b'], last: null })
+  render(<App />)
+  fireEvent.click(await button('Gỡ khỏi danh sách'))
+  await button('Gửi lên GitHub')
+  expect(called('remove_repo')[0].args).toEqual({ path: 'C:/a' })
+  expect(touched()).toEqual([])
+})
+
+test('mỗi lần mở kho chỉ xem cài đặt một lần', async () => {
+  render(<App />)
+  await button('Gửi lên GitHub')
+  fireEvent.keyDown(window, { key: 'F5' })
+  await waitFor(() => expect(called('status').length).toBe(2))
+  expect(called('risks').length).toBe(1)
+})
+
+/** Bấm một mục trong menu của nút + trên thanh tab. */
+const plus = async (item: string) => {
+  fireEvent.click(await button('Thêm kho có sẵn…'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+}
+const picked = () => calls.filter(c => c.cmd === 'plugin:dialog|open')
+
+test('thêm tab khi chưa có tài khoản: phải đăng nhập trước, xong thì đi tiếp tới chọn thư mục', async () => {
+  const add = noneYet()
+  handlers.login = () => { add('moi'); return ['moi'] }
+  handlers['plugin:dialog|open'] = () => 'C:/c'
+  render(<App />)
+  await plus('Thêm kho có sẵn…')
+  await screen.findByText('Đăng nhập trước khi thêm kho')
+  expect(picked()).toEqual([])
+  fireEvent.click(await button('Đăng nhập GitHub…'))
+  await waitFor(() => expect(called('open_repo').map(c => c.args)).toEqual([{ path: 'C:/c' }]))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('đóng hộp đăng nhập thì không thêm được tab, kể cả bằng cách sao chép về', async () => {
+  noneYet()
+  render(<App />)
+  for (const item of ['Thêm kho có sẵn…', 'Sao chép kho về máy…']) {
+    await plus(item)
+    const box = within(await screen.findByRole('dialog', { name: 'Đăng nhập trước khi thêm kho' }))
+    fireEvent.click(box.getByRole('button', { name: 'Đóng' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  }
+  expect(picked()).toEqual([])
+  expect(called('open_repo')).toEqual([])
+})
+
+test('màn hình mở app lần đầu cũng phải đăng nhập trước', async () => {
+  noneYet()
+  handlers.repos = () => ({ repos: [], last: null })
+  render(<App />)
+  fireEvent.click(await screen.findByText('Thêm kho có sẵn…'))
+  await screen.findByRole('dialog', { name: 'Đăng nhập trước khi thêm kho' })
+  expect(picked()).toEqual([])
+})
+
+test('đã có tài khoản thì thêm tab không bị hỏi', async () => {
+  handlers['plugin:dialog|open'] = () => 'C:/c'
+  render(<App />)
+  await plus('Thêm kho có sẵn…')
+  await waitFor(() => expect(called('open_repo').length).toBe(1))
+  await plus('Sao chép kho về máy…')
+  await screen.findByRole('dialog', { name: 'Sao chép kho về máy' })
+})
+
+test('đăng nhập GitLab cũng đủ để thêm tab', async () => {
+  noneYet()
+  handlers.login_gitlab = () => null
+  handlers['plugin:dialog|open'] = () => 'C:/c'
+  render(<App />)
+  await plus('Thêm kho có sẵn…')
+  fireEvent.click(await button('Đăng nhập GitLab…'))
+  await waitFor(() => expect(called('open_repo').length).toBe(1))
+  expect(called('login')).toEqual([])
+})
+
+test('đăng nhập GitLab hỏng thì báo lỗi và vẫn chặn', async () => {
+  noneYet()
+  handlers.login_gitlab = () => { throw 'LOGIN_FAILED\tuser cancelled' }
+  render(<App />)
+  await plus('Thêm kho có sẵn…')
+  fireEvent.click(await button('Đăng nhập GitLab…'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Chưa đăng nhập được GitLab')
+  expect(picked()).toEqual([])
+})
+
+test('kho GitLab: gửi lên thì đòi tài khoản GitLab, đăng nhập xong gửi tiếp', async () => {
+  let signedIn = false
+  handlers.account = () => ({ needed: true, username: signedIn ? 'GitLab' : null, github: false, gitlab: true })
+  handlers.missing_account = () => signedIn ? null : 'gitlab'
+  handlers.login_gitlab = () => { signedIn = true; return null }
+  render(<App />)
+  fireEvent.click(await button('Gửi lên máy chủ'))
+  const box = within(await screen.findByRole('dialog', { name: 'Kho này cần tài khoản GitLab' }))
+  expect(box.queryByRole('button', { name: 'Đăng nhập GitHub…' })).toBeNull()
+  expect(called('push')).toEqual([])
+  fireEvent.click(box.getByRole('button', { name: 'Đăng nhập GitLab…' }))
+  await waitFor(() => expect(called('push').length).toBe(1))
+  await button('GitLab')
+})
+
+test('kho GitHub không chọn được tài khoản GitLab nhưng vẫn gỡ được', async () => {
+  handlers.list_accounts = () => [{ name: 'toi', signedIn: true }, { name: 'gitlab.com', signedIn: true }]
+  render(<App />)
+  fireEvent.click(await button('toi'))
+  await button('Gỡ GitLab khỏi danh sách')
+  expect(screen.getAllByRole('radio').length).toBe(1)
+  fireEvent.click(await button('Gỡ GitLab khỏi danh sách'))
+  await waitFor(() => expect(called('remove_account')[0].args).toEqual({ name: 'gitlab.com' }))
 })

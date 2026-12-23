@@ -335,16 +335,27 @@ pub fn delete_remote_branch(repo: &Path, name: &str, r: &Running) -> Done {
     }
 }
 
+/// Địa chỉ có mật khẩu hoặc token. Chỉ có tên tài khoản thì không sao.
+pub fn has_secret(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else { return false };
+    let Some((user, _)) = rest.split('/').next().unwrap_or_default().rsplit_once('@') else { return false };
+    // Token GitHub từ 40 ký tự, token GitLab ngắn hơn nhưng có phần đầu riêng.
+    user.contains(':') || user.len() >= 40 || user.starts_with("glpat-")
+}
+
 pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Result<PathBuf, String> {
     let url = url.trim();
     check_name(url)?;
+    if has_secret(url) {
+        return Err("URL_SECRET".into());
+    }
     let name = url.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or_default();
     let name = name.strip_suffix(".git").unwrap_or(name);
     if name.is_empty() || name == "." || name == ".." {
         return Err(format!("NO_REPO_NAME\t{url}"));
     }
     let dest = parent.join(name);
-    let mut cmd = git_global().args(["-c", accounts::NO_PROMPT, "clone"]);
+    let mut cmd = git_global().args(accounts::NO_PROMPT).args(["clone"]);
     if let Some(user) = account {
         accounts::check_username(user)?;
         cmd = cmd.args(["-c", &format!("{}={user}", accounts::KEY)]);

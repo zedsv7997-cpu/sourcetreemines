@@ -4,6 +4,7 @@ pub mod ops;
 pub mod patch;
 pub mod read;
 pub mod repos;
+pub mod trust;
 
 use accounts::{Account, Added};
 use git::Running;
@@ -61,12 +62,24 @@ fn open_repo(app: AppHandle, path: PathBuf) -> Res<String> {
     Ok(root)
 }
 
+/// Giao diện phải gọi lệnh này trước mọi lệnh đọc repo khác.
+#[tauri::command(async)]
+fn risks(app: AppHandle, repo: PathBuf) -> Res<Vec<String>> {
+    trust::risks(&repo, &repos::load(&repos_file(&app)?)?.trusted)
+}
+
+#[tauri::command(async)]
+fn trust_repo(app: AppHandle, repo: PathBuf, shown: Vec<String>) -> Res<()> {
+    trust::trust(&repos_file(&app)?, &repo, &shown)
+}
+
 #[tauri::command(async)]
 fn remove_repo(app: AppHandle, path: String) -> Res<Repos> {
     let file = repos_file(&app)?;
     let mut list = repos::load(&file)?;
     list.repos.retain(|r| *r != path);
     list.last = list.last.filter(|l| *l != path);
+    list.trusted.remove(&path);
     repos::save(&file, &list)?;
     Ok(list)
 }
@@ -244,13 +257,25 @@ fn open_folder(repo: PathBuf) -> Res<()> {
     Command::new("explorer.exe").arg(&repo).spawn().map(drop).map_err(|e| e.to_string())
 }
 
+/// `start` tìm chương trình trong thư mục đang đứng trước, nên PowerShell phải gọi bằng đường dẫn đầy đủ.
+/// Windows Terminal hiểu `;` trong tham số là lệnh mới, nên đường dẫn repo chỉ đi qua thư mục đang đứng.
+fn terminal(repo: &Path, wt: Option<PathBuf>) -> Command {
+    let mut cmd = Command::new(wt.as_deref().unwrap_or(Path::new("cmd.exe")));
+    cmd.current_dir(repo);
+    if wt.is_some() {
+        cmd.args(["-d", "."]);
+    } else {
+        let windows = std::env::var("SystemRoot").unwrap_or("C:\\Windows".into());
+        let shell = format!("{windows}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        cmd.args(["/C", "start", "", &shell, "-NoExit"]);
+    }
+    cmd
+}
+
 #[tauri::command(async)]
 fn open_terminal(repo: PathBuf) -> Res<()> {
     let wt = std::env::var_os("LOCALAPPDATA").map(|d| Path::new(&d).join("Microsoft/WindowsApps/wt.exe"));
-    if let Some(exe) = wt.filter(|p| p.exists()) {
-        return Command::new(exe).arg("-d").arg(&repo).spawn().map(drop).map_err(|e| e.to_string());
-    }
-    Command::new("cmd.exe").args(["/C", "start", "", "powershell.exe", "-NoExit"]).current_dir(&repo).spawn().map(drop).map_err(|e| e.to_string())
+    terminal(&repo, wt.filter(|p| p.exists())).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 // ---- mạng và tài khoản
@@ -295,8 +320,13 @@ fn account(app: AppHandle, repo: PathBuf) -> Res<Account> {
 }
 
 #[tauri::command(async)]
-fn account_ready(app: AppHandle, repo: PathBuf) -> Res<bool> {
-    accounts::ready(&repo, &added(&app)?)
+fn missing_account(app: AppHandle, repo: PathBuf) -> Res<Option<&'static str>> {
+    accounts::missing(&repo, &added(&app)?)
+}
+
+#[tauri::command(async)]
+fn any_signed_in(app: AppHandle) -> Res<bool> {
+    accounts::any_signed_in(&added(&app)?)
 }
 
 #[tauri::command(async)]
@@ -323,6 +353,11 @@ fn remove_account(app: AppHandle, name: String) -> Res<()> {
 #[tauri::command(async)]
 fn login(handle: AppHandle, app: State<App>) -> Res<Vec<String>> {
     app.write(|r| accounts::login(&repos_file(&handle)?, r))
+}
+
+#[tauri::command(async)]
+fn login_gitlab(handle: AppHandle, app: State<App>) -> Res<()> {
+    app.write(|r| accounts::login_gitlab(&repos_file(&handle)?, r))
 }
 
 #[tauri::command(async)]
@@ -359,6 +394,8 @@ pub fn run() {
             repos,
             open_repo,
             remove_repo,
+            risks,
+            trust_repo,
             status,
             log,
             branches,
@@ -399,12 +436,14 @@ pub fn run() {
             delete_remote_branch,
             clone_repo,
             account,
-            account_ready,
+            missing_account,
+            any_signed_in,
             list_accounts,
             windows_accounts,
             add_account,
             remove_account,
             login,
+            login_gitlab,
             set_account,
             cancel
         ])
@@ -417,4 +456,18 @@ fn window_opens_in_the_page_colour() {
     let Color(r, g, b, _) = DARK;
     let css = include_str!("../../app/src/index.css");
     assert!(css.contains(&format!("--background: light-dark(#ffffff, #{r:02x}{g:02x}{b:02x});")));
+}
+
+/// Repo có thể chứa một powershell.exe giả, và tên thư mục có dấu `;` thì Windows Terminal hiểu là lệnh mới.
+#[test]
+fn terminal_never_runs_anything_from_the_repo() {
+    let repo = Path::new("C:/tải về/a;calc");
+    for wt in [None, Some("C:/wt.exe".into())] {
+        let cmd = terminal(repo, wt);
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(cmd.get_current_dir(), Some(repo));
+        assert!(!args.iter().any(|a| a.contains(';')), "{args:?}");
+        let programs: Vec<_> = args.iter().filter(|a| a.ends_with(".exe")).collect();
+        assert!(programs.iter().all(|a| Path::new(a).is_absolute() && Path::new(a).exists()), "{args:?}");
+    }
 }

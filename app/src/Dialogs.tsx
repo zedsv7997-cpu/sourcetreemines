@@ -11,7 +11,7 @@ import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from '@
 import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Spinner } from '@/components/ui/spinner'
-import { api, type AddedAccount, type Commit, type ResetMode } from './api'
+import { api, GITLAB, type AddedAccount, type Commit, type ResetMode } from './api'
 import { known, t } from './text'
 import { cn } from '@/lib/utils'
 import { ErrorBody, rawError } from './ui'
@@ -67,7 +67,7 @@ export const Close = ({ onClose, disabled }: { onClose: () => void; disabled?: b
 type Start = ReturnType<typeof useWork>['start']
 
 /** Tài khoản người dùng đã thêm vào app. `windows` là các tài khoản có sẵn trong Windows, chỉ lấy khi người dùng hỏi tới. */
-function useAccounts(start: Start, current?: string | null) {
+function useAccounts(start: Start, current?: string | null, onSignedIn?: () => void) {
   const [list, setList] = useState<AddedAccount[] | null>(null)
   const [windows, setWindows] = useState<string[] | null>(null)
   const [name, setName] = useState('')
@@ -77,17 +77,19 @@ function useAccounts(start: Start, current?: string | null) {
     if (list.some(a => a.name === pick && a.signedIn)) setName(pick!)
   }
   const askWindows = async () => setWindows(await api.windowsAccounts())
+  const added = async (name: string) => { await load(name); onSignedIn?.() }
   // Tải ngầm: hộp sao chép đang cho gõ địa chỉ thì không được khóa ô nhập.
   useEffect(() => { load(current).catch(e => start(t.loadingAccounts, () => Promise.reject(e))) }, [])
   return {
     list, name, setName,
     windows: windows?.filter(n => !list?.some(a => a.name === n)),
     signIn: () => start(t.signIn, async () => {
-      const [added] = await api.login()
-      await (added ? load(added) : askWindows())
+      const [name] = await api.login()
+      await (name ? added(name) : askWindows())
     }),
+    signInGitLab: () => start(t.signIn, async () => { await api.loginGitlab(); await added(GITLAB) }),
     fromWindows: () => start(t.loadingAccounts, askWindows),
-    add: (n: string) => start(t.loadingAccounts, async () => { await api.addAccount(n); await load(n) }),
+    add: (n: string) => start(t.loadingAccounts, async () => { await api.addAccount(n); await added(n) }),
     remove: (n: string) => start(t.loadingAccounts, async () => {
       await api.removeAccount(n)
       if (n === name) setName('')
@@ -96,23 +98,31 @@ function useAccounts(start: Start, current?: string | null) {
   }
 }
 
-const Accounts = ({ of: a, current, disabled }: { of: ReturnType<typeof useAccounts>; current?: string | null; disabled: boolean }) => (
+/** `only`: chỉ dùng cho repo ở nơi đó. GitHub thì chọn một trong nhiều tài khoản, GitLab chỉ có một. */
+const Accounts = ({ of: a, current, disabled, only }: {
+  of: ReturnType<typeof useAccounts>; current?: string | null; disabled: boolean; only?: 'github' | 'gitlab'
+}) => (
   <>
     {!a.list && <p className="text-muted-foreground">{t.loadingAccounts}</p>}
-    {a.list?.length === 0 && <p>{t.noAccounts}</p>}
+    {a.list?.length === 0 && only !== 'gitlab' && <p>{t.noAccounts}</p>}
     {!!a.list?.length && (
       <RadioGroup className="gap-1.5" aria-label={t.accounts} value={a.name} disabled={disabled} onValueChange={v => a.setName(v as string)}>
-        {a.list.map(({ name, signedIn }) => (
-          <div key={name} className="flex items-center gap-1">
-            <FieldLabel className="flex-1">
-              <Field orientation="horizontal">
-                <RadioGroupItem value={name} disabled={!signedIn} /><FieldTitle className="flex-1">{name}</FieldTitle>
-                {!signedIn ? <span className="text-warn">{t.signedOut}</span> : name === current && <span className="text-muted-foreground">{t.inUse}</span>}
-              </Field>
-            </FieldLabel>
-            <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} aria-label={t.removeNamed(name)} title={t.removeNamed(name)} onClick={() => a.remove(name)}><X /></Button>
-          </div>
-        ))}
+        {a.list.filter(({ name }) => only !== 'gitlab' || name === GITLAB).map(({ name, signedIn }) => {
+          const label = name === GITLAB ? 'GitLab' : name
+          return (
+            <div key={name} className="flex items-center gap-1">
+              <FieldLabel className="flex-1">
+                <Field orientation="horizontal">
+                  {only === 'github' && name !== GITLAB && <RadioGroupItem value={name} disabled={!signedIn} />}<FieldTitle className="flex-1">{label}</FieldTitle>
+                  {!signedIn ? <span className="text-warn">{t.signedOut}</span>
+                    : name === current ? <span className="text-muted-foreground">{t.inUse}</span>
+                    : only === 'github' && name === GITLAB && <span className="text-muted-foreground">{t.forGitLab}</span>}
+                </Field>
+              </FieldLabel>
+              <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} aria-label={t.removeNamed(label)} title={t.removeNamed(label)} onClick={() => a.remove(name)}><X /></Button>
+            </div>
+          )
+        })}
       </RadioGroup>
     )}
     {a.windows && (
@@ -122,8 +132,9 @@ const Accounts = ({ of: a, current, disabled }: { of: ReturnType<typeof useAccou
       </div>
     )}
     <div className="flex flex-wrap gap-1.5">
-      <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={a.signIn}>{t.signInGitHub}</Button>
-      <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={a.fromWindows}>{t.fromWindows}</Button>
+      {only !== 'gitlab' && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={a.signIn}>{t.signInGitHub}</Button>}
+      {only !== 'github' && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={a.signInGitLab}>{t.signInGitLab}</Button>}
+      {only !== 'gitlab' && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={a.fromWindows}>{t.fromWindows}</Button>}
     </div>
   </>
 )
@@ -144,7 +155,7 @@ export function AccountDialog({ repo, current, gone, onDone, onClose }: {
       onClose={() => { if (!work) onClose() }}
       onSubmit={() => { if (name) start(t.testing(name), use, t.noAccess(name)) }}>
       {gone && !name && <p role="status" className="rounded-md bg-warn-soft p-2 text-warn">{t.errors.SIGNED_OUT(gone)}</p>}
-      <Accounts of={accounts} current={current} disabled={!!work} />
+      <Accounts of={accounts} current={current} disabled={!!work} only="github" />
       {work && <Working label={work} />}
       <Err failure={failure} />
       <DialogFooter>
@@ -155,13 +166,29 @@ export function AccountDialog({ repo, current, gone, onDone, onClose }: {
   )
 }
 
+/** Phải có tài khoản mới đi tiếp. `gitlab`: chỉ tài khoản GitLab mới được, còn không thì tài khoản nào cũng được. */
+export function SignInDialog({ gitlab, onDone, onClose }: { gitlab?: boolean; onDone: () => void; onClose: () => void }) {
+  const { work, failure, start } = useWork()
+  const accounts = useAccounts(start, null, onDone)
+  return (
+    <Modal title={gitlab ? t.signInForGitLab : t.signInFirst} note={gitlab ? t.signInForGitLabHelp : t.signInFirstHelp}
+      onClose={() => { if (!work) onClose() }} onSubmit={() => {}}>
+      <Accounts of={accounts} disabled={!!work} only={gitlab ? 'gitlab' : undefined} />
+      {work && <Working label={work} />}
+      <Err failure={failure} />
+      <DialogFooter><Close onClose={onClose} disabled={!!work} /></DialogFooter>
+    </Modal>
+  )
+}
+
 export function CloneDialog({ onDone, onClose }: { onDone: (path: string) => void; onClose: () => void }) {
   const [url, setUrl] = useState('')
   const [parent, setParent] = useState('')
   const { work, failure, start } = useWork()
   const accounts = useAccounts(start)
   const github = /^https:\/\/github\.com\//i.test(url.trim())
-  const choose = github && accounts.list?.some(a => a.signedIn)
+  const gitlab = /^https:\/\/gitlab\.com\//i.test(url.trim())
+  const choose = github && accounts.list?.some(a => a.signedIn && a.name !== GITLAB)
   const ready = url.trim() && parent && (!choose || accounts.name)
   return (
     <Modal title={t.cloneTitle} onClose={() => { if (!work) onClose() }}
@@ -170,7 +197,8 @@ export function CloneDialog({ onDone, onClose }: { onDone: (path: string) => voi
         <FieldLabel htmlFor="url">{t.repoUrl}</FieldLabel>
         <Input id="url" value={url} disabled={!!work} placeholder="https://github.com/…" onChange={e => setUrl(e.target.value)} />
       </Field>
-      {github && <Field><FieldTitle>{t.accounts}</FieldTitle><Accounts of={accounts} disabled={!!work} /></Field>}
+      {github && <Field><FieldTitle>{t.accounts}</FieldTitle><Accounts of={accounts} disabled={!!work} only="github" /></Field>}
+      {gitlab && <Field><FieldTitle>GitLab</FieldTitle><Accounts of={accounts} disabled={!!work} only="gitlab" /></Field>}
       <Field>
         <FieldLabel htmlFor="parent">{t.intoFolder}</FieldLabel>
         <div className="flex gap-2">

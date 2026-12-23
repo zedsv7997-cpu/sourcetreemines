@@ -86,7 +86,9 @@ Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Sáng/tối
 
 ## 6. Tài khoản
 
-Áp dụng cho remote `https://github.com/...`. Remote SSH hoặc máy chủ khác thì để Git xử lý như bình thường.
+Áp dụng cho remote `https://github.com/...` và `https://gitlab.com/...`. Remote SSH hoặc máy chủ khác thì để Git xử lý như bình thường.
+
+**Phải có ít nhất một tài khoản còn đăng nhập mới thêm được repo [Bạn chốt]**, kể cả repo không có remote; GitHub hay GitLab đều được. Có rồi thì không hỏi lại. Repo đã có trong danh sách vẫn mở bình thường.
 
 **App chỉ biết tài khoản người dùng tự thêm [Bạn chốt].** Bản đầu tự liệt kê mọi tài khoản Windows đang giữ, người dùng thấy như app tự ý thêm. Không chọn cách xóa đăng nhập khỏi Windows vì Git ở terminal và SourceTree dùng chung.
 
@@ -96,7 +98,9 @@ Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Sáng/tối
 4. Lưu bằng `git config --local credential.https://github.com.username <tên>`, nên terminal cũng dùng đúng tài khoản.
 5. Clone: chọn tài khoản ngay trong hộp clone, chạy `git clone -c credential.https://github.com.username=<tên> -- <url>`; Git tự lưu lựa chọn vào repo mới.
 6. Trước mỗi thao tác mạng, app xem tài khoản của repo còn trong `git credential-manager github list` không. Còn thì chạy luôn; mất thì không gọi Git mà mở hộp chọn, nói rõ tên, đăng nhập lại xong thì làm tiếp.
-7. Mọi lệnh mạng chạy với `credential.https://github.com.interactive=never`: GitHub từ chối đăng nhập đã lưu thì báo lỗi một lần, không bật cửa sổ hỏi. Máy chủ khác vẫn hỏi như thường.
+7. Mọi lệnh mạng chạy với `credential.https://github.com.interactive=never`, gitlab.com cũng vậy: máy chủ từ chối đăng nhập đã lưu thì báo lỗi một lần, không bật cửa sổ hỏi. Máy chủ khác vẫn hỏi như thường.
+
+8. **GitLab:** Git Credential Manager không có lệnh đăng nhập và liệt kê cho GitLab, và lưu mọi tài khoản đăng nhập bằng trình duyệt dưới một tên chung (`oauth2`). Nên cả máy chỉ có một tài khoản GitLab, repo không phải chọn. Đăng nhập là `git credential fill | git credential approve`, kiểm tra là `git credential fill >/dev/null`, chạy trong một alias tạm để token không đi qua app. Repo có cả remote GitHub lẫn GitLab thì cần cả hai. URL ghi sẵn tên người dùng GitLab (`https://ten@gitlab.com/…`) chưa dùng được với cách này, app báo lỗi chứ không hỏi lặp lại.
 
 Token do Git Credential Manager giữ trong kho mật khẩu Windows. App không đọc, không ghi, không hiện token.
 
@@ -116,7 +120,8 @@ src-tauri/src/  Rust
   patch.rs      cắt diff thành từng đoạn, hoặc chỉ vài dòng của đoạn, để stage riêng
   ops.rs        ghi: stage, commit, nhánh, merge, rebase, stash, push…
   accounts.rs   mục 6
-  repos.rs      danh sách repo đã thêm (file JSON, chỉ chứa đường dẫn)
+  repos.rs      danh sách repo, tài khoản, repo đã tin (file JSON, không có mật khẩu hay token)
+  trust.rs      tìm cài đặt và hook chạy chương trình trong repo
   lib.rs        các lệnh giao diện được gọi
 ```
 
@@ -124,6 +129,10 @@ src-tauri/src/  Rust
 - Giao diện chỉ gọi được các hành động có tên (`commit`, `push`…), không gửi được lệnh Git tùy ý.
 - Tên nhánh, URL bắt đầu bằng `-` bị từ chối; đường dẫn file truyền qua stdin, không ghép vào dòng lệnh.
 - Diff và nội dung commit luôn hiện dạng chữ thuần, không dựng thành HTML.
+- **Repo cài bẫy:** `.git/config` và hook của người khác (repo tải dạng ZIP) có thể chạy chương trình ngay ở `git status`. Mỗi lần mở repo, `risks` chạy trước mọi lệnh đọc khác, chỉ dùng `git config`, `git rev-parse`, `git hash-object --no-filters` là những lệnh không chạy gì theo cấu hình. Có gì đáng ngờ thì hiện màn hình hỏi. App nhớ đúng danh sách người dùng đã thấy, kể cả mã nội dung của hook, khác đi là hỏi lại. Không chọn cách tự tắt các cài đặt đó vì sẽ hỏng repo dùng hook hay LFS thật.
+- Cửa sổ lệnh: PowerShell gọi bằng đường dẫn đầy đủ vì `start` tìm trong repo trước; Windows Terminal nhận repo qua thư mục đang đứng vì nó hiểu `;` trong tham số là lệnh mới.
+- URL có mật khẩu hoặc token bị từ chối khi clone, vì Git lưu nguyên vào `.git/config`.
+- Giao diện chỉ có đúng các quyền cửa sổ nó dùng (`capabilities/main.json`), không dùng bộ `core:default`.
 - Lỗi do phần Rust tự báo là một mã (`DETACHED`, `CHANGED`…), giao diện dịch ra chữ.
 - Mỗi repo chỉ chạy một thao tác ghi tại một thời điểm; trong lúc chạy các nút bị khóa.
 - Làm mới khi cửa sổ được chọn lại, sau mỗi thao tác và khi bấm F5. Không theo dõi file liên tục.

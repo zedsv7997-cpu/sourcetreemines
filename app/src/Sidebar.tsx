@@ -137,7 +137,7 @@ export function Sidebar(p: Props) {
 
       {p.account.needed && (
         <div className="shrink-0 border-t px-2 py-2">
-          <Button variant="ghost" className={cn('h-8.5 w-full justify-start gap-2 rounded-lg px-2 font-medium', !p.account.username && 'bg-warn-soft text-warn')} title={t.accountTitle} onClick={p.onAccount}>
+          <Button variant="ghost" className={cn('h-8.5 w-full justify-start gap-2 rounded-lg px-2 font-medium', !p.account.username && 'bg-warn-soft text-warn')} title={t.accountTitle(p.account.gitlab)} onClick={p.onAccount}>
             <span className={cn('grid size-5.5 shrink-0 place-items-center rounded-full', p.account.username ? 'bg-primary-soft text-primary' : 'bg-warn/20 text-warn')} aria-hidden>
               <UserRound className="size-3" />
             </span>

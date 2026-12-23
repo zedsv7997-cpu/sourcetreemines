@@ -1,7 +1,7 @@
 //! Danh sách repo và tài khoản đã thêm vào app. Chỉ có đường dẫn và tên tài khoản.
 
 use serde::{Deserialize, Serialize};
-use std::{fs, io::ErrorKind, path::Path};
+use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
 
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
 pub struct Repos {
@@ -9,6 +9,9 @@ pub struct Repos {
     pub last: Option<String>,
     #[serde(default)]
     pub accounts: Vec<String>,
+    /// Repo có cài đặt chạy chương trình mà người dùng đã tin, kèm đúng những cài đặt đó (trust.rs).
+    #[serde(default)]
+    pub trusted: BTreeMap<String, Vec<String>>,
 }
 
 pub fn load(file: &Path) -> Result<Repos, String> {

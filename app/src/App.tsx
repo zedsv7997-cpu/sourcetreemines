@@ -1,5 +1,5 @@
 import { open } from '@tauri-apps/plugin-dialog'
-import { AlertCircle } from 'lucide-react'
+import { AlertCircle, ShieldAlert } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -7,7 +7,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { actions } from './actions'
 import { api, PAGE, type Account, type Branch, type Commit, type Stash, type Status, type Tag } from './api'
 import { Changes, type Draft } from './Changes'
-import { AccountDialog, BranchDialog, CloneDialog, ConfirmDialog, ResetDialog, StashDialog, TagDialog, type Confirm } from './Dialogs'
+import { AccountDialog, BranchDialog, CloneDialog, ConfirmDialog, ResetDialog, SignInDialog, StashDialog, TagDialog, type Confirm } from './Dialogs'
 import { branchColors, line, lineName } from './graph'
 import { History, StashView } from './History'
 import { RearrangeDialog } from './Rearrange'
@@ -24,6 +24,8 @@ export interface Data {
 
 export type Ask =
   | { kind: 'account'; then?: () => void; gone?: string | null }
+  /** Bắt buộc đăng nhập. `gitlab`: repo đang mở cần đúng tài khoản GitLab. */
+  | { kind: 'signIn'; gitlab?: boolean; then?: () => void }
   | { kind: 'clone' }
   | { kind: 'branch'; start: string; from: string }
   | { kind: 'tag'; id: string; from: string }
@@ -56,6 +58,7 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ title: string; text: string } | null>(null)
   const [noGit, setNoGit] = useState(false)
+  const [risks, setRisks] = useState<string[]>([])
   const [view, setView] = useState<View>('changes')
   const [commitId, setCommitId] = useState<string | null>(null)
   const [jump, setJump] = useState(0)
@@ -85,6 +88,8 @@ export function App() {
   const repoRef = useRef<string | null>(null)
   const busyRef = useRef(false)
   const loadId = useRef(0)
+  /** Repo đang mở không có cài đặt chạy chương trình, hoặc người dùng đã tin. */
+  const safeRef = useRef(false)
   const pages = useRef(1)
 
   const fail = useCallback((e: unknown, title = t.gitError) => {
@@ -100,6 +105,13 @@ export function App() {
     if (!repo) return null
     const id = ++loadId.current, count = pages.current * PAGE
     try {
+      if (!safeRef.current) {
+        const risks = await api.risks(repo)
+        if (id !== loadId.current) return null
+        setRisks(risks)
+        if (risks.length) return null
+        safeRef.current = true
+      }
       const [status, branches, tags, stashes, account, commits] = await Promise.all([
         api.status(repo), api.branches(repo), api.tags(repo), api.stashes(repo), api.account(repo), api.log(repo, count),
       ])
@@ -116,10 +128,12 @@ export function App() {
 
   const show = useCallback(async (path: string | null) => {
     repoRef.current = path
+    safeRef.current = false
     pages.current = 1
     loadId.current++
     setRepo(path)
     setData(null)
+    setRisks([])
     setError(null)
     setCommitId(null)
     await refresh()
@@ -192,14 +206,15 @@ export function App() {
   const online: Run = async (...args) => {
     const go = () => work(true, ...args)
     if (!loaded?.account.needed) return go()
-    const { repo, account: { username } } = loaded
+    // Repo có thể cần cả GitHub lẫn GitLab nên đăng nhập xong thì xem lại từ đầu.
+    const then = () => { online(...args) }
     try {
-      if (username && await api.accountReady(repo)) return go()
+      const missing = await api.missingAccount(loaded.repo)
+      if (!missing) return go()
+      setDialog(missing === 'gitlab' ? { kind: 'signIn', gitlab: true, then } : { kind: 'account', then, gone: loaded.account.username })
     } catch (e) {
       fail(e)
-      return false
     }
-    setDialog({ kind: 'account', then: go, gone: username })
     return false
   }
 
@@ -242,16 +257,34 @@ export function App() {
     if (repo && await run(amend ? t.jobs.amend : t.jobs.commit(branch ?? null), () => api.commit(repo, message, amend))) setDrafts(all => ({ ...all, [repo]: undefined }))
   }
 
-  const add = async () => {
+  /** Thêm repo bằng cách nào cũng phải có ít nhất một tài khoản. */
+  const signedIn = async (then: () => void) => {
+    try {
+      if (await api.anySignedIn()) return then()
+      setDialog({ kind: 'signIn', then })
+    } catch (e) {
+      fail(e)
+    }
+  }
+  const add = () => signedIn(async () => {
     const path = await open({ directory: true, title: t.pickRepo })
     if (path) await openRepo(path)
-  }
+  })
 
   const remove = async () => {
     try {
       const r = await api.removeRepo(repo!)
       setRepos(r.repos)
       await show(r.repos[0] ?? null)
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  const trust = async () => {
+    try {
+      await api.trustRepo(repo!, risks)
+      await refresh()
     } catch (e) {
       fail(e)
     }
@@ -266,7 +299,8 @@ export function App() {
   }
 
   const close = () => setDialog(null)
-  const clone = () => setDialog({ kind: 'clone' })
+  const clone = () => signedIn(() => setDialog({ kind: 'clone' }))
+  const chooseAccount = () => setDialog(loaded?.account.gitlab ? { kind: 'signIn', gitlab: true } : { kind: 'account' })
   const status = loaded?.status
   const stash = view === 'stash' ? loaded?.stashes.find(s => s.id === stashId) : undefined
   const activeView: View = view === 'stash' && !stash ? 'changes' : view
@@ -297,7 +331,7 @@ export function App() {
     <Split id="main" fixed={0} size={236} min={180}>
       <Sidebar status={status} view={activeView} onView={setView} colors={colors} account={loaded.account}
         branches={loaded.branches} tags={loaded.tags} stashes={loaded.stashes} stash={stash?.id ?? null}
-        onGoto={goto} onCheckout={act.checkout} onAccount={() => setDialog({ kind: 'account' })}
+        onGoto={goto} onCheckout={act.checkout} onAccount={chooseAccount}
         onStash={s => { setView('stash'); setStashId(s.id) }}
         onBranchMenu={(e, b) => openMenu(e, act.branchMenu(b))} onTagMenu={(e, t) => openMenu(e, act.tagMenu(t))}
         onStashMenu={(e, s) => openMenu(e, act.stashMenu(s))} />
@@ -345,7 +379,7 @@ export function App() {
             <p className="font-semibold text-del">{error.title}</p>
             <ErrorBody error={error.text} />
           </div>
-          {known(error.text) === 'account' && loaded?.account.needed && <Button variant="outline" size="sm" onClick={() => setDialog({ kind: 'account' })}>{t.switchAccount}</Button>}
+          {known(error.text) === 'account' && loaded?.account.needed && <Button variant="outline" size="sm" onClick={chooseAccount}>{t.switchAccount}</Button>}
           <Button variant="ghost" size="sm" onClick={() => setError(null)}>{t.dismiss}</Button>
         </div>
       )}
@@ -353,7 +387,18 @@ export function App() {
       <div className="min-h-0 flex-1">
         <fieldset disabled={busy} className="contents">
           {noGit ? <Center icon={<AlertCircle className="size-5 text-del" />} title={t.noGit}><p className="max-w-80 text-muted-foreground">{t.noGitHelp}</p></Center>
-          : page || (repo ? <Center title={error ? t.notOpened(folder(repo)) : t.opening} /> : (
+          : page || (repo && risks.length ? (
+            <Center icon={<ShieldAlert className="size-5 text-warn" />} title={t.askTrust(folder(repo))}>
+              <p className="max-w-120 text-balance text-muted-foreground">{t.askTrustHelp}</p>
+              <ul className="max-h-60 max-w-xl overflow-y-auto rounded-md border bg-surface-2 px-3 py-2 text-left font-mono text-[12px] break-all select-text">
+                {risks.map(r => <li key={r}>{r}</li>)}
+              </ul>
+              <div className="mt-2 flex gap-2">
+                <Button size="lg" onClick={remove}>{t.dropRepo}</Button>
+                <Button size="lg" variant="outline" onClick={trust}>{t.trustRepo}</Button>
+              </div>
+            </Center>
+          ) : repo ? <Center title={error ? t.notOpened(folder(repo)) : t.opening} /> : (
             <Center title={t.firstRepo}>
               <AppLogo className="mb-1 size-14 shadow-md" />
               <p className="max-w-80 text-balance text-muted-foreground">{t.firstRepoHelp}</p>
@@ -370,6 +415,10 @@ export function App() {
       {dialog?.kind === 'account' && repo && (
         <AccountDialog repo={repo} current={loaded?.account.username ?? null} gone={dialog.gone} onClose={() => { close(); refresh() }}
           onDone={() => { close(); setError(null); if (dialog.then) dialog.then(); else refresh() }} />
+      )}
+      {dialog?.kind === 'signIn' && (
+        <SignInDialog gitlab={dialog.gitlab} onClose={() => { close(); refresh() }}
+          onDone={() => { close(); setError(null); refresh(); dialog.then?.() }} />
       )}
       {dialog?.kind === 'clone' && <CloneDialog onClose={close} onDone={path => { close(); openRepo(path) }} />}
       {dialog?.kind === 'branch' && (

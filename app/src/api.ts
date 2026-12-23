@@ -16,7 +16,10 @@ export interface Stash { index: number; id: string; date: string; message: strin
 export interface CommitFile { status: string; path: string; orig: string | null; id: string }
 /** `hunks`: mã từng đoạn, dùng để stage riêng; rỗng nếu không làm theo đoạn được. */
 export interface DiffText { text: string; cut: boolean; hunks: string[] }
-export interface Account { needed: boolean; username: string | null; github: boolean }
+/** `gitlab`: chỉ cần tài khoản GitLab. */
+export interface Account { needed: boolean; username: string | null; github: boolean; gitlab: boolean }
+/** Tên của tài khoản GitLab trong danh sách, cả máy chỉ có một. */
+export const GITLAB = 'gitlab.com'
 /** Tài khoản đã thêm vào app. `signedIn`: Windows còn giữ đăng nhập của nó. */
 export interface AddedAccount { name: string; signedIn: boolean }
 export interface Repos { repos: string[]; last: string | null }
@@ -34,6 +37,9 @@ export const api = {
   repos: () => invoke<Repos>('repos'),
   openRepo: (path: string) => invoke<string>('open_repo', { path }),
   removeRepo: (path: string) => invoke<Repos>('remove_repo', { path }),
+  /** Các cài đặt chạy chương trình mà người dùng chưa tin. Phải gọi trước mọi lệnh đọc repo ở dưới. */
+  risks: (repo: string) => invoke<string[]>('risks', { repo }),
+  trustRepo: (repo: string, shown: string[]) => invoke<void>('trust_repo', { repo, shown }),
 
   status: (repo: string) => invoke<Status>('status', { repo }),
   log: (repo: string, count: number) => invoke<Commit[]>('log', { repo, count }),
@@ -79,12 +85,15 @@ export const api = {
   deleteRemoteBranch: (repo: string, name: string) => invoke<void>('delete_remote_branch', { repo, name }),
   clone: (url: string, parent: string, account: string | null) => invoke<string>('clone_repo', { url, parent, account }),
   account: (repo: string) => invoke<Account>('account', { repo }),
-  accountReady: (repo: string) => invoke<boolean>('account_ready', { repo }),
+  /** Nơi repo cần mà chưa đăng nhập được. */
+  missingAccount: (repo: string) => invoke<'github' | 'gitlab' | null>('missing_account', { repo }),
+  anySignedIn: () => invoke<boolean>('any_signed_in'),
   listAccounts: () => invoke<AddedAccount[]>('list_accounts'),
   windowsAccounts: () => invoke<string[]>('windows_accounts'),
   addAccount: (name: string) => invoke<void>('add_account', { name }),
   removeAccount: (name: string) => invoke<void>('remove_account', { name }),
   login: () => invoke<string[]>('login'),
+  loginGitlab: () => invoke<void>('login_gitlab'),
   setAccount: (repo: string, username: string) => invoke<void>('set_account', { repo, username }),
   cancel: () => invoke<void>('cancel'),
 }
