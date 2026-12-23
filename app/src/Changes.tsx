@@ -1,7 +1,11 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { api, type FileChange, type Status } from './api'
-import { Diff } from './DiffView'
-import { FilePath, Letter } from './ui'
+import { Undo2 } from 'lucide-react'
+import { useCallback, useState, type ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Textarea } from '@/components/ui/textarea'
+import { api, type FileChange, type HunkOp, type Status, type Step } from './api'
+import { DiffView } from './DiffView'
+import { FilePath, Letter, List, Split } from './ui'
 
 export interface Draft { text: string; amend: boolean; pushed: boolean }
 
@@ -9,17 +13,66 @@ interface Props {
   repo: string
   status: Status
   draft: Draft | undefined
-  onDraft: (d: Draft | undefined) => void
+  onDraft: (d: Draft) => void
   onAmend: (on: boolean) => void
   onStage: (paths: string[]) => void
   onUnstage: (paths: string[]) => void
   onDiscard: (files: FileChange[]) => void
+  onHunk: (path: string, id: string, op: HunkOp, title: string) => void
   onEdit: (path: string) => void
-  onAbort: () => void
+  onStep: (step: Step) => void
   onCommit: (message: string, amend: boolean) => void
 }
 
+/** Thao tác Git đang dở: nói rõ đang ở đâu và bước tiếp theo là gì. */
+function StateBar({ status, conflicts, onStep }: { status: Status; conflicts: number; onStep: (step: Step) => void }) {
+  const { state, rebasing, step, files } = status
+  const merge = state === 'merge'
+  const next = conflicts ? `Còn ${conflicts} file xung đột: mở file để sửa, xong thì bấm Đã xử lý.`
+    : merge ? 'Đã hết xung đột, commit để kết thúc.'
+    : files.length ? 'Đã hết xung đột, bấm Tiếp tục.'
+    : 'Commit này không còn thay đổi nào để thêm, bấm Bỏ qua.'
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b bg-warn-soft px-4 py-2 text-warn">
+      <p className="min-w-0 flex-1">
+        <b className="font-semibold">Đang {state} dở{rebasing && ` nhánh ${rebasing}`}{step && ` (bước ${step[0]}/${step[1]})`}.</b> {next}
+      </p>
+      <Button variant="outline" onClick={() => onStep('abort')}>Hủy {state}…</Button>
+      {!merge && <Button variant="outline" onClick={() => onStep('skip')}>Bỏ qua commit này{files.length > 0 && '…'}</Button>}
+      {!merge && <Button disabled={conflicts > 0 || !files.length} onClick={() => onStep('continue')}>Tiếp tục</Button>}
+    </div>
+  )
+}
+
+function CommitBox({ status, draft, ready, onDraft, onAmend, onCommit }: Pick<Props, 'status' | 'draft' | 'onDraft' | 'onAmend' | 'onCommit'> & { ready: boolean }) {
+  const text = draft?.text ?? status.mergeMsg ?? ''
+  const amend = draft?.amend ?? false
+  const can = text.trim() !== '' && (ready || amend)
+  return (
+    <form className="flex h-full flex-col gap-2 bg-sidebar p-3" onSubmit={e => { e.preventDefault(); if (can) onCommit(text, amend) }}>
+      <Textarea className="min-h-0 flex-1 bg-background text-xs [field-sizing:fixed]" placeholder="Nội dung commit" aria-label="Nội dung commit" value={text}
+        onChange={e => onDraft({ pushed: false, ...draft, amend, text: e.target.value })}
+        onKeyDown={e => { if (e.key === 'Enter' && e.ctrlKey) e.currentTarget.form!.requestSubmit() }} />
+      {amend && draft?.pushed && <p className="text-[12px] text-warn">Commit này đã được push. Sửa xong thì phải force push.</p>}
+      <div className="flex items-center gap-3">
+        <label className="flex items-center gap-2" title="Sửa commit cuối thay vì tạo commit mới">
+          <Checkbox checked={amend} disabled={!status.oid || !!status.state} onCheckedChange={onAmend} />Amend
+        </label>
+        <Button type="submit" size="lg" className="ml-auto min-w-0 shrink" title="Ctrl+Enter" disabled={!can}>
+          <span className="truncate">Commit{status.branch && ` vào ${status.branch}`}</span>
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 const paths = (files: FileChange[]) => files.map(f => f.path)
+
+const Head = ({ title, count, children }: { title: string; count: number; children?: ReactNode }) => (
+  <div className="sticky top-0 z-10 flex h-9 items-center gap-1 bg-background px-2 pt-1">
+    <span className="flex-1 truncate font-semibold">{title} <span className="ml-0.5 font-normal text-muted-foreground tabular-nums">{count}</span></span>{children}
+  </div>
+)
 
 export function Changes(p: Props) {
   const { repo, status } = p
@@ -28,79 +81,93 @@ export function Changes(p: Props) {
   const staged = status.files.filter(f => !f.conflict && f.index !== ' ')
   const unstaged = status.files.filter(f => !f.conflict && f.worktree !== ' ')
 
-  const shown = sel && (sel.staged ? staged : [...conflicts, ...unstaged]).some(f => f.path === sel.path) ? sel : null
-  const load = useMemo(
-    () => shown && (() => api.diffFile(repo, shown.path, shown.staged)),
+  // File vừa stage/bỏ stage thì theo nó sang danh sách kia; hết hẳn thì về file đầu.
+  const rows = [...conflicts.map(file => ({ file, staged: false })), ...staged.map(file => ({ file, staged: true })), ...unstaged.map(file => ({ file, staged: false }))]
+  const same = rows.filter(r => r.file.path === sel?.path)
+  const shown = same.find(r => r.staged === sel?.staged) ?? same[0] ?? rows[0]
+  const file = shown?.file
+  const load = useCallback(
+    () => api.diffFile(repo, file!.path, shown!.staged),
     // status đổi nghĩa là vừa làm mới: đọc lại diff.
-    [repo, shown?.path, shown?.staged, status],
+    [repo, file?.path, shown?.staged, status],
   )
-
-  const text = p.draft?.text ?? status.mergeMsg ?? ''
-  const amend = p.draft?.amend ?? false
-  const canCommit = text.trim() !== '' && !conflicts.length && (staged.length > 0 || amend || status.state === 'merge')
 
   const row = (f: FileChange, isStaged: boolean, buttons: ReactNode) => (
-    <div key={f.path} role="option" className="row group" aria-selected={shown?.path === f.path && shown.staged === isStaged}
+    <div key={f.path} role="option" className="row group scroll-mt-10" aria-selected={file?.path === f.path && shown.staged === isStaged}
       onClick={() => setSel({ path: f.path, staged: isStaged })}>
-      {!f.conflict && <input type="checkbox" checked={isStaged} aria-label={`${isStaged ? 'Bỏ stage' : 'Stage'} ${f.path}`}
-        onClick={e => e.stopPropagation()} onChange={() => (isStaged ? p.onUnstage : p.onStage)([f.path])} />}
-      <Letter code={f.conflict ? 'U' : isStaged ? f.index : f.worktree} />
+      {!f.conflict && <Checkbox checked={isStaged} aria-label={`${isStaged ? 'Bỏ stage' : 'Stage'} ${f.path}`}
+        onClick={e => e.stopPropagation()} onCheckedChange={() => (isStaged ? p.onUnstage : p.onStage)([f.path])} />}
       <FilePath path={f.path} orig={isStaged ? f.orig : null} />
       {buttons}
+      <Letter code={f.conflict ? 'U' : isStaged ? f.index : f.worktree} />
     </div>
   )
-  const hidden = 'btn-text opacity-0 group-hover:opacity-100 focus:opacity-100'
+  const click = (run: () => void) => (e: { stopPropagation: () => void }) => { e.stopPropagation(); run() }
 
+  const files = (
+    <List className="h-full overflow-y-auto px-2 pb-2" aria-label="File thay đổi">
+      {conflicts.length > 0 && <>
+        <Head title="Xung đột" count={conflicts.length} />
+        {conflicts.map(f => row(f, false, <>
+          <Button variant="ghost" size="sm" onClick={click(() => p.onEdit(f.path))}>Mở file</Button>
+          <Button variant="outline" size="sm" onClick={click(() => p.onStage([f.path]))}>Đã xử lý</Button>
+        </>))}
+      </>}
+      <Head title="Đã stage" count={staged.length}>
+        {staged.length > 0 && <Button variant="ghost" size="sm" onClick={() => p.onUnstage(paths(staged))}>Bỏ stage tất cả</Button>}
+      </Head>
+      {staged.map(f => row(f, true, null))}
+      <Head title="Chưa stage" count={unstaged.length}>
+        {unstaged.length > 0 && <>
+          <Button variant="ghost" size="sm" onClick={() => p.onDiscard(unstaged)}>Bỏ thay đổi…</Button>
+          <Button variant="ghost" size="sm" onClick={() => p.onStage(paths(unstaged))}>Stage tất cả</Button>
+        </>}
+      </Head>
+      {unstaged.map(f => row(f, false, (
+        <Button variant="ghost" size="icon-sm" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" title="Bỏ thay đổi…"
+          aria-label={`Bỏ thay đổi ${f.path}`} onClick={click(() => p.onDiscard([f]))}><Undo2 /></Button>
+      )))}
+    </List>
+  )
+
+  const hunk = (id: string, title: string) => {
+    const act = (op: HunkOp) => () => p.onHunk(file!.path, id, op, title)
+    return shown!.staged ? <Button variant="outline" size="sm" onClick={act('unstage')}>Bỏ stage đoạn</Button> : <>
+      <Button variant="ghost" size="sm" onClick={act('discard')}>Bỏ đoạn…</Button>
+      <Button variant="outline" size="sm" onClick={act('stage')}>Stage đoạn</Button>
+    </>
+  }
+
+  const commitBox = <CommitBox {...p} ready={!conflicts.length && (staged.length > 0 || status.state === 'merge')} />
   return (
-    <div className="flex flex-col flex-1 min-w-0">
-      {status.state && (
-        <div className="flex items-center gap-3 px-3 py-2 bg-warn-soft text-warn border-b border-line">
-          {status.state === 'merge' ? <>
-            <span className="flex-1">
-              {conflicts.length ? `Đang merge dở: còn ${conflicts.length} file xung đột. Sửa file rồi đánh dấu đã xử lý.` : 'Đang merge dở: đã hết xung đột, commit để kết thúc.'}
-            </span>
-            <button className="btn" onClick={p.onAbort}>Hủy merge</button>
-          </> : <span>Repo đang {status.state} dở. App chưa hỗ trợ thao tác này, hãy hoàn tất ở terminal.</span>}
-        </div>
-      )}
-      <div className="flex flex-1 min-h-0">
-        <div className="w-[38%] min-w-64 border-r border-line flex flex-col min-h-0 overflow-y-auto" role="listbox" aria-label="File thay đổi">
-          {conflicts.length > 0 && <>
-            <div className="head text-del">Xung đột ({conflicts.length})</div>
-            {conflicts.map(f => row(f, false, <>
-              <button className="btn-text" onClick={e => { e.stopPropagation(); p.onEdit(f.path) }}>Mở file</button>
-              <button className="btn-text" onClick={e => { e.stopPropagation(); p.onStage([f.path]) }}>Đã xử lý</button>
-            </>))}
-          </>}
-          <div className="head">
-            <span className="flex-1">Đã stage ({staged.length})</span>
-            <button className="btn-text font-normal" disabled={!staged.length} onClick={() => p.onUnstage(paths(staged))}>Bỏ stage tất cả</button>
-          </div>
-          {staged.map(f => row(f, true, null))}
-          <div className="head border-t">
-            <span className="flex-1">Chưa stage ({unstaged.length})</span>
-            <button className="btn-text font-normal" disabled={!unstaged.length} onClick={() => p.onDiscard(unstaged)}>Bỏ thay đổi…</button>
-            <button className="btn-text font-normal" disabled={!unstaged.length} onClick={() => p.onStage(paths(unstaged))}>Stage tất cả</button>
-          </div>
-          {unstaged.map(f => row(f, false,
-            <button className={hidden} aria-label={`Bỏ thay đổi ${f.path}`} onClick={e => { e.stopPropagation(); p.onDiscard([f]) }}>Bỏ…</button>))}
-          {!status.files.length && <p className="p-4 text-mute">Không có thay đổi nào.</p>}
-        </div>
-        <div className="flex-1 min-w-0 overflow-hidden"><Diff load={load} /></div>
+    <div className="flex h-full flex-col">
+      {status.state && <StateBar status={status} conflicts={conflicts.length} onStep={p.onStep} />}
+      <div className="min-h-0 flex-1">
+        <Split id="changes" fixed={0} size={400} min={300}>
+          {/* Rebase, cherry-pick, revert tự commit khi bấm Tiếp tục. */}
+          {status.state && status.state !== 'merge' ? files : <Split id="commit" vertical fixed={1} size={190} min={130}>{files}{commitBox}</Split>}
+          {file ? (
+            <div className="flex h-full flex-col">
+              <div className="flex h-10 shrink-0 items-center gap-2 border-b pr-2 pl-4">
+                <FilePath path={file.path} orig={shown.staged ? file.orig : null} />
+                {file.conflict ? <>
+                  <Button variant="ghost" onClick={() => p.onEdit(file.path)}>Mở file</Button>
+                  <Button variant="outline" onClick={() => p.onStage([file.path])}>Đã xử lý</Button>
+                </> : shown.staged ? <Button variant="outline" onClick={() => p.onUnstage([file.path])}>Bỏ stage file</Button> : <>
+                  <Button variant="ghost" onClick={() => p.onDiscard([file])}>Bỏ thay đổi…</Button>
+                  <Button variant="outline" onClick={() => p.onStage([file.path])}>Stage file</Button>
+                </>}
+              </div>
+              <div className="min-h-0 flex-1"><DiffView id={`${shown.staged} ${file.path}`} load={load} actions={hunk} /></div>
+            </div>
+          ) : (
+            <div className="grid h-full place-content-center gap-1 p-6 text-center">
+              <p className="text-sm font-semibold">Không có thay đổi nào</p>
+              <p className="text-muted-foreground">Sửa file trong repo rồi quay lại đây để commit.</p>
+            </div>
+          )}
+        </Split>
       </div>
-      <form className="border-t border-line bg-panel p-3 flex flex-col gap-2" onSubmit={e => { e.preventDefault(); if (canCommit) p.onCommit(text, amend) }}>
-        <textarea rows={3} className="resize-none w-full" placeholder="Nội dung commit" aria-label="Nội dung commit" value={text}
-          onChange={e => p.onDraft({ pushed: false, ...p.draft, amend, text: e.target.value })}
-          onKeyDown={e => { if (e.key === 'Enter' && e.ctrlKey) e.currentTarget.form!.requestSubmit() }} />
-        <div className="flex items-center gap-3">
-          <label className="flex items-center gap-1.5">
-            <input type="checkbox" checked={amend} disabled={!status.oid || !!status.state} onChange={e => p.onAmend(e.target.checked)} />
-            Amend (sửa commit cuối)
-          </label>
-          {amend && p.draft?.pushed && <span className="text-warn">Commit này đã được push. Sửa xong sẽ không push thường được nữa.</span>}
-          <button className="btn btn-main ml-auto" disabled={!canCommit}>Commit{status.branch ? ` vào ${status.branch}` : ''}</button>
-        </div>
-      </form>
     </div>
   )
 }

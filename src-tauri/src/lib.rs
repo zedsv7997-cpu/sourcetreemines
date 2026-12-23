@@ -302,6 +302,15 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // WebView2 trắng tới khi vẽ xong trang: đặt sẵn màu nền để không nháy trắng lúc mở ở chế độ tối.
+            if let Some(w) = app.get_webview_window("main")
+                && w.theme().ok() == Some(tauri::Theme::Dark)
+            {
+                let _ = w.set_background_color(Some(tauri::window::Color(25, 32, 43, 255)));
+            }
+            Ok(())
+        })
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             repos,

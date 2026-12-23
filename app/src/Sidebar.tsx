@@ -1,49 +1,113 @@
-import type { MouseEvent, ReactNode } from 'react'
-import type { Branch, Stash } from './api'
+import { Archive, ChevronRight, Cloud, Ellipsis, FileDiff, GitCommitVertical, Plus, Tag as TagIcon } from 'lucide-react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { cn } from '@/lib/utils'
+import type { Branch, Stash, Tag } from './api'
+import { line, lineName } from './graph'
+import { Count, stashName, Station } from './ui'
+
+export type View = 'changes' | 'history' | 'stash'
 
 interface Props {
-  view: 'changes' | 'history'
+  view: View
   changes: number
   branches: Branch[]
+  tags: Tag[]
   stashes: Stash[]
-  onView: (v: 'changes' | 'history') => void
+  stash: string | null
+  colors: Map<string, number>
+  canBranch: boolean
+  onView: (v: View) => void
+  onNewBranch: () => void
+  /** Nhảy tới commit trong lịch sử. */
+  onGoto: (id: string) => void
   onCheckout: (b: Branch) => void
+  onStash: (s: Stash) => void
   onBranchMenu: (e: MouseEvent, b: Branch) => void
+  onTagMenu: (e: MouseEvent, t: Tag) => void
   onStashMenu: (e: MouseEvent, s: Stash) => void
 }
 
-const Title = ({ children }: { children: ReactNode }) => <h2 className="px-3 pt-4 pb-1 text-[11px] font-semibold text-mute">{children}</h2>
+/** Nhóm đóng mở được, app nhớ trạng thái. */
+function Group({ title, count, action, children }: { title: string; count: number; action?: ReactNode; children: ReactNode }) {
+  const key = `closed-${title}`
+  const [open, setOpen] = useState(() => !localStorage.getItem(key))
+  const change = (open: boolean) => {
+    setOpen(open)
+    if (open) localStorage.removeItem(key)
+    else localStorage.setItem(key, '1')
+  }
+  return (
+    <Collapsible open={open} onOpenChange={change} className="mt-3">
+      <div className="flex h-7 items-center gap-1 pr-1">
+        <CollapsibleTrigger className="flex flex-1 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[12px] font-semibold text-muted-foreground hover:text-foreground">
+          <ChevronRight className={cn('size-3 transition-transform', open && 'rotate-90')} />{title}
+          <span className="font-normal tabular-nums">{count}</span>
+        </CollapsibleTrigger>
+        {action}
+      </div>
+      <CollapsibleContent>{children}</CollapsibleContent>
+    </Collapsible>
+  )
+}
 
-function Item({ label, title, current, onMenu, onDouble }: {
-  label: string; title: string; current?: boolean; onMenu: (e: MouseEvent) => void; onDouble?: () => void
+function Item({ icon, label, title, bold, selected, onClick, onDouble, onMenu }: {
+  icon: ReactNode; label: string; title: string; bold?: boolean; selected?: boolean
+  onClick: () => void; onDouble?: () => void; onMenu: (e: MouseEvent) => void
 }) {
   return (
-    <div className={`row group ${current ? 'font-semibold' : ''}`} title={title} onContextMenu={onMenu} onDoubleClick={onDouble}>
-      <span className="w-3 shrink-0 text-accent">{current ? '✓' : ''}</span>
-      <span className="truncate flex-1">{label}</span>
-      <button className="btn-text opacity-0 group-hover:opacity-100 focus:opacity-100" aria-label={`Thao tác với ${label}`} onClick={onMenu}>⋯</button>
+    <div className={cn('row group relative p-0', bold && 'font-semibold')} aria-current={selected} onContextMenu={onMenu}>
+      <button type="button" className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pr-2 pl-2 text-left" title={title} onClick={onClick} onDoubleClick={onDouble}>
+        {icon}<span className="truncate">{label}</span>
+      </button>
+      <Button variant="ghost" size="icon-sm" className="absolute right-0.5 bg-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        aria-label={`Thao tác với ${label}`} onClick={onMenu}><Ellipsis /></Button>
     </div>
   )
 }
 
 export function Sidebar(p: Props) {
-  const nav = (v: 'changes' | 'history', label: string) => (
-    <button className="row w-full font-semibold" aria-selected={p.view === v} role="tab" onClick={() => p.onView(v)}>{label}</button>
+  const nav = (view: View, icon: ReactNode, label: string, count = 0) => (
+    <button type="button" role="tab" aria-selected={p.view === view} className="row h-8 w-full font-medium aria-selected:font-semibold" onClick={() => p.onView(view)}>
+      {icon}<span className="flex-1 text-left">{label}</span>{count > 0 && <Count>{count}</Count>}
+    </button>
   )
-  const list = (remote: boolean) => p.branches.filter(b => b.remote === remote).map(b => (
-    <Item key={b.name} label={b.name} current={b.current} title={`${b.name} (bấm đúp để checkout)`}
-      onMenu={e => p.onBranchMenu(e, b)} onDouble={() => p.onCheckout(b)} />
-  ))
+  const branch = (b: Branch) => {
+    const color = p.colors.get(lineName(b.name, b.remote)) ?? 0
+    return (
+      <Item key={b.name} label={b.name} bold={b.current} title={`${b.name}\nBấm để xem trong lịch sử, bấm đúp để checkout`}
+        icon={b.remote ? <Cloud className="size-4 shrink-0" style={{ color: line(color) }} /> : <Station color={color} here={b.current} />}
+        onClick={() => p.onGoto(b.id)} onDouble={() => p.onCheckout(b)} onMenu={e => p.onBranchMenu(e, b)} />
+    )
+  }
+  const local = p.branches.filter(b => !b.remote), remote = p.branches.filter(b => b.remote)
+  const small = 'size-4 shrink-0 p-px text-muted-foreground'
   return (
-    <nav className="w-60 shrink-0 bg-panel border-r border-line overflow-y-auto py-2">
-      <div role="tablist">
-        {nav('changes', p.changes ? `Thay đổi (${p.changes})` : 'Thay đổi')}
-        {nav('history', 'Lịch sử')}
+    <nav className="flex h-full flex-col bg-sidebar">
+      <div role="tablist" className="flex flex-col gap-0.5 p-2 pb-0">
+        {nav('changes', <FileDiff className="size-4" />, 'Thay đổi', p.changes)}
+        {nav('history', <GitCommitVertical className="size-4" />, 'Lịch sử')}
       </div>
-      <Title>NHÁNH</Title>{list(false)}
-      <Title>REMOTE</Title>{list(true)}
-      {p.stashes.length > 0 && <Title>STASH ({p.stashes.length})</Title>}
-      {p.stashes.map(s => <Item key={s.id} label={s.message} title={s.message} onMenu={e => p.onStashMenu(e, s)} />)}
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <Group title="Nhánh" count={local.length}
+          action={<Button variant="ghost" size="icon-sm" aria-label="Nhánh mới" title="Nhánh mới" disabled={!p.canBranch} onClick={p.onNewBranch}><Plus className="size-3.5" /></Button>}>
+          {local.map(branch)}
+        </Group>
+        {remote.length > 0 && <Group title="Remote" count={remote.length}>{remote.map(branch)}</Group>}
+        {p.tags.length > 0 && (
+          <Group title="Tag" count={p.tags.length}>
+            {p.tags.map(t => <Item key={t.name} label={t.name} title={`${t.name}\nBấm để xem trong lịch sử`} icon={<TagIcon className={small} />}
+              onClick={() => p.onGoto(t.id)} onMenu={e => p.onTagMenu(e, t)} />)}
+          </Group>
+        )}
+        {p.stashes.length > 0 && (
+          <Group title="Stash" count={p.stashes.length}>
+            {p.stashes.map(s => <Item key={s.id} label={stashName(s.message)} title={s.message} icon={<Archive className={small} />}
+              selected={p.view === 'stash' && s.id === p.stash} onClick={() => p.onStash(s)} onMenu={e => p.onStashMenu(e, s)} />)}
+          </Group>
+        )}
+      </div>
     </nav>
   )
 }

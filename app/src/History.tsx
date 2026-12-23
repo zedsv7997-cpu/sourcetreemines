@@ -1,97 +1,166 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react'
-import { api, PAGE, type Commit, type CommitFile, type RefLabel } from './api'
-import { Diff } from './DiffView'
-import { layout } from './graph'
-import { errorText, FilePath, formatDate, Letter } from './ui'
+import { Tag as TagIcon } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
+import { api, PAGE, type Commit, type CommitFile, type RefLabel, type Stash, type StashOp } from './api'
+import { DiffView } from './DiffView'
+import { commitColors, edgePath, layout, line, lineName } from './graph'
+import { errorText, FilePath, formatDate, Letter, List, Split, stashName } from './ui'
 
-const ROW = 26
-const LANE = 14
+const ROW = 28
+const LANE = 16
 const MAX_LANES = 16
-const COLORS = ['#2f81f7', '#e5534b', '#2da44e', '#bf8700', '#a371f7', '#1b9aaa', '#db61a2', '#e0823d']
-const REF: Record<RefLabel['kind'], string> = {
-  head: 'bg-accent text-on-accent', branch: 'bg-sel', remote: 'border border-line text-mute', tag: 'bg-warn-soft text-warn',
-}
 
-const x = (col: number) => LANE * (col + 1)
-const y = (row: number) => ROW * (row + .5)
+const isHead = (c: Commit) => c.refs.some(r => r.kind === 'head')
 
-function Graph({ commits }: { commits: Commit[] }) {
-  const rows = useMemo(() => layout(commits), [commits])
-  const lanes = Math.min(MAX_LANES, Math.max(1, ...rows.flatMap(r => [r.col + 1, ...r.edges.map(e => e.to + 1)])))
+/** Vẽ như bản đồ tàu điện: mỗi màu một nét liền, trạm merge rỗng ruột, trạm đang đứng có vòng ngoài. */
+function Graph({ commits, colors, width, rows }: { commits: Commit[]; colors: Map<string, number>; width: number; rows: ReturnType<typeof layout> }) {
+  const straight: string[] = [], turns: string[] = [], bridges: string[] = []
+  rows.forEach((r, i) => r.edges.forEach(e => {
+    const d = edgePath(e, i, LANE, ROW)
+    const group = e.from === e.to ? straight : turns
+    group[e.color] = (group[e.color] ?? '') + d
+    // Cắt ngang tuyến khác thì chừa viền để thấy rõ đường nào đi đâu.
+    if (Math.abs(e.from - e.to) > 1) bridges.push(d)
+  }))
+  const lines = (paths: string[]) => paths.map((d, color) => <path key={color} d={d} stroke={line(color)} />)
   return (
-    <svg className="shrink-0 overflow-hidden" width={x(lanes)} height={rows.length * ROW} aria-hidden>
-      {rows.map((r, i) => r.edges.map((e, n) => (
-        <path key={`${i}.${n}`} fill="none" stroke={COLORS[e.color % COLORS.length]} strokeWidth="2"
-          d={e.from === e.to ? `M${x(e.from)} ${y(i)}V${y(i + 1)}` : `M${x(e.from)} ${y(i)}C${x(e.from)} ${y(i + .6)} ${x(e.to)} ${y(i + .4)} ${x(e.to)} ${y(i + 1)}`} />
-      )))}
-      {rows.map((r, i) => <circle key={i} cx={x(r.col)} cy={y(i)} r="4" fill={COLORS[r.color % COLORS.length]} stroke="var(--bg)" strokeWidth="1.5" />)}
+    <svg className="pointer-events-none absolute top-0 left-0 overflow-hidden" width={width} height={rows.length * ROW} aria-hidden
+      fill="none" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+      {lines(straight)}
+      <path d={bridges.join('')} stroke="var(--background)" strokeWidth="7" strokeLinecap="butt" />
+      {lines(turns)}
+      {commits.map((c, i) => {
+        const at = { cx: LANE * (rows[i].col + 1), cy: ROW * (i + .5) }
+        const color = line(colors.get(c.id) ?? 0)
+        if (isHead(c)) return <g key={c.id}><circle {...at} r="7.5" fill="var(--background)" stroke={color} strokeWidth="2" /><circle {...at} r="4" fill={color} /></g>
+        return c.parents.length > 1
+          ? <circle key={c.id} {...at} r="4" fill="var(--background)" stroke={color} strokeWidth="2.5" />
+          : <circle key={c.id} {...at} r="5" fill={color} stroke="var(--background)" strokeWidth="1.5" />
+      })}
     </svg>
   )
 }
 
-export function History({ repo, commits, onMore, onMenu }: {
-  repo: string; commits: Commit[]; onMore: () => void; onMenu: (e: MouseEvent, c: Commit) => void
-}) {
-  const [id, setId] = useState<string | null>(null)
+function Ref({ r, color }: { r: RefLabel; color: number }) {
+  const style: Record<RefLabel['kind'], string> = {
+    head: 'bg-(--c) font-semibold text-on-line', branch: 'bg-(--c)/20 font-medium', remote: 'border border-(--c)/60 text-muted-foreground', tag: 'gap-1 bg-muted text-muted-foreground',
+  }
+  return (
+    <span className={cn('flex h-5 max-w-56 min-w-10 items-center rounded-full px-2 text-[12px]', style[r.kind])} title={r.name} style={{ '--c': line(color) } as CSSProperties}>
+      {r.kind === 'tag' && <TagIcon className="size-3 shrink-0" />}<span className="truncate">{r.name}</span>
+    </span>
+  )
+}
+
+/** Commit có nhiều nhãn thì gom phần dư, để không đẩy mất tiêu đề. */
+const MAX_REFS = 3
+
+const Row = memo(function Row({ commit: c, selected, pad, names }: { commit: Commit; selected: boolean; pad: number; names: Map<string, number> }) {
+  const more = c.refs.slice(MAX_REFS)
+  return (
+    <div role="option" aria-selected={selected} data-id={c.id} className="row rounded-none pr-4" style={{ height: ROW, paddingLeft: pad }}>
+      {c.refs.length > 0 && (
+        <span className="flex min-w-0 gap-1.5">
+          {c.refs.slice(0, MAX_REFS).map(r => <Ref key={r.kind + r.name} r={r} color={names.get(lineName(r.name, r.kind === 'remote')) ?? 0} />)}
+          {more.length > 0 && <span className="h-5 shrink-0 rounded-full bg-muted px-2 text-[12px] leading-5 text-muted-foreground" title={more.map(r => r.name).join('\n')}>+{more.length}</span>}
+        </span>
+      )}
+      <span className={cn('min-w-32! flex-1 truncate', isHead(c) && 'font-semibold')} title={c.subject}>{c.subject}</span>
+      <span className="hidden w-32 shrink-0 truncate text-muted-foreground @2xl:block">{c.author}</span>
+      <span className="w-31 shrink-0 text-[12px] whitespace-nowrap text-muted-foreground tabular-nums">{formatDate(c.date)}</span>
+      <span className="hidden w-14 shrink-0 font-mono text-[12px] text-muted-foreground @3xl:block">{c.id.slice(0, 7)}</span>
+    </div>
+  )
+})
+
+/** File và diff của một commit hoặc một stash. */
+function Detail({ repo, id, files: read, children }: { repo: string; id: string; files: (repo: string, id: string) => Promise<CommitFile[]>; children: ReactNode }) {
   const [files, setFiles] = useState<{ id: string; list: CommitFile[]; error?: string } | null>(null)
   const [path, setPath] = useState<string | null>(null)
-  const commit = commits.find(c => c.id === id)
-
   useEffect(() => {
-    if (!id) return
     let current = true
-    api.commitFiles(repo, id).then(
-      list => { if (current) { setFiles({ id, list }); setPath(list[0]?.path ?? null) } },
-      e => { if (current) setFiles({ id, list: [], error: errorText(e) }) },
-    )
+    read(repo, id).then(list => { if (current) setFiles({ id, list }) }, e => { if (current) setFiles({ id, list: [], error: errorText(e) }) })
     return () => { current = false }
-  }, [repo, id])
+  }, [repo, id, read])
 
-  const list = files?.id === id ? files : null
-  const load = useMemo(() => list && id && path ? () => api.diffCommit(repo, id, path) : null, [repo, id, path, list])
-
-  if (!commits.length) return <p className="p-4 text-mute">Repo chưa có commit nào.</p>
+  const list = files?.id === id ? files.list : []
+  const file = list.find(f => f.path === path) ?? list[0]
+  const load = useCallback(() => api.diffCommit(repo, file!.id, file!.path), [repo, file?.id, file?.path])
   return (
-    <div className="flex flex-col flex-1 min-w-0">
-      <div className="flex-1 min-h-0 overflow-auto">
-        <div className="flex min-w-max w-full">
-          <Graph commits={commits} />
-          <div className="flex-1 min-w-0" role="listbox" aria-label="Lịch sử commit">
-            {commits.map(c => (
-              <div key={c.id} role="option" className="row" style={{ height: ROW }} aria-selected={c.id === id}
-                onClick={() => setId(c.id)} onContextMenu={e => { setId(c.id); onMenu(e, c) }}>
-                {c.refs.map(r => <span key={r.kind + r.name} className={`px-1.5 rounded text-[11px] leading-[18px] whitespace-nowrap ${REF[r.kind]}`}>{r.name}</span>)}
-                <span className="truncate flex-1 w-80" title={c.subject}>{c.subject}</span>
-                <span className="truncate w-36 text-mute">{c.author}</span>
-                <span className="w-32 text-mute tabular-nums">{formatDate(c.date)}</span>
-                <span className="w-16 text-mute font-mono text-[12px]">{c.id.slice(0, 7)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-        {commits.length % PAGE === 0 && <button className="btn m-3" onClick={onMore}>Tải thêm commit cũ hơn</button>}
+    <Split id="detail" fixed={0} size={400} min={260}>
+      <div className="flex h-full flex-col">
+        <div className="max-h-[55%] shrink-0 overflow-y-auto border-b px-4 py-3 select-text">{children}</div>
+        {files?.id === id && files.error && <p className="p-4 text-del">{files.error}</p>}
+        <List className="min-h-0 flex-1 overflow-y-auto p-2" aria-label="File trong commit">
+          {list.map(f => (
+            <div key={f.path} role="option" className="row" aria-selected={f === file} onClick={() => setPath(f.path)}>
+              <FilePath path={f.path} orig={f.orig} /><Letter code={f.status} />
+            </div>
+          ))}
+        </List>
       </div>
-      {commit && (
-        <div className="h-1/2 border-t border-line flex min-h-0">
-          <div className="w-[38%] min-w-64 border-r border-line flex flex-col min-h-0">
-            <div className="p-3 border-b border-line max-h-[45%] overflow-y-auto shrink-0 select-text">
-              <p className="font-semibold">{commit.subject}</p>
-              {commit.body && <p className="mt-1.5 whitespace-pre-wrap">{commit.body}</p>}
-              <p className="mt-1.5 text-mute">{commit.author}, {formatDate(commit.date)}</p>
-              <p className="text-mute font-mono text-[12px] break-all">{commit.id}</p>
-            </div>
-            <div className="flex-1 overflow-y-auto" role="listbox" aria-label="File trong commit">
-              {list?.error && <p className="p-3 text-del">{list.error}</p>}
-              {list?.list.map(f => (
-                <div key={f.path} role="option" className="row" aria-selected={f.path === path} onClick={() => setPath(f.path)}>
-                  <Letter code={f.status} /><FilePath path={f.path} orig={f.orig} />
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="flex-1 min-w-0 overflow-hidden"><Diff load={load} /></div>
-        </div>
-      )}
+      {file ? <DiffView id={`${file.id} ${file.path}`} load={load} /> : null}
+    </Split>
+  )
+}
+
+export function History({ repo, commits, names, selected, jump, onSelect, onMore, onMenu }: {
+  repo: string; commits: Commit[]; names: Map<string, number>; selected: string | null
+  /** Đổi giá trị là cuộn tới commit đang chọn. */
+  jump: number
+  onSelect: (id: string) => void; onMore: () => void; onMenu: (e: MouseEvent, c: Commit) => void
+}) {
+  const colors = useMemo(() => commitColors(commits, names), [commits, names])
+  const rows = useMemo(() => layout(commits, colors), [commits, colors])
+  const lanes = useMemo(() => Math.min(MAX_LANES, Math.max(1, ...rows.flatMap(r => [r.col + 1, ...r.edges.map(e => e.to + 1)]))), [rows])
+  const width = LANE * (lanes + 1)
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => { list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'center' }) }, [jump])
+
+  const commit = commits.find(c => c.id === selected) ?? commits.find(isHead) ?? commits[0]
+  if (!commit) return (
+    <div className="grid h-full place-content-center gap-1 text-center">
+      <p className="text-sm font-semibold">Repo chưa có commit nào</p>
+      <p className="text-muted-foreground">Stage vài file ở phần Thay đổi rồi commit lần đầu.</p>
     </div>
+  )
+
+  const at = (e: MouseEvent) => (e.target as Element).closest<HTMLElement>('[data-id]')?.dataset.id
+  const open = (e: MouseEvent) => {
+    const c = commits.find(c => c.id === at(e))
+    if (c) { onSelect(c.id); onMenu(e, c) }
+  }
+  return (
+    <Split id="history" vertical fixed={1} size="50%" min={180}>
+      <List ref={list} className="@container h-full overflow-x-hidden overflow-y-auto" aria-label="Lịch sử commit" onContextMenu={open}
+        onClick={e => { const id = at(e); if (id) onSelect(id) }}>
+        <div className="relative">
+          {commits.map(c => <Row key={c.id} commit={c} selected={c === commit} pad={width} names={names} />)}
+          <Graph commits={commits} colors={colors} width={width} rows={rows} />
+        </div>
+        {commits.length % PAGE === 0 && <Button variant="outline" className="sticky left-4 my-3 ml-4" onClick={onMore}>Tải thêm commit cũ hơn</Button>}
+      </List>
+      <Detail repo={repo} id={commit.id} files={api.commitFiles}>
+        <p className="text-sm/snug font-semibold">{commit.subject}</p>
+        {commit.body && <p className="mt-2 whitespace-pre-wrap">{commit.body}</p>}
+        <p className="mt-2 text-muted-foreground">{commit.author}, {formatDate(commit.date)}</p>
+        <p className="font-mono text-[12px] break-all text-muted-foreground">{commit.id}</p>
+      </Detail>
+    </Split>
+  )
+}
+
+export function StashView({ repo, stash, onOp }: { repo: string; stash: Stash; onOp: (s: Stash, op: StashOp) => void }) {
+  return (
+    <Detail repo={repo} id={stash.id} files={api.stashFiles}>
+      <p className="text-sm/snug font-semibold">{stashName(stash.message)}</p>
+      <p className="mt-2 text-muted-foreground">Cất lúc {formatDate(stash.date)}</p>
+      <div className="mt-3 flex gap-2">
+        <Button title="Lấy ra và giữ lại stash" onClick={() => onOp(stash, 'apply')}>Apply</Button>
+        <Button variant="outline" title="Lấy ra rồi xóa stash" onClick={() => onOp(stash, 'pop')}>Pop</Button>
+        <Button variant="ghost" className="text-del" onClick={() => onOp(stash, 'drop')}>Xóa…</Button>
+      </div>
+    </Detail>
   )
 }

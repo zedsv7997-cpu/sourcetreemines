@@ -10,9 +10,10 @@
   },
   "app": {
     "windows": [
-      { "title": "SourceTreeMine", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560 }
+      { "title": "SourceTreeMine", "width": 1280, "height": 800, "minWidth": 900, "minHeight": 560, "decorations": false }
     ],
     "security": {
+      "dangerousDisableAssetCspModification": ["style-src"],
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
   },

@@ -1,10 +1,38 @@
 import { open } from '@tauri-apps/plugin-dialog'
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Spinner } from '@/components/ui/spinner'
 import { api, type Commit, type ResetMode } from './api'
-import { Buttons, errorText, Modal } from './ui'
+import { errorText } from './ui'
+
+/** `note` nói trước điều gì sẽ xảy ra. */
+function Modal({ title, note, onClose, onSubmit, children }: {
+  title: string; note?: string; onClose: () => void; onSubmit: () => void; children: ReactNode
+}) {
+  const submit = (e: FormEvent) => { e.preventDefault(); onSubmit() }
+  return (
+    <Dialog open onOpenChange={open => { if (!open) onClose() }}>
+      <DialogContent showCloseButton={false} className="sm:max-w-md" render={<form onSubmit={submit} />}>
+        <DialogHeader>
+          <DialogTitle className="font-semibold">{title}</DialogTitle>
+          {note && <DialogDescription>{note}</DialogDescription>}
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 const Err = ({ text }: { text: string | null }) =>
-  text && <p role="alert" className="text-del whitespace-pre-wrap max-h-40 overflow-y-auto select-text">{text}</p>
+  text && <p role="alert" className="max-h-40 overflow-y-auto rounded-md bg-del-soft p-2 whitespace-pre-wrap text-del select-text">{text}</p>
 
 /** Thao tác mạng chạy ngay trong hộp thoại, lỗi hiện tại chỗ. */
 function useWork() {
@@ -20,39 +48,52 @@ function useWork() {
 }
 
 const Working = ({ label }: { label: string }) => (
-  <p className="flex items-center gap-3 text-mute"><span className="flex-1">{label}</span><button type="button" className="btn" onClick={() => api.cancel()}>Hủy</button></p>
+  <p className="flex items-center gap-2 text-muted-foreground">
+    <Spinner className="size-3.5" /><span className="flex-1">{label}</span>
+    <Button type="button" variant="outline" size="sm" onClick={() => api.cancel()}>Hủy</Button>
+  </p>
 )
 
-const Field = ({ label, children }: { label: string; children: ReactNode }) => <label className="flex flex-col gap-1">{label}{children}</label>
+const Close = ({ onClose, disabled }: { onClose: () => void; disabled?: boolean }) =>
+  <Button type="button" variant="outline" disabled={disabled} onClick={onClose}>Đóng</Button>
 
-const submit = (run: () => void) => (e: FormEvent) => { e.preventDefault(); run() }
+const Accounts = ({ names, value, current, disabled, onChange }: {
+  names: string[]; value: string; current?: string | null; disabled: boolean; onChange: (name: string) => void
+}) => (
+  <RadioGroup className="gap-1.5" aria-label="Tài khoản GitHub" value={value} disabled={disabled} onValueChange={v => onChange(v as string)}>
+    {names.map(n => (
+      <FieldLabel key={n}>
+        <Field orientation="horizontal">
+          <RadioGroupItem value={n} /><FieldTitle className="flex-1">{n}</FieldTitle>
+          {n === current && <span className="text-muted-foreground">đang dùng</span>}
+        </Field>
+      </FieldLabel>
+    ))}
+  </RadioGroup>
+)
 
 export function AccountDialog({ repo, current, onDone, onClose }: {
   repo: string; current: string | null; onDone: () => void; onClose: () => void
 }) {
   const [names, setNames] = useState<string[] | null>(null)
+  const [name, setName] = useState(current ?? '')
   const { work, error, start } = useWork()
   const reload = async () => setNames(await api.listAccounts())
   useEffect(() => { start('Đang lấy danh sách tài khoản…', reload) }, [])
   return (
-    <Modal title="Repo này dùng tài khoản GitHub nào?" onClose={() => { if (!work) onClose() }}>
-      <p className="text-mute">App thử kết nối trước, được mới lưu. Terminal cũng sẽ dùng tài khoản này cho repo.</p>
-      <div className="flex flex-col gap-1.5">
-        {names?.map(n => (
-          <button key={n} className="btn justify-between py-2" disabled={!!work}
-            onClick={() => start(`Đang thử kết nối bằng ${n}…`, async () => { await api.setAccount(repo, n); onDone() })}>
-            {n}{n === current && <span className="text-mute">đang dùng</span>}
-          </button>
-        ))}
-        {names?.length === 0 && <p>Chưa có tài khoản GitHub nào trên máy.</p>}
-      </div>
+    <Modal title="Repo này dùng tài khoản GitHub nào?" note="App thử kết nối trước, được mới lưu. Terminal cũng sẽ dùng tài khoản này cho repo."
+      onClose={() => { if (!work) onClose() }}
+      onSubmit={() => { if (name) start(`Đang thử kết nối bằng ${name}…`, async () => { await api.setAccount(repo, name); onDone() }) }}>
+      {names && names.length > 0 && <Accounts names={names} value={name} current={current} disabled={!!work} onChange={setName} />}
+      {names?.length === 0 && <p>Chưa có tài khoản GitHub nào trên máy. Bấm Thêm tài khoản để đăng nhập.</p>}
       {work && <Working label={work} />}
       <Err text={error} />
-      <Buttons>
-        <button className="btn mr-auto" disabled={!!work}
-          onClick={() => start('Hãy đăng nhập trên trình duyệt vừa mở…', async () => { await api.login(); await reload() })}>Thêm tài khoản…</button>
-        <button className="btn" disabled={!!work} onClick={onClose}>Đóng</button>
-      </Buttons>
+      <DialogFooter>
+        <Button type="button" variant="ghost" className="mr-auto" disabled={!!work}
+          onClick={() => start('Hãy đăng nhập trên trình duyệt vừa mở…', async () => { await api.login(); await reload() })}>Thêm tài khoản…</Button>
+        <Close onClose={onClose} disabled={!!work} />
+        <Button type="submit" disabled={!name || !!work}>Dùng tài khoản này</Button>
+      </DialogFooter>
     </Modal>
   )
 }
@@ -68,32 +109,23 @@ export function CloneDialog({ onDone, onClose }: { onDone: (path: string) => voi
   const choose = github && names.length > 0
   const ready = url.trim() && parent && (!choose || account)
   return (
-    <Modal title="Clone repo" onClose={() => { if (!work) onClose() }}>
-      <form className="flex flex-col gap-3" onSubmit={submit(() => {
-        if (ready) start('Đang clone…', async () => onDone(await api.clone(url, parent, choose ? account : null)))
-      })}>
-        <Field label="Địa chỉ repo"><input data-focus value={url} disabled={!!work} placeholder="https://github.com/…" onChange={e => setUrl(e.target.value)} /></Field>
-        {choose && (
-          <Field label="Tài khoản GitHub">
-            <select value={account} disabled={!!work} onChange={e => setAccount(e.target.value)}>
-              <option value="">Chọn tài khoản</option>
-              {names.map(n => <option key={n}>{n}</option>)}
-            </select>
-          </Field>
-        )}
-        <Field label="Đặt trong thư mục">
-          <span className="flex gap-2">
-            <input className="flex-1" value={parent} disabled={!!work} onChange={e => setParent(e.target.value)} />
-            <button type="button" className="btn" disabled={!!work} onClick={async () => setParent(await open({ directory: true }) ?? parent)}>Chọn…</button>
-          </span>
-        </Field>
-        {work && <Working label={work} />}
-        <Err text={error} />
-        <Buttons>
-          <button type="button" className="btn" disabled={!!work} onClick={onClose}>Đóng</button>
-          <button className="btn btn-main" disabled={!ready || !!work}>Clone</button>
-        </Buttons>
-      </form>
+    <Modal title="Clone repo" onClose={() => { if (!work) onClose() }}
+      onSubmit={() => { if (ready) start('Đang clone…', async () => onDone(await api.clone(url, parent, choose ? account : null))) }}>
+      <Field>
+        <FieldLabel htmlFor="url">Địa chỉ repo</FieldLabel>
+        <Input id="url" value={url} disabled={!!work} placeholder="https://github.com/…" onChange={e => setUrl(e.target.value)} />
+      </Field>
+      {choose && <Field><FieldTitle>Tài khoản GitHub</FieldTitle><Accounts names={names} value={account} disabled={!!work} onChange={setAccount} /></Field>}
+      <Field>
+        <FieldLabel htmlFor="parent">Đặt trong thư mục</FieldLabel>
+        <div className="flex gap-2">
+          <Input id="parent" value={parent} disabled={!!work} onChange={e => setParent(e.target.value)} />
+          <Button type="button" variant="outline" disabled={!!work} onClick={async () => setParent(await open({ directory: true }) ?? parent)}>Chọn…</Button>
+        </div>
+      </Field>
+      {work && <Working label={work} />}
+      <Err text={error} />
+      <DialogFooter><Close onClose={onClose} disabled={!!work} /><Button type="submit" disabled={!ready || !!work}>Clone</Button></DialogFooter>
     </Modal>
   )
 }
@@ -101,15 +133,28 @@ export function CloneDialog({ onDone, onClose }: { onDone: (path: string) => voi
 export function BranchDialog({ from, onRun, onClose }: { from: string; onRun: (name: string) => void; onClose: () => void }) {
   const [name, setName] = useState('')
   return (
-    <Modal title="Tạo nhánh" onClose={onClose}>
-      <form className="flex flex-col gap-3" onSubmit={submit(() => { if (name.trim()) onRun(name.trim()) })}>
-        <p className="text-mute truncate">Bắt đầu từ: {from}. Tạo xong sẽ chuyển sang nhánh mới.</p>
-        <Field label="Tên nhánh"><input data-focus value={name} onChange={e => setName(e.target.value)} /></Field>
-        <Buttons>
-          <button type="button" className="btn" onClick={onClose}>Đóng</button>
-          <button className="btn btn-main" disabled={!name.trim()}>Tạo nhánh</button>
-        </Buttons>
-      </form>
+    <Modal title="Tạo nhánh" note={`Bắt đầu từ ${from}. Tạo xong sẽ chuyển sang nhánh mới.`} onClose={onClose} onSubmit={() => { if (name.trim()) onRun(name.trim()) }}>
+      <Field><FieldLabel htmlFor="name">Tên nhánh</FieldLabel><Input id="name" value={name} onChange={e => setName(e.target.value)} /></Field>
+      <DialogFooter><Close onClose={onClose} /><Button type="submit" disabled={!name.trim()}>Tạo nhánh</Button></DialogFooter>
+    </Modal>
+  )
+}
+
+const Check = ({ checked, onChange, children }: { checked: boolean; onChange: (on: boolean) => void; children: ReactNode }) =>
+  <label className="flex items-center gap-2"><Checkbox checked={checked} onCheckedChange={onChange} />{children}</label>
+
+export function TagDialog({ from, remote, onRun, onClose }: {
+  from: string; remote: boolean; onRun: (name: string, message: string, push: boolean) => void; onClose: () => void
+}) {
+  const [name, setName] = useState('')
+  const [message, setMessage] = useState('')
+  const [push, setPush] = useState(false)
+  return (
+    <Modal title="Tạo tag" note={`Gắn vào ${from}.`} onClose={onClose} onSubmit={() => { if (name.trim()) onRun(name.trim(), message.trim(), push) }}>
+      <Field><FieldLabel htmlFor="name">Tên tag</FieldLabel><Input id="name" value={name} placeholder="v1.0.0" onChange={e => setName(e.target.value)} /></Field>
+      <Field><FieldLabel htmlFor="message">Ghi chú (không bắt buộc)</FieldLabel><Input id="message" value={message} onChange={e => setMessage(e.target.value)} /></Field>
+      {remote && <Check checked={push} onChange={setPush}>Push tag này lên remote luôn</Check>}
+      <DialogFooter><Close onClose={onClose} /><Button type="submit" disabled={!name.trim()}>Tạo tag</Button></DialogFooter>
     </Modal>
   )
 }
@@ -118,25 +163,18 @@ export function StashDialog({ onRun, onClose }: { onRun: (message: string, untra
   const [message, setMessage] = useState('')
   const [untracked, setUntracked] = useState(true)
   return (
-    <Modal title="Cất thay đổi vào stash" onClose={onClose}>
-      <form className="flex flex-col gap-3" onSubmit={submit(() => onRun(message.trim(), untracked))}>
-        <Field label="Tên (không bắt buộc)"><input data-focus value={message} onChange={e => setMessage(e.target.value)} /></Field>
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={untracked} onChange={e => setUntracked(e.target.checked)} /> Gồm cả file chưa được Git theo dõi
-        </label>
-        <Buttons>
-          <button type="button" className="btn" onClick={onClose}>Đóng</button>
-          <button className="btn btn-main">Stash</button>
-        </Buttons>
-      </form>
+    <Modal title="Cất thay đổi vào stash" note="Thư mục làm việc trở về như commit cuối, lấy lại thay đổi bằng Apply hoặc Pop." onClose={onClose} onSubmit={() => onRun(message.trim(), untracked)}>
+      <Field><FieldLabel htmlFor="message">Tên (không bắt buộc)</FieldLabel><Input id="message" value={message} onChange={e => setMessage(e.target.value)} /></Field>
+      <Check checked={untracked} onChange={setUntracked}>Gồm cả file chưa được Git theo dõi</Check>
+      <DialogFooter><Close onClose={onClose} /><Button type="submit">Stash</Button></DialogFooter>
     </Modal>
   )
 }
 
-const MODES: [ResetMode, string][] = [
-  ['soft', 'Soft: giữ mọi thay đổi, để ở phần đã stage'],
-  ['mixed', 'Mixed: giữ mọi thay đổi, để ở phần chưa stage'],
-  ['hard', 'Hard: xóa mọi thay đổi chưa commit'],
+const MODES: [ResetMode, string, string][] = [
+  ['soft', 'Soft', 'Giữ mọi thay đổi, để ở phần đã stage.'],
+  ['mixed', 'Mixed', 'Giữ mọi thay đổi, để ở phần chưa stage.'],
+  ['hard', 'Hard', 'Xóa mọi thay đổi chưa commit, không lấy lại được.'],
 ]
 
 export function ResetDialog({ branch, commit, onRun, onClose }: {
@@ -144,33 +182,40 @@ export function ResetDialog({ branch, commit, onRun, onClose }: {
 }) {
   const [mode, setMode] = useState<ResetMode>('mixed')
   return (
-    <Modal title={`Reset ${branch} về commit này?`} onClose={onClose}>
-      <p className="truncate"><span className="font-mono">{commit.id.slice(0, 7)}</span> {commit.subject}</p>
-      <p className="text-mute">Các commit mới hơn sẽ không còn trên {branch}.</p>
-      {MODES.map(([m, label]) => (
-        <label key={m} className={`flex items-center gap-2 ${m === 'hard' ? 'text-del' : ''}`}>
-          <input type="radio" name="mode" checked={mode === m} onChange={() => setMode(m)} /> {label}
-        </label>
-      ))}
-      <Buttons>
-        <button className="btn" data-focus onClick={onClose}>Đóng</button>
-        <button className={`btn ${mode === 'hard' ? 'btn-danger' : 'btn-main'}`} onClick={() => onRun(mode)}>Reset {mode}</button>
-      </Buttons>
+    <Modal title={`Reset ${branch} về commit này?`} note={`${commit.id.slice(0, 7)} ${commit.subject}. Các commit mới hơn sẽ không còn trên ${branch}.`} onClose={onClose} onSubmit={() => onRun(mode)}>
+      <RadioGroup className="gap-1.5" aria-label="Kiểu reset" value={mode} onValueChange={v => setMode(v as ResetMode)}>
+        {MODES.map(([m, title, what]) => (
+          <FieldLabel key={m}>
+            <Field orientation="horizontal">
+              <RadioGroupItem value={m} />
+              <FieldContent><FieldTitle className={m === 'hard' ? 'text-del' : ''}>{title}</FieldTitle><FieldDescription>{what}</FieldDescription></FieldContent>
+            </Field>
+          </FieldLabel>
+        ))}
+      </RadioGroup>
+      <DialogFooter><Close onClose={onClose} /><Button type="submit" variant={mode === 'hard' ? 'destructive' : 'default'}>Reset {mode}</Button></DialogFooter>
     </Modal>
   )
 }
 
-export interface Confirm { title: string; items: string[]; note?: string; action: string; run: () => void }
+/** `safe`: không mất gì, chỉ cần báo trước. */
+export interface Confirm { title: string; items?: string[]; note: string; action: string; safe?: boolean; run: () => void }
 
-export function ConfirmDialog({ confirm, onClose }: { confirm: Confirm; onClose: () => void }) {
+export function ConfirmDialog({ confirm: c, onClose }: { confirm: Confirm; onClose: () => void }) {
+  const cancel = useRef<HTMLButtonElement>(null)
   return (
-    <Modal title={confirm.title} onClose={onClose}>
-      <ul className="max-h-60 overflow-y-auto border border-line rounded px-3 py-1.5 break-all">{confirm.items.map(i => <li key={i}>{i}</li>)}</ul>
-      {confirm.note && <p className="text-del">{confirm.note}</p>}
-      <Buttons>
-        <button className="btn" data-focus onClick={onClose}>Đóng</button>
-        <button className="btn btn-danger" onClick={confirm.run}>{confirm.action}</button>
-      </Buttons>
-    </Modal>
+    <AlertDialog open onOpenChange={open => { if (!open) onClose() }}>
+      <AlertDialogContent className="sm:max-w-md" initialFocus={cancel}>
+        <AlertDialogHeader className="place-items-start text-left">
+          <AlertDialogTitle className="font-semibold">{c.title}</AlertDialogTitle>
+          <AlertDialogDescription className={c.safe ? '' : 'text-del'}>{c.note}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {!!c.items?.length && <ul className="max-h-60 overflow-y-auto rounded-md bg-muted px-3 py-2 break-all">{c.items.map((i, n) => <li key={n}>{i}</li>)}</ul>}
+        <AlertDialogFooter>
+          <AlertDialogCancel ref={cancel}>Đóng</AlertDialogCancel>
+          <Button variant={c.safe ? 'default' : 'destructive'} onClick={c.run}>{c.action}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }

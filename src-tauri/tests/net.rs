@@ -201,3 +201,18 @@ fn delete_remote_branch_here_and_there() {
     assert_eq!(left(&o), ["origin/feat/y", "origin/main"]);
     assert!(ops::delete_remote_branch(&r.path, "khác/main", &run).unwrap_err().contains("remote nào"));
 }
+
+/// Nhánh chưa gắn upstream nhưng đã có trên remote, ví dụ sau khi rebase một nhánh chỉ mới checkout về.
+#[test]
+fn force_push_without_upstream() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "origin", "main"]);
+    ops::commit(&r.path, "một, sửa lại", true).unwrap();
+    assert!(status(&r.path).unwrap().upstream.is_none());
+    assert!(ops::push(&r.path, false, &run).is_err());
+    ops::push(&r.path, true, &run).unwrap();
+    assert_eq!(r.other().git(&["log", "-1", "--format=%s"]), "một, sửa lại");
+    assert_eq!(status(&r.path).unwrap().upstream.as_deref(), Some("origin/main"));
+}
