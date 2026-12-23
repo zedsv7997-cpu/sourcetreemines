@@ -55,7 +55,7 @@ Chữ đậm là phần thêm ở đợt 2. Push tag và xóa tag trên máy là
 
 Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Chữ tiếng Việt, giữ nguyên thuật ngữ Git. Sáng/tối theo Windows.
 
-**Ý chính [Đề xuất]: lịch sử là bản đồ tàu điện, mỗi nhánh là một tuyến có màu riêng.** Màu tính từ tên nhánh nên không đổi giữa các lần mở; `main` luôn cùng một màu. Màu đó theo nhánh đi khắp app: đường trong sơ đồ, chấm ở thanh bên, nhãn commit, và nút Commit khi đang đứng ở nhánh đó. Phần còn lại giữ màu trung tính; xanh lá/đỏ/vàng chỉ dành cho thêm/xóa/cảnh báo.
+**Ý chính [Đề xuất]: lịch sử là bản đồ tàu điện, mỗi nhánh là một tuyến có màu riêng.** Màu tính từ tên nhánh nên mở lại vẫn như cũ; `main` luôn cùng một màu. Có 7 màu, hai nhánh chỉ chung màu khi đã hết màu trống, nên thêm nhánh mới có thể làm một nhánh khác đổi màu. Màu đó theo nhánh đi khắp app: đường trong sơ đồ, chấm ở thanh bên, nhãn commit, và nút Commit khi đang đứng ở nhánh đó. Phần còn lại giữ màu trung tính; xanh lá/đỏ/vàng chỉ dành cho thêm/xóa/cảnh báo.
 
 - Phông: Overpass và Overpass Mono (gốc là chữ biển chỉ đường, đủ dấu tiếng Việt), đóng gói kèm app.
 - Thanh tiêu đề gộp với thanh công cụ, có nút thu nhỏ/phóng to/đóng.
