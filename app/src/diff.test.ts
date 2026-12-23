@@ -22,3 +22,8 @@ test('code có chữ "Binary files" không bị nhầm', () => {
 test('rỗng', () => {
   expect(kinds('')).toEqual([])
 })
+
+test('diff xung đột có hai cột dấu', () => {
+  const text = 'diff --cc x\n@@@ -1,4 -1,3 +1,6 @@@\n++<<<<<<< HEAD\n +của main\n++=======\n+ của nhánh\n  chung\n -bỏ\n'
+  expect(kinds(text)).toEqual(['meta', 'hunk', 'add', 'add', 'add', 'add', 'ctx', 'del'])
+})
