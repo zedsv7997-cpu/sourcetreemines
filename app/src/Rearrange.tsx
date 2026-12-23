@@ -78,17 +78,17 @@ export function RearrangeDialog({ branch, commits, unpushed, onRun, onClose }: {
           // Commit cũ nhất còn giữ thì không còn gì ở dưới để gộp vào.
           const oldest = mine === groups[0] && kept
           const toggle = (label: string, title: string, on: boolean, disabled: boolean, to: Partial<Item>) => (
-            <Button type="button" size="sm" variant={on ? 'secondary' : 'ghost'} className={cn(!on && 'text-muted-foreground')} title={title} aria-pressed={on} disabled={disabled}
+            <Button type="button" size="sm" variant={on ? 'outline' : 'ghost'} className={cn(on && 'bg-background')} title={title} aria-pressed={on} disabled={disabled}
               onClick={() => change(c.id, to)}>{label}</Button>
           )
           return (
             <div key={c.id} role="option" className="row rounded-none pl-1" style={{ height: ROW }} aria-selected={c.id === sel} onClick={() => setSel(c.id)}
               ref={c.id === sel ? row => { row?.scrollIntoView({ block: 'nearest' }) } : undefined}>
               <span title={t.move} className="cursor-grab text-muted-foreground active:cursor-grabbing" onPointerDown={() => { setSel(c.id); drag(c.id) }}><GripVertical className="size-4" /></span>
-              {/* Tuyến của nhánh: chỉ commit còn lại sau khi làm mới có trạm. */}
+              {/* Đường của nhánh: chỉ commit còn lại sau khi làm mới có chấm. */}
               <span aria-hidden className="relative h-full w-3 shrink-0">
-                <span className="absolute inset-y-0 left-1/2 w-0.75 -translate-x-1/2 bg-primary" />
-                {kept && <span className="absolute top-1/2 left-1/2 size-2.5 -translate-1/2 rounded-full bg-primary ring-2 ring-background" />}
+                <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-(--here)" />
+                {kept && <span className="absolute top-1/2 left-1/2 size-2 -translate-1/2 rounded-full bg-(--here)" />}
               </span>
               <span className={cn('flex-1 truncate', !kept && 'text-muted-foreground', drop && 'line-through', !kept && !drop && 'pl-4')} title={c.subject}>
                 {kept ? message(mine).split('\n')[0] : c.subject}

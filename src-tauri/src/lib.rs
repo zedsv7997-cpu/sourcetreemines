@@ -15,9 +15,12 @@ use std::{
     process::Command,
     sync::Mutex,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{window::Color, AppHandle, Manager, State};
 
 type Res<T> = Result<T, String>;
+
+/// Nền tối của giao diện, là `--background` trong app/src/index.css.
+const DARK: Color = Color(38, 38, 38, 255);
 
 #[derive(Default)]
 struct App {
@@ -308,7 +311,7 @@ pub fn run() {
             let w = tauri::WebviewWindowBuilder::from_config(app, config)?.enable_clipboard_access().build()?;
             // WebView2 trắng tới khi vẽ xong trang: đặt sẵn màu nền để không nháy trắng lúc mở ở chế độ tối.
             if w.theme().ok() == Some(tauri::Theme::Dark) {
-                let _ = w.set_background_color(Some(tauri::window::Color(25, 32, 43, 255)));
+                let _ = w.set_background_color(Some(DARK));
             }
             Ok(())
         })
@@ -362,4 +365,11 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("không mở được cửa sổ");
+}
+
+#[test]
+fn window_opens_in_the_page_colour() {
+    let Color(r, g, b, _) = DARK;
+    let css = include_str!("../../app/src/index.css");
+    assert!(css.contains(&format!("--background: light-dark(#ffffff, #{r:02x}{g:02x}{b:02x});")));
 }

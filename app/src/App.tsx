@@ -10,9 +10,9 @@ import { AccountDialog, BranchDialog, CloneDialog, ConfirmDialog, ResetDialog, S
 import { branchColors, line, lineName } from './graph'
 import { History, StashView } from './History'
 import { RearrangeDialog } from './Rearrange'
-import { Sidebar, type View } from './Sidebar'
+import { Sidebar } from './Sidebar'
 import { known, lang, LANGS, speak, t, type Job, type Lang } from './text'
-import { TitleBar } from './TitleBar'
+import { TitleBar, type View } from './TitleBar'
 import { ErrorBody, menuAt, PointerMenu, rawError, Split, TextMenu, type MenuItem, type MenuState } from './ui'
 
 export interface Data {
@@ -82,6 +82,7 @@ export function App() {
       ])
       if (id !== loadId.current) return null
       const data = { repo, status, branches, tags, stashes, account, commits: log.flat(), more: log.at(-1)!.length === PAGE }
+      speak(lang, account.github)
       setData(data)
       return data
     } catch (e) {
@@ -132,9 +133,8 @@ export function App() {
   const loaded = data?.repo === repo ? data : null
   const branch = loaded?.status.branch ?? loaded?.status.rebasing
   const colors = useMemo(() => branchColors((loaded?.branches ?? []).map(b => lineName(b.name, b.remote))), [loaded?.branches])
-  // Màu nhấn của cả app là màu của nhánh đang đứng.
-  const primary = line(colors.get(branch ?? '') ?? 0)
-  useEffect(() => document.documentElement.style.setProperty('--primary', primary), [primary])
+  const here = line(colors.get(branch ?? '') ?? 0)
+  useEffect(() => document.documentElement.style.setProperty('--here', here), [here])
 
   const work = async (network: boolean, job: Job, action: () => Promise<void>, { quiet, done }: Parameters<Run>[2] = {}) => {
     if (busyRef.current) return false
@@ -229,7 +229,7 @@ export function App() {
 
   const changeLang = (to: Lang) => {
     toast.dismiss()
-    speak(to)
+    speak(to, loaded?.account.github)
     setLang(to)
     setError(null)
     refresh()
@@ -238,13 +238,13 @@ export function App() {
   const close = () => setDialog(null)
   const clone = () => setDialog({ kind: 'clone' })
   const status = loaded?.status
-  const stash = view === 'stash' && loaded?.stashes.find(s => s.id === stashId)
+  const stash = view === 'stash' ? loaded?.stashes.find(s => s.id === stashId) : undefined
 
   const page = loaded && act && status && repo && (
-    <Split id="main" fixed={0} size={240} min={180}>
-      <Sidebar view={view === 'stash' && !stash ? 'changes' : view} changes={status.files.length} colors={colors} canBranch={!!status.oid}
-        branches={loaded.branches} tags={loaded.tags} stashes={loaded.stashes} stash={stashId}
-        onView={setView} onGoto={goto} onCheckout={act.checkout}
+    <Split id="main" fixed={0} size={232} min={160}>
+      <Sidebar colors={colors} canBranch={!!status.oid} account={loaded.account}
+        branches={loaded.branches} tags={loaded.tags} stashes={loaded.stashes} stash={stash?.id ?? null}
+        onGoto={goto} onCheckout={act.checkout} onAccount={() => setDialog({ kind: 'account' })}
         onNewBranch={() => setDialog({ kind: 'branch', start: status.oid!, from: branch ?? status.oid!.slice(0, 7) })}
         onStash={s => { setView('stash'); setStashId(s.id) }}
         onBranchMenu={(e, b) => openMenu(e, act.branchMenu(b))} onTagMenu={(e, t) => openMenu(e, act.tagMenu(t))}
@@ -264,7 +264,7 @@ export function App() {
   // Đổi `key` để phần đã ghi nhớ cũng được vẽ lại bằng thứ tiếng mới.
   return (
     <TextMenu key={lang} className="flex h-full flex-col">
-      <TitleBar repo={repo} busy={busy} open={loaded}
+      <TitleBar repo={repo} busy={busy} status={status ?? null} view={view === 'stash' && !stash ? 'changes' : view} onView={setView}
         repoMenu={[
           ...repos.filter(r => r !== repo).map(r => ({ label: folder(r), run: () => { openRepo(r, true) } })),
           ...(repos.length > 1 ? ['-' as const] : []),
@@ -277,7 +277,7 @@ export function App() {
         onPull={() => online(t.jobs.pull, () => api.pull(repo!))}
         onPush={() => online(t.jobs.push(branch ?? null), () => api.push(repo!, false))}
         pushMenu={act?.forcePush ? [{ label: t.forcePush, danger: true, run: act.forcePush }] : []}
-        onStash={() => setDialog({ kind: 'stash' })} onAccount={() => setDialog({ kind: 'account' })} />
+        onStash={() => setDialog({ kind: 'stash' })} />
 
       {error && (
         <div role="alert" className="flex shrink-0 items-start gap-3 border-b bg-del/10 py-2.5 pr-2.5 pl-4">
@@ -295,7 +295,7 @@ export function App() {
           {noGit ? <Center title={t.noGit}><p className="text-muted-foreground">{t.noGitHelp}</p></Center>
           : page || (repo ? <Center title={error ? t.notOpened(folder(repo)) : t.opening} /> : (
             <Center title={t.firstRepo}>
-              <p className="max-w-80 text-muted-foreground">{t.firstRepoHelp}</p>
+              <p className="max-w-80 text-balance text-muted-foreground">{t.firstRepoHelp}</p>
               <div className="mt-2 flex gap-2">
                 <Button size="lg" onClick={add}>{t.addRepo}</Button>
                 <Button size="lg" variant="outline" onClick={clone}>{t.cloneRepo}</Button>

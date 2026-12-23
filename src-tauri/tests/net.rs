@@ -92,6 +92,26 @@ fn account_needed_only_for_github_https() {
 }
 
 #[test]
+fn github_only_when_every_remote_is_there() {
+    let ssh = ["git@github.com:a/b.git", "ssh://git@github.com/a/b.git", "ssh://git@ssh.github.com:443/a/b.git"];
+    for url in ["https://github.com/a/b.git", "https://ten-toi@GitHub.com/a/b"].into_iter().chain(ssh) {
+        assert!(account_of(url).github, "{url}");
+    }
+    for url in ["https://bitbucket.org/a/b.git", "https://github.com.evil.example/a/b", "git@github.cong-ty.vn:a/b.git", "C:/github.com/b.git"] {
+        assert!(!account_of(url).github, "{url}");
+    }
+    let r = Repo::new();
+    assert!(!account(&r.path).unwrap().github);
+    r.git(&["remote", "add", "origin", ssh[0]]);
+    r.git(&["remote", "set-url", "--push", "origin", "https://gitlab.com/a/b.git"]);
+    assert!(!account(&r.path).unwrap().github);
+    r.git(&["remote", "set-url", "--push", "origin", ssh[1]]);
+    assert!(account(&r.path).unwrap().github);
+    r.git(&["remote", "add", "ban-sao", "https://gitlab.com/a/b.git"]);
+    assert!(!account(&r.path).unwrap().github);
+}
+
+#[test]
 fn account_from_url_userinfo() {
     assert_eq!(account_of("https://ten-toi@github.com/a/b.git").username.as_deref(), Some("ten-toi"));
     let token = format!("ghp_{}", "a".repeat(36));
@@ -102,7 +122,7 @@ fn account_from_url_userinfo() {
 fn account_from_config() {
     let r = Repo::new();
     r.git(&["remote", "add", "origin", "https://github.com/a/b.git"]);
-    assert_eq!(account(&r.path).unwrap(), Account { needed: true, username: None });
+    assert_eq!(account(&r.path).unwrap(), Account { needed: true, username: None, github: true });
     r.git(&["config", KEY, "ten-toi"]);
     assert_eq!(account(&r.path).unwrap().username.as_deref(), Some("ten-toi"));
 }

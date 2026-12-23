@@ -1,6 +1,6 @@
 import type { Commit, RefLabel } from './api'
 
-/** Số màu tuyến, khớp với --line-0…6 trong index.css. Màu 0 dành riêng cho nhánh chính. */
+/** Số màu nhánh, khớp với --line-0…6 trong index.css. Màu 0 dành riêng cho nhánh chính. */
 const LINES = 7
 const MAIN = /^(main|master)$/
 
@@ -13,7 +13,7 @@ interface Lane { next: string; color: number }
 
 export const line = (color: number) => `var(--line-${color})`
 
-/** "feat" và "origin/feat" là cùng một tuyến. */
+/** "feat" và "origin/feat" là cùng một nhánh. */
 export const lineName = (name: string, remote: boolean) => remote ? name.slice(name.indexOf('/') + 1) : name
 
 const hash = (text: string) => [...text].reduce((h, c) => (h * 31 + c.codePointAt(0)!) >>> 0, 7)
@@ -35,7 +35,7 @@ export function branchColors(names: string[]): Map<string, number> {
 
 const rank = (r: RefLabel) => MAIN.test(lineName(r.name, r.kind === 'remote')) ? 0 : ['head', 'branch', 'remote'].indexOf(r.kind) + 1
 
-/** Mỗi commit thuộc một tuyến: từ đầu nhánh đi theo cha thứ nhất tới khi gặp tuyến đã có. */
+/** Mỗi commit thuộc một nhánh: từ đầu nhánh đi theo cha thứ nhất tới khi gặp nhánh đã có. */
 export function commitColors(commits: Commit[], names: Map<string, number>): Map<string, number> {
   const byId = new Map(commits.map(c => [c.id, c]))
   const colors = new Map<string, number>()
@@ -109,13 +109,11 @@ export function layout(commits: { id: string; parents: string[] }[], colors: Map
   return rows
 }
 
-/** Rẽ 45° như bản đồ tàu điện: đường đi ra thì rẽ ngay ở trạm, đường nhập vào thì rẽ sát trạm. */
+/** Đường đi ra thì uốn ngay ở chấm, đường nhập vào thì uốn sát chấm; phần còn lại của hàng chạy thẳng. */
 export function edgePath(e: Edge, row: number, laneWidth: number, rowHeight: number): string {
   const x = (col: number) => laneWidth * (col + 1)
   const top = rowHeight * (row + .5), bottom = top + rowHeight
   if (e.from === e.to) return `M${x(e.from)} ${top}V${bottom}`
-  const slant = Math.min(Math.abs(e.to - e.from) * laneWidth, rowHeight)
-  return e.out
-    ? `M${x(e.from)} ${top}L${x(e.to)} ${top + slant}V${bottom}`
-    : `M${x(e.from)} ${top}V${bottom - slant}L${x(e.to)} ${bottom}`
+  const bend = rowHeight * .75, start = e.out ? top : bottom - bend, mid = start + bend / 2, end = start + bend
+  return `M${x(e.from)} ${top}${e.out ? '' : `V${start}`}C${x(e.from)} ${mid} ${x(e.to)} ${mid} ${x(e.to)} ${end}${e.out ? `V${bottom}` : ''}`
 }

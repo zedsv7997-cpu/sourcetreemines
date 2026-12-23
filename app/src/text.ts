@@ -66,13 +66,14 @@ const en = {
   // lịch sử
   commitList: 'Commit history', commitFiles: 'Files in this commit', loadMore: 'Load older commits', headHere: 'HEAD',
   noCommits: 'No commits yet', noCommitsHelp: 'Stage some files under Changes, then make the first commit.',
-  stashedAt: (date: string) => `Stashed ${date}`,
+  yesterday: 'Yesterday', stashedAt: (date: string) => `Stashed ${date}`,
   apply: 'Apply', applyTitle: 'Bring the changes back and keep the stash',
   pop: 'Pop', popTitle: 'Bring the changes back, then delete the stash', deleteStash: 'Delete…',
   fromPath: (path: string) => `from ${path}`,
-  letters: {
-    A: ['A', 'Added'], '?': ['?', 'Untracked'], M: ['M', 'Modified'], T: ['T', 'Type changed'],
-    D: ['D', 'Deleted'], R: ['R', 'Renamed'], C: ['C', 'Copied'], U: ['U', 'Conflict'],
+  /** Chữ ở cuối dòng và lời giải thích khi rê chuột. */
+  kinds: {
+    A: ['New', 'Added'], '?': ['New', 'Untracked'], M: ['Modified', 'Modified'], T: ['Type', 'Type changed'],
+    D: ['Deleted', 'Deleted'], R: ['Renamed', 'Renamed'], C: ['Copied', 'Copied'], U: ['Conflict', 'Conflict'],
   } as Record<string, [string, string]>,
 
   // nội dung thay đổi
@@ -249,13 +250,14 @@ export type Text = typeof en
 const viec = (name: string): Job => ({ doing: `Đang ${name}…`, done: `Đã ${name}`, failed: `Không ${name} được` })
 const DO: Record<State, string> = { merge: 'gộp', rebase: 'viết lại nhánh', 'cherry-pick': 'chép', revert: 'hoàn tác' }
 
-const vi: Text = {
+/** `server` là tên nơi chứa repo: GitHub, hoặc "máy chủ" khi repo nằm ở chỗ khác. */
+const vi = (server: string): Text => ({
   minimize: 'Thu nhỏ', maximize: 'Phóng to', restore: 'Thu về', closeWindow: 'Đóng',
   noRepo: 'Chưa có kho', here: 'Nhánh đang đứng', detached: 'Không ở nhánh nào',
-  fetch: 'Kiểm tra', fetchTitle: 'Xem máy chủ có gì mới, chưa đụng tới nhánh đang đứng',
-  pull: 'Kéo về', pullTitle: 'Lấy bản ghi mới vào nhánh đang đứng',
-  push: 'Đẩy lên', pushTitle: 'Gửi bản ghi của bạn lên máy chủ',
-  morePush: 'Cách đẩy khác', forcePush: 'Đẩy đè…',
+  fetch: 'Kiểm tra', fetchTitle: `Xem ${server} có gì mới, chưa đụng tới nhánh đang đứng`,
+  pull: `Lấy từ ${server}`, pullTitle: `Lấy bản ghi mới trên ${server} về nhánh đang đứng`,
+  push: `Gửi lên ${server}`, pushTitle: `Gửi bản ghi trên máy này lên ${server}`,
+  morePush: 'Cách gửi khác', forcePush: 'Gửi đè…',
   stash: 'Cất tạm', stashTitle: 'Cất các thay đổi sang một bên',
   chooseAccount: 'Chọn tài khoản', accountTitle: 'Tài khoản GitHub của kho này',
   addRepo: 'Thêm kho có sẵn…', cloneRepo: 'Sao chép kho về máy…',
@@ -269,7 +271,7 @@ const vi: Text = {
   gitError: 'Git báo lỗi', repoNotOpened: 'Không mở được kho',
   switchAccount: 'Đổi tài khoản', dismiss: 'Đóng', details: 'Nguyên văn của Git', loading: 'Đang tải', notices: 'Thông báo',
 
-  changes: 'Thay đổi', history: 'Lịch sử', branches: 'Nhánh', remote: 'Trên máy chủ', tags: 'Thẻ', stashes: 'Cất tạm',
+  changes: 'Thay đổi', history: 'Lịch sử', branches: 'Nhánh', remote: `Trên ${server}`, tags: 'Thẻ', stashes: 'Cất tạm',
   newBranch: 'Nhánh mới', actionsFor: name => `Thao tác với ${name}`,
   branchHelp: 'Bấm để xem trong lịch sử, bấm đúp để chuyển sang', tagHelp: 'Bấm để xem trong lịch sử',
   unnamedStash: branch => branch ? `Chưa đặt tên, từ ${branch}` : 'Chưa đặt tên',
@@ -285,7 +287,7 @@ const vi: Text = {
   noChanges: 'Không có thay đổi nào', noChangesHelp: 'Sửa tệp trong kho rồi quay lại đây để ghi.',
   nested: 'Thư mục này là một kho khác nằm trong kho này.',
   message: 'Nội dung bản ghi', amend: 'Sửa bản ghi cuối', amendTitle: 'Sửa bản ghi cuối thay vì tạo bản ghi mới',
-  amendPushed: 'Bản ghi này đã được đẩy lên. Sửa xong thì phải đẩy đè.',
+  amendPushed: `Bản ghi này đã có trên ${server}. Sửa xong thì phải gửi đè.`,
   commitTo: branch => branch ? `Ghi vào ${branch}` : 'Ghi',
 
   inProgress: (state, branch, step) => `Đang ${DO[state]}${state === 'rebase' && branch ? ` ${branch}` : ''} dở${step ? ` (bước ${step[0]}/${step[1]})` : ''}.`,
@@ -296,13 +298,13 @@ const vi: Text = {
 
   commitList: 'Lịch sử bản ghi', commitFiles: 'Tệp trong bản ghi', loadMore: 'Tải thêm bản ghi cũ hơn', headHere: 'Đang đứng ở đây',
   noCommits: 'Kho chưa có bản ghi nào', noCommitsHelp: 'Chọn vài tệp ở phần Thay đổi rồi ghi lần đầu.',
-  stashedAt: date => `Cất lúc ${date}`,
+  yesterday: 'Hôm qua', stashedAt: date => `Cất lúc ${date}`,
   apply: 'Lấy ra', applyTitle: 'Lấy thay đổi ra và giữ lại bản cất',
   pop: 'Lấy ra và xóa', popTitle: 'Lấy thay đổi ra rồi xóa bản cất', deleteStash: 'Xóa…',
   fromPath: path => `từ ${path}`,
-  letters: {
-    A: ['T', 'Thêm mới'], '?': ['?', 'Chưa được theo dõi'], M: ['S', 'Đã sửa'], T: ['K', 'Đổi kiểu tệp'],
-    D: ['X', 'Đã xóa'], R: ['Đ', 'Đổi tên'], C: ['C', 'Bản chép'], U: ['!', 'Xung đột'],
+  kinds: {
+    A: ['Mới', 'Thêm mới'], '?': ['Mới', 'Chưa được theo dõi'], M: ['Sửa', 'Đã sửa'], T: ['Đổi kiểu', 'Đổi kiểu tệp'],
+    D: ['Xóa', 'Đã xóa'], R: ['Đổi tên', 'Đổi tên'], C: ['Chép', 'Bản chép'], U: ['Xung đột', 'Xung đột'],
   },
 
   lines: (from, to) => to > from ? `Dòng ${from}–${to}` : `Dòng ${from}`,
@@ -312,8 +314,8 @@ const vi: Text = {
   renameOnly: 'Chỉ đổi tên, nội dung giữ nguyên.', same: 'Không có khác biệt về nội dung.',
 
   checkout: 'Chuyển sang nhánh này', mergeInto: here => `Gộp vào ${here}`, rebaseOnto: here => `Dời ${here} lên nhánh này…`,
-  branchHere: 'Tạo nhánh từ đây…', tagHere: 'Tạo thẻ tại đây…', deleteBranch: 'Xóa nhánh…', deleteRemoteBranch: 'Xóa nhánh trên máy chủ…',
-  pushTag: 'Đẩy thẻ lên', deleteTag: 'Xóa thẻ…', revert: 'Hoàn tác bản ghi này', cherryPick: here => `Chép vào ${here}`,
+  branchHere: 'Tạo nhánh từ đây…', tagHere: 'Tạo thẻ tại đây…', deleteBranch: 'Xóa nhánh…', deleteRemoteBranch: `Xóa nhánh trên ${server}…`,
+  pushTag: `Gửi thẻ lên ${server}`, deleteTag: 'Xóa thẻ…', revert: 'Hoàn tác bản ghi này', cherryPick: here => `Chép vào ${here}`,
   rearrange: 'Sắp xếp lại từ đây…', rearrangeBlocked: 'Sắp xếp lại (vướng một bản ghi gộp)',
   resetHere: here => `Đưa ${here} về đây…`,
   applyKeep: 'Lấy ra, giữ bản cất', popDelete: 'Lấy ra rồi xóa bản cất', dropStash: 'Xóa bản cất…',
@@ -329,7 +331,7 @@ const vi: Text = {
   signIn: 'Hãy đăng nhập trên trình duyệt vừa mở…', addAccount: 'Thêm tài khoản…', useAccount: 'Dùng tài khoản này',
   cloneTitle: 'Sao chép kho về máy', repoUrl: 'Địa chỉ kho', intoFolder: 'Đặt trong thư mục', browse: 'Chọn…', clone: 'Sao chép', cloning: 'Đang sao chép…',
   branchTitle: 'Tạo nhánh', branchFrom: from => `Bắt đầu từ ${from}. Tạo xong sẽ chuyển sang nhánh mới.`, branchName: 'Tên nhánh',
-  tagTitle: 'Tạo thẻ', tagOn: on => `Gắn vào ${on}.`, tagName: 'Tên thẻ', tagNote: 'Ghi chú (không bắt buộc)', tagPush: 'Đẩy thẻ này lên máy chủ luôn',
+  tagTitle: 'Tạo thẻ', tagOn: on => `Gắn vào ${on}.`, tagName: 'Tên thẻ', tagNote: 'Ghi chú (không bắt buộc)', tagPush: `Gửi thẻ này lên ${server} luôn`,
   stashDialog: 'Cất tạm các thay đổi', stashHelp: 'Các tệp trở về như bản ghi cuối. Muốn lấy lại thay đổi thì bấm Lấy ra.',
   stashName: 'Tên (không bắt buộc)', stashUntracked: 'Gồm cả tệp chưa được theo dõi',
   resetTitle: branch => `Đưa ${branch} về bản ghi này?`,
@@ -344,17 +346,17 @@ const vi: Text = {
   rearrangeHelp: 'Mới nhất ở trên. Kéo một bản ghi, hoặc bấm Alt+↑ và Alt+↓, để đổi thứ tự. Bấm vào bản ghi để sửa nội dung.',
   move: 'Kéo để đổi chỗ', squash: 'Gộp xuống', squashTitle: 'Gộp vào bản ghi ngay bên dưới', drop: 'Bỏ', dropTitle: 'Bỏ bản ghi này khỏi nhánh',
   dropped: 'Bản ghi này sẽ bị bỏ cùng với các thay đổi trong đó.',
-  rearrangePushed: 'Một số bản ghi ở đây đã được đẩy lên. Làm xong thì phải đẩy đè.', rearrangeRun: 'Viết lại nhánh',
+  rearrangePushed: `Một số bản ghi ở đây đã có trên ${server}. Làm xong thì phải gửi đè.`, rearrangeRun: 'Viết lại nhánh',
 
   rebaseTitle: (here, onto) => `Dời ${here} lên ${onto}?`,
-  rebaseHelp: (here, onto, pushed) => `Các bản ghi riêng của ${here} được viết lại, đặt sau ${onto}.${pushed ? ' Phần đã đẩy lên thì sau đó phải đẩy đè.' : ''}`,
+  rebaseHelp: (here, onto, pushed) => `Các bản ghi riêng của ${here} được viết lại, đặt sau ${onto}.${pushed ? ` Phần đã có trên ${server} thì sau đó phải gửi đè.` : ''}`,
   rebase: 'Dời nhánh',
-  deleteBranchTitle: (name, remote) => `Xóa nhánh ${name}${remote ? ' trên máy chủ' : ''}?`,
+  deleteBranchTitle: (name, remote) => `Xóa nhánh ${name}${remote ? ` trên ${server}` : ''}?`,
   deleteBranchHelp: (lost, remote) =>
     (lost ? `${lost} bản ghi chỉ có trên nhánh này và sẽ mất.` : 'Không mất bản ghi nào: chúng đều còn ở nhánh khác.')
       + (remote ? ' Mọi người dùng chung kho sẽ không còn thấy nhánh này.' : ''),
   deleteBranchRun: 'Xóa nhánh',
-  deleteTagTitle: name => `Xóa thẻ ${name}?`, deleteTagHelp: 'Chỉ xóa trên máy này. Nếu đã đẩy lên thì thẻ trên máy chủ vẫn còn.', deleteTagRun: 'Xóa thẻ',
+  deleteTagTitle: name => `Xóa thẻ ${name}?`, deleteTagHelp: `Chỉ xóa trên máy này. Nếu đã gửi lên thì thẻ trên ${server} vẫn còn.`, deleteTagRun: 'Xóa thẻ',
   dropStashTitle: 'Xóa bản cất tạm này?', dropStashHelp: 'Các thay đổi trong đó sẽ mất.', dropStashRun: 'Xóa bản cất',
   discardTitle: files => files > 1 ? `Bỏ thay đổi ở ${files} tệp?` : 'Bỏ thay đổi ở tệp này?',
   discardUntracked: path => `${path} (xóa hẳn tệp)`,
@@ -368,18 +370,18 @@ const vi: Text = {
   skipTitle: 'Bỏ qua bản ghi này?',
   skipHelp: state => state === 'rebase' ? 'Bản ghi này sẽ không còn trên nhánh sau khi viết lại xong.' : 'Phần đã sửa cho bản ghi này sẽ mất.',
   skipRun: 'Bỏ qua',
-  forceTitle: branch => `Đẩy đè ${branch}?`,
+  forceTitle: branch => `Gửi đè ${branch} lên ${server}?`,
   forceHelp: (lost, target) => lost
     ? `${lost} bản ghi dưới đây trên ${target} sẽ bị thay bằng nhánh trên máy. Git sẽ từ chối nếu ở đó có bản ghi bạn chưa từng lấy về.`
     : `Không có bản ghi nào trên ${target} bị mất.`,
-  forceRun: 'Đẩy đè',
+  forceRun: 'Gửi đè',
 
-  fetched: behind => behind ? `Đã kiểm tra, có ${behind} bản ghi mới để kéo về` : 'Đã kiểm tra, không có gì mới',
+  fetched: behind => behind ? `Đã kiểm tra, có ${behind} bản ghi mới để lấy về` : 'Đã kiểm tra, không có gì mới',
   jobs: {
     fetch: viec('kiểm tra'),
-    pull: viec('kéo về'),
-    push: branch => viec(`đẩy ${branch ? `${branch} ` : ''}lên`),
-    forcePush: branch => viec(`đẩy đè ${branch}`),
+    pull: viec(`lấy từ ${server} về`),
+    push: branch => viec(`gửi ${branch ? `${branch} ` : ''}lên ${server}`),
+    forcePush: branch => viec(`gửi đè ${branch} lên ${server}`),
     commit: branch => viec(branch ? `ghi vào ${branch}` : 'ghi'),
     amend: viec('sửa bản ghi cuối'),
     stage: viec('chọn'),
@@ -399,9 +401,9 @@ const vi: Text = {
       abort: viec(`hủy ${DO[state]}`),
     })[step],
     createBranch: name => viec(`tạo nhánh ${name}`),
-    deleteBranch: (name, remote) => viec(`xóa nhánh ${name}${remote ? ' trên máy chủ' : ''}`),
+    deleteBranch: (name, remote) => viec(`xóa nhánh ${name}${remote ? ` trên ${server}` : ''}`),
     createTag: name => viec(`tạo thẻ ${name}`),
-    pushTag: name => viec(`đẩy thẻ ${name} lên`),
+    pushTag: name => viec(`gửi thẻ ${name} lên ${server}`),
     deleteTag: name => viec(`xóa thẻ ${name}`),
     stash: viec('cất tạm các thay đổi'),
     stashOp: op => viec({ apply: 'lấy bản cất ra', pop: 'lấy bản cất ra và xóa nó', drop: 'xóa bản cất' }[op]),
@@ -420,9 +422,9 @@ const vi: Text = {
     STASH_CHANGED: () => 'Danh sách cất tạm đã thay đổi. Hãy xem lại rồi thử lại.',
     BRANCH_CHANGED: () => 'Nhánh đã thay đổi. Hãy mở lại phần sắp xếp.',
     DIRTY: () => 'Còn thay đổi chưa ghi. Ghi hoặc cất tạm trước đã.',
-    NO_REMOTE: () => 'Kho này chưa nối với máy chủ nào.',
-    DETACHED: () => 'Bạn không ở nhánh nào. Hãy chuyển sang một nhánh trước khi đẩy lên.',
-    UNKNOWN_REMOTE: name => `Không rõ ${name} thuộc máy chủ nào.`,
+    NO_REMOTE: () => 'Kho này chưa nối với GitHub hay máy chủ nào khác.',
+    DETACHED: () => 'Bạn không ở nhánh nào. Hãy chuyển sang một nhánh trước khi gửi lên.',
+    UNKNOWN_REMOTE: name => `Không rõ ${name} nằm ở đâu.`,
     NO_REPO_NAME: url => `Không lấy được tên kho từ ${url}`,
     NOT_GITHUB: () => 'Kho này không nối với https://github.com.',
     BROKEN_LIST: why => `Danh sách kho bị hỏng: ${why}`,
@@ -431,26 +433,26 @@ const vi: Text = {
 
   hints: {
     account: 'Tài khoản đang dùng không có quyền vào kho này, hoặc đã hết hạn đăng nhập.',
-    pullFirst: 'Trên máy chủ có bản ghi mà máy này chưa có. Kéo về trước rồi đẩy lên lại.',
-    tagTaken: 'Trên máy chủ đã có thẻ cùng tên gắn vào bản ghi khác. Xóa thẻ đó trên máy chủ trước, hoặc đặt tên khác.',
-    unseen: 'Trên máy chủ có bản ghi bạn chưa từng lấy về nên không đẩy đè. Bấm Kiểm tra rồi xem lại trước.',
+    pullFirst: `Trên ${server} có bản ghi mà máy này chưa có. Bấm Lấy từ ${server} trước rồi gửi lại.`,
+    tagTaken: `Trên ${server} đã có thẻ cùng tên gắn vào bản ghi khác. Xóa thẻ ở đó trước, hoặc đặt tên khác.`,
+    unseen: `Trên ${server} có bản ghi bạn chưa từng lấy về nên không gửi đè. Bấm Kiểm tra rồi xem lại trước.`,
     overwrite: 'Các tệp bạn đang sửa sẽ bị ghi đè. Hãy ghi, cất tạm hoặc chuyển chúng đi chỗ khác trước.',
     dirty: 'Còn thay đổi chưa ghi. Ghi hoặc cất tạm trước đã.',
     unmerged: 'Vẫn còn tệp xung đột. Sửa chúng ở phần Thay đổi trước đã.',
     conflict: 'Có xung đột. Sửa các tệp ở phần Thay đổi rồi bấm Đã xử lý.',
     unfinished: 'Đang có việc dở. Làm tiếp hoặc hủy nó ở phần Thay đổi trước đã.',
     nothing: 'Không có gì thay đổi nên không tạo bản ghi mới.',
-    offline: 'Không nối được tới máy chủ. Kiểm tra mạng rồi thử lại.',
+    offline: 'Không kết nối được. Kiểm tra mạng rồi thử lại.',
     nameTaken: 'Tên này đã có rồi.',
     nameClash: 'Tên này vướng một nhánh có sẵn: không thể có cả a và a/b.',
     badName: 'Git không nhận tên này. Đừng dùng dấu cách và các ký tự ~ ^ : ? * [ \\',
     whoAreYou: 'Git chưa biết tên và email của bạn. Đặt một lần bằng lệnh: git config --global user.name "…" và git config --global user.email "…"',
     locked: 'Có chương trình Git khác đang chạy trong kho này. Đợi nó xong rồi thử lại.',
-    noUpstream: 'Nhánh này chưa có trên máy chủ nên không có gì để kéo về. Hãy đẩy lên trước.',
-    diverged: 'Nhánh này và máy chủ đều có bản ghi mới, mà Git chưa được dặn cách ghép. Muốn gộp thì chạy một lần: git config --global pull.rebase false',
+    noUpstream: `Nhánh này chưa có trên ${server} nên không có gì để lấy về. Hãy gửi lên trước.`,
+    diverged: `Nhánh này và ${server} đều có bản ghi mới, mà Git chưa được dặn cách ghép. Muốn gộp thì chạy một lần: git config --global pull.rebase false`,
     otherFolder: 'Nhánh này đang được mở ở một thư mục khác.',
-    protected: 'Nhánh này được bảo vệ trên máy chủ nên không đẩy thẳng lên được.',
-    defaultBranch: 'Đây là nhánh chính của kho trên máy chủ. Muốn xóa thì đổi nhánh chính ở đó trước.',
+    protected: `Nhánh này được bảo vệ trên ${server} nên không gửi thẳng lên được.`,
+    defaultBranch: `Đây là nhánh chính của kho trên ${server}. Muốn xóa thì đổi nhánh chính ở đó trước.`,
     privateEmail: 'GitHub từ chối vì có bản ghi chứa email riêng tư của bạn. Hãy cho phép, hoặc dùng địa chỉ GitHub cấp, ở phần cài đặt email trên GitHub.',
     tooBig: 'GitHub không nhận tệp lớn hơn 100 MB.',
     gone: 'Thư mục này không còn nữa. Nếu bạn đã chuyển hoặc xóa nó thì gỡ kho khỏi danh sách, ở menu góc trên bên trái.',
@@ -458,18 +460,18 @@ const vi: Text = {
     notYours: 'Thư mục này thuộc về người dùng Windows khác nên Git không mở.',
     folderTaken: 'Đã có thư mục cùng tên và nó không trống.',
   },
-}
+})
 
-const texts = { vi, en }
+const texts = { vi, en: () => en }
 export type Lang = keyof typeof texts
 export const LANGS: [Lang, string][] = [['vi', 'Tiếng Việt'], ['en', 'English']]
 
 /** Thứ tiếng đang dùng. Đổi bằng `speak`, sau đó phải vẽ lại cả app. */
 export let lang: Lang = 'vi'
-export let t: Text = vi
-export function speak(to: Lang) {
+export let t: Text
+export function speak(to: Lang, github = false) {
   lang = to
-  t = texts[to]
+  t = texts[to](github ? 'GitHub' : 'máy chủ')
   document.documentElement.lang = to
   localStorage.setItem('lang', to)
 }

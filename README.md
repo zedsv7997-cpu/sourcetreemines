@@ -9,9 +9,9 @@
 Bản tiếng Việt dịch cả thuật ngữ Git, trong ngoặc là từ gốc.
 
 - **Thay đổi:** chọn (stage) hoặc bỏ thay đổi theo tệp, theo đoạn, theo từng dòng; ghi (commit) và sửa bản ghi cuối (amend).
-- **Lịch sử:** sơ đồ nhánh vẽ như bản đồ tàu điện, tô màu theo nhánh. Chép (cherry-pick), hoàn tác (revert), đưa nhánh về một bản ghi cũ (reset), sắp xếp lại (rebase interactive) để đổi thứ tự, gộp, bỏ hoặc sửa nội dung bản ghi.
-- **Nhánh và thẻ:** tạo, chuyển, gộp (merge), dời (rebase), xóa nhánh trên máy và trên máy chủ; tạo và đẩy thẻ (tag).
-- **Máy chủ:** kiểm tra (fetch), kéo về (pull), đẩy lên (push). Đẩy đè (force push) không ghi đè được bản ghi của người khác mà bạn chưa gộp.
+- **Lịch sử:** sơ đồ nhánh, mỗi nhánh một màu. Chép (cherry-pick), hoàn tác (revert), đưa nhánh về một bản ghi cũ (reset), sắp xếp lại (rebase interactive) để đổi thứ tự, gộp, bỏ hoặc sửa nội dung bản ghi.
+- **Nhánh và thẻ:** tạo, chuyển, gộp (merge), dời (rebase), xóa nhánh trên máy và trên GitHub; tạo và gửi thẻ (tag).
+- **GitHub hoặc máy chủ Git khác:** kiểm tra có gì mới (fetch), lấy về (pull), gửi lên (push). Gửi đè (force push) không ghi đè được bản ghi của người khác mà bạn chưa gộp.
 - **Cất tạm (stash):** đặt được tên, xem được bên trong trước khi lấy ra.
 - **Xung đột và việc dở dang:** có thanh báo chỉ bước tiếp theo, lúc nào cũng hủy được.
 - **Lỗi của Git:** lỗi hay gặp có lời giải thích tiếng Việt, kèm nguyên văn.

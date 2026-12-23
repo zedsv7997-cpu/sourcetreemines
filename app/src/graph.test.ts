@@ -102,7 +102,7 @@ test('commit theo màu nhánh, main không bị nhánh cũ nằm giữa đườn
   expect(['m2', 'm1', 'm0'].map(id => colors.get(id))).toEqual([0, 0, 0])
 })
 
-test('nhánh đã xóa lấy tên từ câu merge; không rõ tên thì khác màu tuyến nhận', () => {
+test('nhánh đã xóa lấy tên từ câu merge; không rõ tên thì khác màu nhánh nhận', () => {
   const names = branchColors(['main', 'feat'])
   const subjects = ["Merge branch 'feat'", 'Merge pull request #3 from ai-do/feat', "Merge remote-tracking branch 'origin/feat' into main"]
   for (const subject of subjects) {
@@ -130,11 +130,11 @@ test('đường merge khác màu không nhập vào làn của nhánh khác', ()
   expect(m.edges.find(e => e.out)).toEqual({ from: 1, to: 2, color: 0, out: true })
 })
 
-test('đường rẽ 45°', () => {
+test('đường rẽ uốn cong: ra thì rẽ ngay ở chấm, nhập vào thì rẽ sát chấm', () => {
   expect(edgePath({ from: 0, to: 0, color: 0 }, 0, 16, 28)).toBe('M16 14V42')
-  expect(edgePath({ from: 0, to: 1, color: 0, out: true }, 0, 16, 28)).toBe('M16 14L32 30V42')
-  expect(edgePath({ from: 1, to: 0, color: 0 }, 0, 16, 28)).toBe('M32 14V26L16 42')
-  expect(edgePath({ from: 4, to: 0, color: 0 }, 1, 16, 28)).toBe('M80 42V42L16 70')
+  expect(edgePath({ from: 0, to: 1, color: 0, out: true }, 0, 16, 28)).toBe('M16 14C16 24.5 32 24.5 32 35V42')
+  expect(edgePath({ from: 1, to: 0, color: 0 }, 0, 16, 28)).toBe('M32 14V21C32 31.5 16 31.5 16 42')
+  expect(edgePath({ from: 4, to: 0, color: 0 }, 1, 16, 28)).toBe('M80 42V49C80 59.5 16 59.5 16 70')
 })
 
 test('commit tới được qua mọi cha', () => {

@@ -6,10 +6,11 @@ import { errorText } from './ui'
 import { cn } from '@/lib/utils'
 
 const STYLE: Record<LineKind, string> = {
-  add: 'bg-add-soft before:text-add data-on:bg-add/30', del: 'bg-del-soft before:text-del data-on:bg-del/30', ctx: 'bg-background', note: 'bg-background text-muted-foreground italic',
+  add: 'bg-add-soft before:text-add before:shadow-[inset_3px_0_var(--add)] data-on:bg-add/30', del: 'bg-del-soft before:text-del before:shadow-[inset_3px_0_var(--del)] data-on:bg-del/30',
+  ctx: 'bg-background text-muted-foreground', note: 'bg-background text-muted-foreground italic',
 }
 /** Số dòng nằm trong ::before nên chép code ra không dính số, và mỗi dòng chỉ tốn một phần tử. */
-const LINE = 'pr-6 before:sticky before:left-0 before:inline-block before:bg-inherit before:pr-2.5 before:pl-4 before:text-muted-foreground before:content-[attr(data-n)]'
+const LINE = 'pr-6 before:sticky before:left-0 before:inline-block before:bg-inherit before:pr-3 before:pl-4.5 before:text-faint before:content-[attr(data-n)]'
 /** Dòng chọn được, và dòng đang được chọn. */
 const PICK = 'before:cursor-pointer hover:before:bg-foreground/15 data-on:before:bg-primary data-on:before:text-primary-foreground'
 
@@ -86,16 +87,16 @@ export function DiffView({ id, load, actions }: {
       {/* 100cqw đo theo lớp này chứ không theo khung cuộn, vì khung cuộn tính cả chỗ của thanh cuộn dọc. */}
       <div className="@container">
         <div className="w-max min-w-full pb-4">
-          {diff.cut && <p className="sticky left-0 w-[100cqw] bg-warn-soft px-4 py-1.5 text-warn">{t.cut}</p>}
+          {diff.cut && <p className="sticky left-0 w-[100cqw] bg-warn-soft px-4.5 py-1.5 text-warn">{t.cut}</p>}
           {parsed.hunks.map((h, n) => {
             const hunk = actions && diff.hunks[n]
             const lines = hunk && picked?.hunk === hunk ? picked.lines : null
             return (
-              <section key={n}>
-                <header className="sticky top-0 left-0 z-10 flex h-8 w-[100cqw] items-center gap-3 border-y bg-sidebar pr-2 pl-4 text-[12px] text-muted-foreground">
+              <section key={n} className="pb-2">
+                <header className="sticky top-0 left-0 z-10 flex h-9 w-[100cqw] items-center gap-2.5 bg-background pr-2 pl-4.5 text-[12px] text-muted-foreground">
                   <span className="truncate font-medium tabular-nums">{h.title}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono">{h.context}</span>
-                  {hunk && <span className="flex shrink-0 gap-1">{actions(hunk, h, [...lines ?? []].sort((a, b) => a - b))}</span>}
+                  <span className="min-w-0 flex-1 truncate font-mono text-faint">{h.context}</span>
+                  {hunk && <span className="flex shrink-0">{actions(hunk, h, [...lines ?? []].sort((a, b) => a - b))}</span>}
                 </header>
                 <Lines id={hunk ?? ''} hunk={h} gutter={parsed.gutter} picked={lines} onPick={hunk ? pick : null} />
               </section>

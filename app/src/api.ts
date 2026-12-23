@@ -16,7 +16,7 @@ export interface Stash { index: number; id: string; date: string; message: strin
 export interface CommitFile { status: string; path: string; orig: string | null; id: string }
 /** `hunks`: mã từng đoạn, dùng để stage riêng; rỗng nếu không làm theo đoạn được. */
 export interface DiffText { text: string; cut: boolean; hunks: string[] }
-export interface Account { needed: boolean; username: string | null }
+export interface Account { needed: boolean; username: string | null; github: boolean }
 export interface Repos { repos: string[]; last: string | null }
 export type ResetMode = 'soft' | 'mixed' | 'hard'
 export type StashOp = 'apply' | 'pop' | 'drop'

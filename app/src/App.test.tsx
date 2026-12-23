@@ -31,7 +31,7 @@ beforeEach(() => {
     open_repo: ({ path }) => path,
     status: () => status(),
     log: () => [], branches: () => [], tags: () => [], stashes: () => [], commit_files: () => [],
-    account: () => ({ needed: true, username: 'toi' }),
+    account: () => ({ needed: true, username: 'toi', github: true }),
     diff_file: () => ({ text: '', cut: false, hunks: [] }),
     diff_commit: () => ({ text: '', cut: false, hunks: [] }),
     list_accounts: () => ['toi', 'khac'],
@@ -82,9 +82,9 @@ test('commit lỗi giữ nội dung, commit được thì xóa', async () => {
 })
 
 test('push khi chưa có tài khoản mở hộp chọn, chọn xong mới push', async () => {
-  handlers.account = () => ({ needed: true, username: null })
+  handlers.account = () => ({ needed: true, username: null, github: true })
   render(<App />)
-  fireEvent.click(await button('Đẩy lên'))
+  fireEvent.click(await button('Gửi lên GitHub'))
   fireEvent.click(await screen.findByText('khac'))
   fireEvent.click(await button('Dùng tài khoản này'))
   await waitFor(() => expect(called('push').length).toBe(1))
@@ -94,10 +94,10 @@ test('push khi chưa có tài khoản mở hộp chọn, chọn xong mới push'
 })
 
 test('chọn nhầm tài khoản: báo lỗi trong hộp, không push', async () => {
-  handlers.account = () => ({ needed: true, username: null })
+  handlers.account = () => ({ needed: true, username: null, github: true })
   handlers.set_account = () => { throw 'remote: Repository not found.' }
   render(<App />)
-  fireEvent.click(await button('Đẩy lên'))
+  fireEvent.click(await button('Gửi lên GitHub'))
   expect((await button('Dùng tài khoản này')).disabled).toBe(true)
   fireEvent.click(await screen.findByText('khac'))
   fireEvent.click(await button('Dùng tài khoản này'))
@@ -110,7 +110,7 @@ test('chọn nhầm tài khoản: báo lỗi trong hộp, không push', async ()
 test('lỗi do sai tài khoản có nút đổi tài khoản', async () => {
   handlers.push = () => { throw 'error: 403' }
   render(<App />)
-  fireEvent.click(await button('Đẩy lên'))
+  fireEvent.click(await button('Gửi lên GitHub'))
   fireEvent.click(await button('Đổi tài khoản'))
   await screen.findByText('khac')
 })
@@ -159,7 +159,7 @@ test('amend commit đã push có cảnh báo', async () => {
   handlers.last_commit = () => ({ message: 'cũ', pushed: true })
   render(<App />)
   fireEvent.click(await screen.findByRole('checkbox', { name: 'Sửa bản ghi cuối' }))
-  await screen.findByText(/đã được đẩy lên/)
+  await screen.findByText('Bản ghi này đã có trên GitHub. Sửa xong thì phải gửi đè.')
   expect(screen.getByLabelText<HTMLTextAreaElement>('Nội dung bản ghi').value).toBe('cũ')
 })
 
@@ -271,7 +271,7 @@ test('đang dở mà không có file nào: việc khác hỏng vẫn phải báo
   handlers.status = () => status({ branch: null, state: 'rebase', rebasing: 'feat', step: [1, 2] })
   handlers.push = () => { throw 'DETACHED' }
   render(<App />)
-  fireEvent.click(await button('Đẩy lên'))
+  fireEvent.click(await button('Gửi lên GitHub'))
   expect((await screen.findByRole('alert')).textContent).toContain('Bạn không ở nhánh nào.')
 })
 
@@ -296,7 +296,7 @@ test('xóa nhánh báo số commit sẽ mất', async () => {
   box.getByText('2 bản ghi chỉ có trên nhánh này và sẽ mất.')
   fireEvent.click(box.getByText('Xóa nhánh'))
   await waitFor(() => expect(called('delete_branch')[0].args).toEqual({ repo: 'C:/a', name: 'feat' }))
-  await menu('origin/feat', 'Xóa nhánh trên máy chủ…')
+  await menu('origin/feat', 'Xóa nhánh trên GitHub…')
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Xóa nhánh'))
   await waitFor(() => expect(called('delete_remote_branch')[0].args.name).toBe('origin/feat'))
 })
@@ -306,11 +306,11 @@ test('force push liệt kê đúng commit bị thay', async () => {
   handlers.branches = () => [branch('main', 'n2', { current: true }), branch('origin/main', 'o2', { remote: true })]
   handlers.log = () => [commit('n2', ['r']), commit('o2', ['o1']), commit('o1', ['r']), commit('r')]
   render(<App />)
-  fireEvent.click(await button('Cách đẩy khác'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Đẩy đè…' }))
+  fireEvent.click(await button('Cách gửi khác'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Gửi đè…' }))
   const box = within(await screen.findByRole('alertdialog'))
   expect(box.getAllByRole('listitem').map(l => l.textContent)).toEqual(['o2 tiêu đề o2', 'o1 tiêu đề o1'])
-  fireEvent.click(box.getByText('Đẩy đè'))
+  fireEvent.click(box.getByText('Gửi đè'))
   await waitFor(() => expect(called('push')[0].args).toEqual({ repo: 'C:/a', force: true }))
 })
 
@@ -319,8 +319,8 @@ test('nhánh chưa gắn upstream nhưng đã có trên remote vẫn force push 
   handlers.branches = () => [branch('feat', 'n1', { current: true }), branch('origin/feat', 'o1', { remote: true }), branch('origin/main', 'r', { remote: true })]
   handlers.log = () => [commit('n1', ['r']), commit('o1', ['r']), commit('r')]
   render(<App />)
-  fireEvent.click(await button('Cách đẩy khác'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Đẩy đè…' }))
+  fireEvent.click(await button('Cách gửi khác'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Gửi đè…' }))
   const box = within(await screen.findByRole('alertdialog'))
   expect(box.getAllByRole('listitem').map(l => l.textContent)).toEqual(['o1 tiêu đề o1'])
   box.getByText(/origin\/feat/)
@@ -363,16 +363,32 @@ test('tạo tag rồi push luôn nếu được chọn', async () => {
   render(<App />)
   await menu('origin/main', 'Tạo thẻ tại đây…')
   fireEvent.change(await screen.findByLabelText('Tên thẻ'), { target: { value: 'v1' } })
-  fireEvent.click(screen.getByText('Đẩy thẻ này lên máy chủ luôn'))
+  fireEvent.click(screen.getByText('Gửi thẻ này lên GitHub luôn'))
   fireEvent.click(await button('Tạo thẻ'))
   await waitFor(() => expect(called('push_tag')[0].args).toEqual({ repo: 'C:/a', name: 'v1' }))
   expect(called('create_tag')[0].args).toEqual({ repo: 'C:/a', name: 'v1', id: 'aaaa', message: '' })
-  await screen.findByText('Đã đẩy thẻ v1 lên')
+  await screen.findByText('Đã gửi thẻ v1 lên GitHub')
+})
+
+test('nút lấy và gửi nói rõ là GitHub, repo ở nơi khác thì ghi máy chủ', async () => {
+  handlers.account = ({ repo }) => ({ needed: false, username: null, github: repo === 'C:/a' })
+  handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('origin/main', 'aaaa', { remote: true })]
+  render(<App />)
+  fireEvent.click(await button('Lấy từ GitHub'))
+  await screen.findByText('Đã lấy từ GitHub về')
+  fireEvent.click(await button('Gửi lên GitHub'))
+  await screen.findByText('Đã gửi main lên GitHub')
+  screen.getByText('Trên GitHub')
+  fireEvent.click(await button('a'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'b' }))
+  await button('Lấy từ máy chủ')
+  await button('Gửi lên máy chủ')
+  screen.getByText('Trên máy chủ')
 })
 
 test('làm mới khi cửa sổ được chọn lại', async () => {
   render(<App />)
-  await button('Đẩy lên')
+  await button('Gửi lên GitHub')
   const before = called('status').length
   fireEvent.focus(window)
   await waitFor(() => expect(called('status').length).toBe(before + 1))
@@ -451,6 +467,55 @@ test('hết commit cũ thì không còn nút tải thêm', async () => {
   await waitFor(() => expect(screen.queryByText('Tải thêm bản ghi cũ hơn')).toBeNull())
 }, 20000)
 
+test('phần Thay đổi và Lịch sử, tài khoản, nhánh đang đứng ở đúng chỗ của chúng', async () => {
+  handlers.status = () => status({ files: [file('x.txt'), file('y.txt')] })
+  handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
+  render(<App />)
+  const bar = within(await screen.findByRole('banner')), side = within(await screen.findByRole('navigation'))
+  expect(bar.getAllByRole('tab').map(e => [e.textContent, e.getAttribute('aria-selected')])).toEqual([['Thay đổi2', 'true'], ['Lịch sử', 'false']])
+  expect(bar.getByTitle('Nhánh đang đứng').textContent).toBe('main')
+  expect(side.queryByRole('tab')).toBeNull()
+  fireEvent.click(side.getByRole('button', { name: 'toi' }))
+  await screen.findByText('Kho này dùng tài khoản GitHub nào?')
+})
+
+test('chỉ vạch trên cùng theo màu của nhánh đang đứng, nút chính thì không', async () => {
+  const root = document.documentElement.style
+  handlers.branches = () => [branch('main', 'aaaa'), branch('feat', 'bbbb', { current: true })]
+  handlers.status = () => status({ branch: 'feat' })
+  render(<App />)
+  await waitFor(() => expect(root.getPropertyValue('--here')).toMatch(/^var\(--line-[1-6]\)$/))
+  handlers.status = () => status()
+  fireEvent.focus(window)
+  await waitFor(() => expect(root.getPropertyValue('--here')).toBe('var(--line-0)'))
+  expect(root.getPropertyValue('--primary')).toBe('')
+})
+
+test('mỗi tệp ghi rõ bằng chữ là mới, sửa hay xóa', async () => {
+  handlers.status = () => status({ files: [
+    file('a', { index: 'A', worktree: ' ' }), file('r', { index: 'R', worktree: ' ', orig: 'cũ' }), file('m'), file('d', { worktree: 'D' }), file('u', { worktree: '?', untracked: true }),
+    file('c', { index: 'U', worktree: 'U', conflict: true }),
+  ] })
+  render(<App />)
+  const rows = await screen.findAllByRole('option')
+  expect(rows.map(r => r.lastElementChild!.textContent)).toEqual(['Xung đột', 'Mới', 'Đổi tên', 'Sửa', 'Xóa', 'Mới'])
+  expect(rows.at(-1)!.lastElementChild!.getAttribute('title')).toBe('Chưa được theo dõi')
+})
+
+test('nhánh trên máy chủ ở cùng chỗ với nhánh trên máy thì chung một nhãn', async () => {
+  const ref = (name: string, kind: string) => ({ name, kind })
+  handlers.log = () => [
+    commit('bbbb', ['aaaa'], { refs: [ref('main', 'head'), ref('v1', 'tag'), ref('origin/main', 'remote'), ref('feat', 'branch')] }),
+    commit('aaaa', [], { refs: [ref('origin/feat', 'remote')] }),
+  ]
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Lịch sử' }))
+  const labels = async (row: string) => [...(await screen.findByText(row, { selector: 'span' })).closest('[role=option]')!.querySelectorAll('[style*="--c"]')].map(e => [e.textContent, e.getAttribute('title')])
+  expect(await labels('tiêu đề bbbb')).toEqual([['main', 'main\norigin/main'], ['v1', 'v1']])
+  expect(screen.getByText('+1').title).toBe('feat')
+  expect(await labels('tiêu đề aaaa')).toEqual([['origin/feat', 'origin/feat']])
+})
+
 test('F5 làm mới, chuột phải không ra menu của trình duyệt', async () => {
   render(<App />)
   const box = await screen.findByLabelText('Nội dung bản ghi')
@@ -473,9 +538,9 @@ test('repo lồng trong repo thì nói rõ, không hỏi Git diff', async () => 
 test('lỗi hay gặp có lời giải thích, vẫn xem được nguyên văn của Git', async () => {
   handlers.push = () => { throw ' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs' }
   render(<App />)
-  fireEvent.click(await button('Đẩy lên'))
+  fireEvent.click(await button('Gửi lên GitHub'))
   const alert = await screen.findByRole('alert')
-  expect(alert.textContent).toContain('Kéo về trước rồi đẩy lên lại.')
+  expect(alert.textContent).toContain('Bấm Lấy từ GitHub trước rồi gửi lại.')
   expect(alert.textContent).toContain('[rejected]')
   expect(within(alert).queryByText('Đổi tài khoản')).toBeNull()
 })
@@ -547,10 +612,10 @@ test('rebase interactive: gộp, bỏ, đổi chỗ, sửa nội dung', async ()
   const toggle = (row: number, name: string) => within(rows()[row]).getByRole<HTMLButtonElement>('button', { name })
   expect(toggle(2, 'Gộp xuống').disabled).toBe(true)
 
-  // Gộp c2 vào c1: nội dung nối lại, sửa được; commit đã đẩy lên thì báo trước.
+  // Gộp c2 vào c1: nội dung nối lại, sửa được; commit đã gửi lên thì báo trước.
   expect(message().value).toBe('tiêu đề c1')
   fireEvent.change(message(), { target: { value: 'c1 sửa' } })
-  dialog.getByText(/phải đẩy đè/)
+  dialog.getByText(/phải gửi đè/)
   fireEvent.click(toggle(1, 'Gộp xuống'))
   expect(message().value).toBe('c1 sửa\n\ntiêu đề c2\n\nthân c2')
   fireEvent.change(message(), { target: { value: 'c1 và c2' } })
@@ -567,7 +632,7 @@ test('rebase interactive: gộp, bỏ, đổi chỗ, sửa nội dung', async ()
   }))
 })
 
-test('rebase interactive: chỉ sửa phần chưa đẩy lên thì không nhắc đẩy đè', async () => {
+test('rebase interactive: chỉ sửa phần chưa gửi lên thì không nhắc gửi đè', async () => {
   chain()
   render(<App />)
   fireEvent.click(await screen.findByText('Lịch sử'))
@@ -580,7 +645,7 @@ test('rebase interactive: chỉ sửa phần chưa đẩy lên thì không nhắ
   expect(run.disabled).toBe(true)
   fireEvent.change(message, { target: { value: 'c2 mới' } })
   expect(run.disabled).toBe(false)
-  expect(dialog.queryByText(/phải đẩy đè/)).toBeNull()
+  expect(dialog.queryByText(/phải gửi đè/)).toBeNull()
   for (const row of rows()) fireEvent.click(within(row).getByRole('button', { name: 'Bỏ' }))
   expect(run.disabled).toBe(true)
 })

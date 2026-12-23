@@ -34,8 +34,8 @@ function sentences(x: unknown): string[] {
   })
   return x && typeof x === 'object' ? Object.values(x).flatMap(sentences) : []
 }
-const all = (lang: Lang) => {
-  speak(lang)
+const all = (lang: Lang, github = false) => {
+  speak(lang, github)
   // Lệnh để người dùng gõ thì phải giữ nguyên.
   return sentences(t).map(s => s.replace(/git config --global \S+/g, ''))
 }
@@ -46,7 +46,15 @@ test('bản tiếng Anh không lẫn tiếng Việt', () => {
 
 test('bản tiếng Việt không lẫn từ tiếng Anh của Git', () => {
   const english = /\b(commit|branch|merge|rebase|push|pull|fetch|stash|stage|unstage|checkout|tag|remote|repo|clone|reset|revert|cherry|hunk|file|amend|force|upstream|head|terminal|app|discard|apply|pop|drop|abort|skip)(s|ed|ing)?\b/i
-  expect(all('vi').filter(s => english.test(s))).toEqual([])
+  expect([...all('vi'), ...all('vi', true)].filter(s => english.test(s))).toEqual([])
+})
+
+test('repo trên GitHub thì gọi thẳng tên GitHub, chỉ câu báo chưa nối đi đâu mới nhắc máy chủ khác', () => {
+  expect([...new Set(all('vi', true).filter(s => /máy chủ/i.test(s)))]).toEqual(['Kho này chưa nối với GitHub hay máy chủ nào khác.'])
+})
+
+test('lấy về và gửi lên chỉ có một cách gọi', () => {
+  expect([...all('vi'), ...all('vi', true)].filter(s => /đẩy|kéo về/i.test(s))).toEqual([])
 })
 
 test('chữ hiện ra chỉ nằm trong text.ts', () => {

@@ -1,6 +1,6 @@
 # Thiết kế: app Git thay SourceTree
 
-Trạng thái: đã duyệt bản đầu. Đợt 2 (cùng ngày) thêm phần Git còn thiếu và vẽ lại giao diện bằng shadcn theo yêu cầu của bạn. Đợt 3 (cùng ngày) thêm stage từng dòng, rebase interactive và hai thứ tiếng **[Bạn chốt]**.
+Trạng thái: đã duyệt bản đầu. Đợt 2 (cùng ngày) thêm phần Git còn thiếu và vẽ lại giao diện bằng shadcn theo yêu cầu của bạn. Đợt 3 (cùng ngày) thêm stage từng dòng, rebase interactive và hai thứ tiếng **[Bạn chốt]**. Đợt 4 (cùng ngày) thay toàn bộ giao diện vì bạn thấy bản đợt 2 xấu; bạn chọn từ ba bản vẽ thử.
 
 Ký hiệu: **[Bạn chốt]** là điều bạn đã quyết; **[Đề xuất]** là tôi tự chọn, bạn sửa được.
 
@@ -56,27 +56,32 @@ Chữ đậm là phần thêm ở đợt 2 và 3. Push tag và xóa tag trên m�
 
 Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Sáng/tối theo Windows.
 
-**Hai thứ tiếng [Bạn chốt]:** mỗi lúc cả app chỉ dùng một thứ tiếng, đổi ở cuối menu tên repo, mặc định tiếng Việt. Bản tiếng Việt dịch cả thuật ngữ Git (commit là "bản ghi", stage là "chọn", push là "đẩy lên"…). Những thứ app không dịch được: nguyên văn lỗi của Git và GitHub, nội dung do Git tự đặt như "Merge branch …", hộp chọn thư mục của Windows và cửa sổ đăng nhập GitHub.
+**Hai thứ tiếng [Bạn chốt]:** mỗi lúc cả app chỉ dùng một thứ tiếng, đổi ở cuối menu tên repo, mặc định tiếng Việt. Bản tiếng Việt dịch cả thuật ngữ Git (commit là "bản ghi", stage là "chọn", push là "gửi lên"…). Những thứ app không dịch được: nguyên văn lỗi của Git và GitHub, nội dung do Git tự đặt như "Merge branch …", hộp chọn thư mục của Windows và cửa sổ đăng nhập GitHub.
 
-**Ý chính [Đề xuất]: lịch sử là bản đồ tàu điện, mỗi nhánh là một tuyến có màu riêng.** Màu tính từ tên nhánh nên mở lại vẫn như cũ; `main` luôn cùng một màu. Có 7 màu, hai nhánh chỉ chung màu khi đã hết màu trống, nên thêm nhánh mới có thể làm một nhánh khác đổi màu. Màu đó theo nhánh đi khắp app: đường trong sơ đồ, chấm ở thanh bên, nhãn commit, và nút Commit khi đang đứng ở nhánh đó. Phần còn lại giữ màu trung tính; xanh lá/đỏ/vàng chỉ dành cho thêm/xóa/cảnh báo.
+**Pull và push nói rõ nơi lấy, nơi gửi [Bạn chốt]:** nút ghi "Lấy từ GitHub", "Gửi lên GitHub", các câu khác cũng gọi tên GitHub. Repo có địa chỉ nào không ở github.com thì ghi "máy chủ".
 
-- Phông: Overpass và Overpass Mono (gốc là chữ biển chỉ đường, đủ dấu tiếng Việt), đóng gói kèm app.
-- Thanh tiêu đề gộp với thanh công cụ, có nút thu nhỏ/phóng to/đóng.
-- File hiện tên trước, thư mục mờ phía sau.
-- Diff có số dòng, ẩn phần đầu kỹ thuật của Git, mỗi đoạn có nút riêng.
+**Ý chính [Bạn chốt]: kiểu "Than chì". Khung không có màu, chỉ nhánh và phần thêm, xóa, cảnh báo mới có màu.** Hai hướng bị loại: giống ứng dụng có sẵn của Windows 11, và giống vở ô ly.
+
+- **Màu nhánh** tính từ tên nên mở lại vẫn như cũ; `main` luôn trắng trên nền tối, đen trên nền sáng. Có 7 màu, hai nhánh chỉ chung màu khi đã hết màu trống, nên thêm nhánh mới có thể làm một nhánh khác đổi màu. Màu này dùng cho đường trong sơ đồ, chấm ở cột nhánh, nhãn commit, và vạch trên cùng cửa sổ (theo nhánh đang đứng). Nút chính, ô đánh dấu và dòng đang chọn chỉ dùng trắng, đen, xám.
+- **Phông:** Mona Sans và JetBrains Mono, đủ dấu tiếng Việt, đóng gói kèm app.
+- **Thanh trên** gộp thanh tiêu đề với thanh công cụ: repo và nhánh ở trái, Thay đổi/Lịch sử ở giữa (thiếu chỗ thì lùi sang trái), các nút mạng và nút cửa sổ ở phải. Cửa sổ hẹp thì Kiểm tra và Cất tạm chỉ còn hình, hẹp nữa thì bỏ tên nhánh vì cột trái cũng có.
+- **Cột trái** chỉ có nhánh, tag, stash; tài khoản nằm dưới cùng.
+- **Lịch sử:** danh sách chiếm hết chiều cao; nội dung, file và diff của commit nằm bên phải. Hôm nay ghi giờ, trong tuần ghi thứ, cũ hơn ghi ngày, rê chuột thì thấy đủ. Nhánh trên remote ở cùng commit với nhánh cùng tên trên máy thì chung một nhãn, có hình đám mây.
+- **File** hiện tên trước, thư mục mờ phía sau, cuối dòng ghi Mới/Sửa/Xóa bằng chữ.
+- **Diff** có số dòng, ẩn phần đầu kỹ thuật của Git, mỗi đoạn có nút riêng.
 
 ```
-┌ cua-hang-game ▾  fix-ui   Kiểm tra  Kéo về 2  Đẩy lên 1 ▾  Cất tạm   tai-khoan-github  ─ □ ✕ ┐
-├───────────────┬───────────────────────────┬──────────────────────────────────────────────────┤
-│ Thay đổi    3 │ Đã chọn 1                 │ main.ts  app/src                       Chọn tệp  │
-│ Lịch sử       │ ☑ main.ts  app/src      S │ Dòng 10–14                 Bỏ đoạn…  Chọn đoạn   │
-│ Nhánh       + │ Chưa chọn 2               │  10 10   const a = 5                             │
-│ ● fix-ui      │ ☐ ghi chú.md  thư mục   S │  11    − const b = 2                             │
-│ ○ main        │ ☐ [id].ts  app/src      ? │     11 + const b = 3                             │
-│ Trên máy chủ  ├───────────────────────────┤                                                  │
-│ Thẻ           │ Nội dung bản ghi          │                                                  │
-│ Cất tạm       │ ☐ Sửa cuối   [Ghi vào …]  │                                                  │
-└───────────────┴───────────────────────────┴──────────────────────────────────────────────────┘
+┌ cua-hang-game ⌄  ● fix-ui   ( Thay đổi 3 │ Lịch sử )   Kiểm tra  Lấy từ GitHub 2  Gửi lên GitHub 1 ⌄  Cất tạm   ─ □ ✕ ┐
+├───────────────┬────────────────────────────┬──────────────────────────────────────────────────────────────────────────┤
+│ Nhánh       + │ Đã chọn 1      Bỏ chọn hết │ main.ts  app/src                                 Bỏ thay đổi…  Chọn tệp  │
+│ ● fix-ui      │ ☑ main.ts  app/src     Sửa │ Dòng 10–14  function start()                        Bỏ đoạn…  Chọn đoạn  │
+│ ● main        │ Chưa chọn 2       Chọn hết │   10 10     const a = 5                                                  │
+│ Trên GitHub   │ ☐ ghi chú.md  thư mục  Sửa │ ▌ 11    −   const b = 2                                                  │
+│ ● origin/main │ ☐ [id].ts  app/src     Mới │ ▌    11 +   const b = 3                                                  │
+│ Thẻ           ├────────────────────────────┤                                                                          │
+│ Cất tạm       │ Nội dung bản ghi           │                                                                          │
+│ tai-khoan-gh… │ ☐ Sửa bản ghi cuối  [Ghi…] │                                                                          │
+└───────────────┴────────────────────────────┴──────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## 6. Tài khoản
@@ -99,7 +104,7 @@ app/src/      React + TypeScript + Vite + Tailwind + shadcn
   actions.ts    các thao tác Git, menu và hộp xác nhận của chúng
   text.ts       toàn bộ chữ của app ở hai thứ tiếng, lời giải thích cho lỗi hay gặp
   Rearrange.tsx hộp rebase interactive
-  graph.ts      xếp làn, màu tuyến theo nhánh
+  graph.ts      xếp làn, màu theo nhánh
   diff.ts       đọc diff thành từng đoạn có số dòng
 src-tauri/src/  Rust
   git.rs        chạy git.exe: thư mục, tham số, stdin; trả stdout/stderr/mã thoát
@@ -142,7 +147,7 @@ src-tauri/src/  Rust
 ## 9. Kiểm thử
 
 - Rust: test với Git thật trên repo tạm; chạy lại với biến môi trường `GIT_DEFAULT_HASH=sha256` để thử trên repo SHA-256; dùng bare repo trên đĩa làm remote để thử push, pull, push bị từ chối, merge xung đột, stash.
-- TypeScript: test thuật toán xếp nhánh, màu tuyến, đọc diff, và các luồng chính trên giao diện với Git giả. Có test chặn chữ của thứ tiếng này lẫn vào thứ tiếng kia.
+- TypeScript: test thuật toán xếp nhánh, màu nhánh, đọc diff, và các luồng chính trên giao diện với Git giả. Có test chặn chữ của thứ tiếng này lẫn vào thứ tiếng kia.
 - App thật: script bấm chuột qua các luồng trên repo mẫu và bản clone, sáng và tối.
 - Tài khoản: kiểm tay trên 4 repo thật, chỉ dùng thao tác đọc (fetch, ls-remote).
 
