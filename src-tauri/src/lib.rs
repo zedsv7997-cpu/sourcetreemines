@@ -1,15 +1,23 @@
 pub mod accounts;
+pub mod flow;
 pub mod git;
+pub mod lfs;
 pub mod ops;
 pub mod patch;
+pub mod patches;
 pub mod read;
 pub mod repos;
+pub mod submodules;
 pub mod trust;
+pub mod watch;
 
 use accounts::{Account, Added};
+use flow::{Finish, Flow};
 use git::Running;
-use ops::{HunkOp, ResetMode, StashOp, Step, Todo};
-use read::{Branch, Commit, CommitFile, DiffText, FileChange, LastCommit, LogView, Stash, Status, Tag};
+use lfs::Content;
+use ops::{Fetch, HunkOp, Ignore, Pull, ResetMode, Send, Side, StashOp, Step, Todo};
+use patches::{Apply, Source};
+use read::{Blame, Branch, Commit, CommitFile, DiffText, FileChange, LastCommit, LogView, Remote, Stash, Status, Tag};
 use repos::Repos;
 use std::{
     ops::Deref,
@@ -18,9 +26,10 @@ use std::{
     process::Command,
     sync::Mutex,
 };
+use submodules::Submodule;
 use tauri::{
     AppHandle, Manager, State,
-    ipc::{CommandArg, CommandItem, InvokeError},
+    ipc::{Channel, CommandArg, CommandItem, InvokeError, Response},
     window::Color,
 };
 
@@ -34,6 +43,7 @@ struct App {
     running: Running,
     busy: Mutex<()>,
     gate: trust::Gate,
+    watched: Mutex<Option<(PathBuf, watch::Watch)>>,
 }
 
 impl App {
@@ -41,6 +51,15 @@ impl App {
     fn write<T>(&self, f: impl FnOnce(&Running) -> Res<T>) -> Res<T> {
         let _guard = self.busy.try_lock().map_err(|_| "BUSY")?;
         f(&self.running)
+    }
+
+    /// Thao tác làm repo sang commit khác: submodule nào đang khớp thì đi theo.
+    fn moves(&self, repo: &Trusted, f: &dyn Fn(&Running) -> Res<()>) -> Res<()> {
+        self.write(|r| submodules::follow(repo, r, &|| self.again(repo), &|| f(r)))
+    }
+
+    fn again(&self, repo: &Trusted) -> Res<()> {
+        self.gate.check(&repo.1, repo)
     }
 }
 
@@ -74,14 +93,16 @@ fn close_repo(app: AppHandle, path: String) -> Res<()> {
 
 /// Repo trong danh sách và không còn gì phải hỏi. Mọi lệnh đụng tới repo phải nhận kiểu này thay cho PathBuf,
 /// nhờ đó lệnh nào cũng xem lại cài đặt của repo ngay trước khi chạy. Chưa ổn thì giao diện nhận lỗi UNTRUSTED.
-struct Trusted(PathBuf);
+/// Phần sau là repos.json, để còn xem lại giữa chừng.
+struct Trusted(PathBuf, PathBuf);
 
 impl<'de> CommandArg<'de, tauri::Wry> for Trusted {
     fn from_command(command: CommandItem<'de, tauri::Wry>) -> Result<Self, InvokeError> {
         let app = command.message.webview_ref().app_handle().clone();
         let repo = PathBuf::from_command(command)?;
-        app.state::<App>().gate.check(&repos_file(&app)?, &repo)?;
-        Ok(Trusted(repo))
+        let file = repos_file(&app)?;
+        app.state::<App>().gate.check(&file, &repo)?;
+        Ok(Trusted(repo, file))
     }
 }
 
@@ -105,6 +126,21 @@ fn trust_repo(app: AppHandle, repo: PathBuf, shown: Vec<String>) -> Res<()> {
 #[tauri::command(async)]
 fn remove_repo(app: AppHandle, path: String) -> Res<Repos> {
     repos::update(&repos_file(&app)?, |list| list.remove(&path))
+}
+
+/// Mỗi khi tệp của kho đổi thì gửi lúc đổi qua `changed`. Mỗi lúc chỉ theo dõi một kho.
+#[tauri::command(async)]
+fn watch(app: AppHandle, repo: Trusted, changed: Channel<u64>) -> Res<()> {
+    let (repo, here, handle) = (repo.0.clone(), repo.0, app.clone());
+    let trusted = move || repos_file(&handle).is_ok_and(|list| handle.state::<App>().gate.check(&list, &here).is_ok());
+    let watch = watch::watch(&repo, trusted, move |at| _ = changed.send(at))?;
+    *app.state::<App>().watched.lock().unwrap() = Some((repo, watch));
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn unwatch(app: State<App>, repo: PathBuf) {
+    app.watched.lock().unwrap().take_if(|(watched, _)| *watched == repo);
 }
 
 // ---- đọc
@@ -140,6 +176,21 @@ fn branches(repo: Trusted) -> Res<Vec<Branch>> {
 }
 
 #[tauri::command(async)]
+fn remotes(repo: Trusted) -> Res<Vec<Remote>> {
+    read::remotes(&repo)
+}
+
+#[tauri::command(async)]
+fn rebases(repo: Trusted, branch: String) -> Res<bool> {
+    read::rebases(&repo, &branch)
+}
+
+#[tauri::command(async)]
+fn orphans(repo: Trusted) -> Res<usize> {
+    read::orphans(&repo)
+}
+
+#[tauri::command(async)]
 fn tags(repo: Trusted) -> Res<Vec<Tag>> {
     read::tags(&repo)
 }
@@ -152,6 +203,26 @@ fn only_on(repo: Trusted, name: String, remote: bool) -> Res<usize> {
 #[tauri::command(async)]
 fn stashes(repo: Trusted) -> Res<Vec<Stash>> {
     read::stashes(&repo)
+}
+
+#[tauri::command(async)]
+fn submodules(repo: Trusted) -> Res<Vec<Submodule>> {
+    submodules::list(&repo)
+}
+
+#[tauri::command(async)]
+fn flow(repo: Trusted) -> Res<Option<Flow>> {
+    flow::flow(&repo)
+}
+
+#[tauri::command(async)]
+fn lfs_ready(repo: Trusted) -> Res<bool> {
+    lfs::ready(&repo)
+}
+
+#[tauri::command(async)]
+fn lfs_patterns(repo: Trusted) -> Res<Vec<String>> {
+    lfs::patterns(&repo)
 }
 
 #[tauri::command(async)]
@@ -172,6 +243,22 @@ fn diff_file(repo: Trusted, file: FileChange, staged: bool) -> Res<DiffText> {
 #[tauri::command(async)]
 fn diff_commit(repo: Trusted, file: CommitFile) -> Res<DiffText> {
     read::diff_commit(&repo, &file)
+}
+
+/// Trả về nguyên các byte của ảnh, rỗng khi không có bản đó.
+#[tauri::command(async)]
+fn image_file(repo: Trusted, file: FileChange, staged: bool, old: bool) -> Res<Response> {
+    read::image_file(&repo, &file, staged, old).map(Response::new)
+}
+
+#[tauri::command(async)]
+fn image_commit(repo: Trusted, file: CommitFile, old: bool) -> Res<Response> {
+    read::image_commit(&repo, &file, old).map(Response::new)
+}
+
+#[tauri::command(async)]
+fn blame(repo: Trusted, path: String, id: Option<String>) -> Res<Blame> {
+    read::blame(&repo, &path, id.as_deref())
 }
 
 #[tauri::command(async)]
@@ -197,8 +284,38 @@ fn discard(app: State<App>, repo: Trusted, paths: Vec<String>) -> Res<()> {
 }
 
 #[tauri::command(async)]
+fn resolve(app: State<App>, repo: Trusted, paths: Vec<String>, side: Side) -> Res<()> {
+    app.write(|_| ops::resolve(&repo, &paths, side))
+}
+
+#[tauri::command(async)]
+fn ignore(app: State<App>, repo: Trusted, what: Ignore) -> Res<()> {
+    app.write(|_| ops::ignore(&repo, &what))
+}
+
+#[tauri::command(async)]
+fn stop_tracking(app: State<App>, repo: Trusted, paths: Vec<String>) -> Res<()> {
+    app.write(|_| ops::stop_tracking(&repo, &paths))
+}
+
+#[tauri::command(async)]
 fn hunk(app: State<App>, repo: Trusted, path: String, id: String, lines: Option<Vec<usize>>, op: HunkOp) -> Res<()> {
     app.write(|_| ops::hunk(&repo, &path, &id, lines.as_deref(), op))
+}
+
+#[tauri::command(async)]
+fn create_patch(app: State<App>, repo: Trusted, file: PathBuf, source: Source, each: bool) -> Res<()> {
+    app.write(|_| patches::create(&repo, &file, &source, each))
+}
+
+#[tauri::command(async)]
+fn patch_has_commit(repo: Trusted, file: PathBuf) -> Res<bool> {
+    patches::has_commit(&repo, &file)
+}
+
+#[tauri::command(async)]
+fn apply_patch(app: State<App>, repo: Trusted, file: PathBuf, how: Apply) -> Res<()> {
+    app.moves(&repo, &|_| patches::apply(&repo, &file, &how, &|| app.again(&repo)))
 }
 
 #[tauri::command(async)]
@@ -208,42 +325,52 @@ fn commit(app: State<App>, repo: Trusted, message: String, amend: bool) -> Res<(
 
 #[tauri::command(async)]
 fn create_branch(app: State<App>, repo: Trusted, name: String, start: String) -> Res<()> {
-    app.write(|_| ops::create_branch(&repo, &name, &start))
+    app.moves(&repo, &|_| ops::create_branch(&repo, &name, &start))
 }
 
 #[tauri::command(async)]
 fn checkout(app: State<App>, repo: Trusted, name: String, remote: bool) -> Res<()> {
-    app.write(|_| ops::checkout(&repo, &name, remote))
+    app.moves(&repo, &|_| ops::checkout(&repo, &name, remote))
+}
+
+#[tauri::command(async)]
+fn checkout_commit(app: State<App>, repo: Trusted, id: String) -> Res<()> {
+    app.moves(&repo, &|_| ops::checkout_commit(&repo, &id))
+}
+
+#[tauri::command(async)]
+fn rename_branch(app: State<App>, repo: Trusted, name: String, to: String) -> Res<()> {
+    app.write(|_| ops::rename_branch(&repo, &name, &to))
 }
 
 #[tauri::command(async)]
 fn merge(app: State<App>, repo: Trusted, branch: String) -> Res<()> {
-    app.write(|_| ops::merge(&repo, &branch))
+    app.moves(&repo, &|_| ops::merge(&repo, &branch))
 }
 
 #[tauri::command(async)]
 fn rebase(app: State<App>, repo: Trusted, onto: String) -> Res<()> {
-    app.write(|_| ops::rebase(&repo, &onto))
+    app.moves(&repo, &|_| ops::rebase(&repo, &onto))
 }
 
 #[tauri::command(async)]
 fn rearrange(app: State<App>, repo: Trusted, todo: Vec<Todo>) -> Res<()> {
-    app.write(|_| ops::rearrange(&repo, &todo))
+    app.moves(&repo, &|_| ops::rearrange(&repo, &todo))
 }
 
 #[tauri::command(async)]
 fn cherry_pick(app: State<App>, repo: Trusted, id: String) -> Res<()> {
-    app.write(|_| ops::cherry_pick(&repo, &id))
+    app.moves(&repo, &|_| ops::cherry_pick(&repo, &id))
 }
 
 #[tauri::command(async)]
 fn revert(app: State<App>, repo: Trusted, id: String) -> Res<()> {
-    app.write(|_| ops::revert(&repo, &id))
+    app.moves(&repo, &|_| ops::revert(&repo, &id))
 }
 
 #[tauri::command(async)]
 fn resume(app: State<App>, repo: Trusted, step: Step) -> Res<()> {
-    app.write(|_| ops::resume(&repo, step))
+    app.moves(&repo, &|_| ops::resume(&repo, step))
 }
 
 #[tauri::command(async)]
@@ -263,7 +390,11 @@ fn delete_tag(app: State<App>, repo: Trusted, name: String) -> Res<()> {
 
 #[tauri::command(async)]
 fn reset(app: State<App>, repo: Trusted, id: String, mode: ResetMode) -> Res<()> {
-    app.write(|_| ops::reset(&repo, &id, mode))
+    match mode {
+        ResetMode::Hard => app.moves(&repo, &|_| ops::reset(&repo, &id, mode)),
+        // Phần đã làm vẫn giữ, kể cả commit khác của submodule.
+        _ => app.write(|_| ops::reset(&repo, &id, mode)),
+    }
 }
 
 #[tauri::command(async)]
@@ -276,29 +407,58 @@ fn stash_op(app: State<App>, repo: Trusted, index: usize, id: String, op: StashO
     app.write(|_| ops::stash_op(&repo, index, &id, op))
 }
 
+#[tauri::command(async)]
+fn init_flow(app: State<App>, repo: Trusted, flow: Flow) -> Res<()> {
+    app.moves(&repo, &|_| flow::init(&repo, &flow, &|| app.again(&repo)))
+}
+
+#[tauri::command(async)]
+fn finish_flow(app: State<App>, repo: Trusted, how: Finish) -> Res<()> {
+    app.moves(&repo, &|_| flow::finish(&repo, &how, &|| app.again(&repo)))
+}
+
+#[tauri::command(async)]
+fn lfs_init(app: State<App>, repo: Trusted) -> Res<()> {
+    app.write(|_| lfs::init(&repo))
+}
+
+#[tauri::command(async)]
+fn lfs_track(app: State<App>, repo: Trusted, patterns: Vec<String>) -> Res<()> {
+    app.write(|_| lfs::track(&repo, &patterns))
+}
+
+#[tauri::command(async)]
+fn lfs_untrack(app: State<App>, repo: Trusted, pattern: String) -> Res<()> {
+    app.write(|_| lfs::untrack(&repo, &pattern))
+}
+
 /// Mở bằng trình soạn thảo, không dùng chương trình mặc định: với .js, .bat thì Windows sẽ chạy file.
 #[tauri::command(async)]
-fn edit_conflict(repo: Trusted, path: String) -> Res<()> {
-    if !read::status(&repo)?.files.iter().any(|f| f.conflict && f.path == path) {
-        return Err(format!("RESOLVED\t{path}"));
-    }
+fn open_file(repo: Trusted, path: String) -> Res<()> {
+    let file = ops::file(&repo, &path)?;
     let code = ["LOCALAPPDATA", "ProgramFiles"].iter().filter_map(std::env::var_os).map(|dir| {
         let dir = Path::new(&dir);
         [dir.join("Programs/Microsoft VS Code/Code.exe"), dir.join("Microsoft VS Code/Code.exe")]
     });
     let editor = code.flatten().find(|p| p.exists()).unwrap_or("notepad.exe".into());
-    Command::new(editor).arg(repo.join(&path)).spawn().map(drop).map_err(|e| e.to_string())
+    Command::new(editor).arg(file).spawn().map(drop).map_err(|e| e.to_string())
 }
 
-fn explorer(folder: &Path) -> Command {
+/// `option` là "/select," để mở thư mục chứa `path` và chọn sẵn nó.
+fn explorer(option: &str, path: &Path) -> Command {
     let mut cmd = Command::new("explorer.exe");
-    cmd.raw_arg(format!("\"{}\"", folder.display().to_string().replace('/', "\\")));
+    cmd.raw_arg(format!("{option}\"{}\"", path.display().to_string().replace('/', "\\")));
     cmd
 }
 
 #[tauri::command(async)]
 fn open_folder(repo: Trusted) -> Res<()> {
-    explorer(&repo).spawn().map(drop).map_err(|e| e.to_string())
+    explorer("", &repo).spawn().map(drop).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn show_file(repo: Trusted, path: String) -> Res<()> {
+    explorer("/select,", &ops::file(&repo, &path)?).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 /// `start` tìm chương trình trong thư mục đang đứng trước, nên PowerShell phải gọi bằng đường dẫn đầy đủ.
@@ -330,18 +490,38 @@ fn open_terminal(repo: Trusted) -> Res<()> {
 // ---- mạng và tài khoản
 
 #[tauri::command(async)]
-fn fetch(app: State<App>, repo: Trusted) -> Res<()> {
-    app.write(|r| ops::fetch(&repo, r))
+fn fetch(app: State<App>, repo: Trusted, how: Fetch) -> Res<()> {
+    app.write(|r| ops::fetch(&repo, &how, r))
 }
 
 #[tauri::command(async)]
-fn pull(app: State<App>, repo: Trusted) -> Res<()> {
-    app.write(|r| ops::pull(&repo, r))
+fn pull(app: State<App>, repo: Trusted, how: Pull) -> Res<()> {
+    app.moves(&repo, &|r| ops::pull(&repo, &how, r))
 }
 
 #[tauri::command(async)]
 fn push(app: State<App>, repo: Trusted, force: bool) -> Res<()> {
     app.write(|r| ops::push(&repo, force, r))
+}
+
+#[tauri::command(async)]
+fn push_to(app: State<App>, repo: Trusted, remote: String, branches: Vec<Send>, tags: bool) -> Res<()> {
+    app.write(|r| ops::push_to(&repo, &remote, &branches, tags, r))
+}
+
+#[tauri::command(async)]
+fn add_remote(app: State<App>, repo: Trusted, name: String, url: String) -> Res<()> {
+    app.write(|_| ops::add_remote(&repo, &name, &url))
+}
+
+#[tauri::command(async)]
+fn edit_remote(app: State<App>, repo: Trusted, name: String, new: String, url: Option<String>) -> Res<()> {
+    app.write(|_| ops::edit_remote(&repo, &name, &new, url.as_deref()))
+}
+
+#[tauri::command(async)]
+fn delete_remote(app: State<App>, repo: Trusted, name: String) -> Res<()> {
+    app.write(|_| ops::delete_remote(&repo, &name))
 }
 
 #[tauri::command(async)]
@@ -357,6 +537,32 @@ fn delete_remote_branch(app: State<App>, repo: Trusted, name: String) -> Res<()>
 #[tauri::command(async)]
 fn clone_repo(app: State<App>, url: String, parent: PathBuf, account: Option<String>) -> Res<PathBuf> {
     app.write(|r| ops::clone(&url, &parent, account.as_deref(), r))
+}
+
+/// Không có `path` thì làm mọi submodule.
+#[tauri::command(async)]
+fn update_submodule(app: State<App>, repo: Trusted, path: Option<String>) -> Res<()> {
+    app.write(|r| submodules::update(&repo, path.as_deref(), r, &|| app.again(&repo)))
+}
+
+#[tauri::command(async)]
+fn add_submodule(app: State<App>, repo: Trusted, url: String, path: String, branch: String, inside: bool) -> Res<()> {
+    app.write(|r| submodules::add(&repo, &url, &path, &branch, inside, r, &|| app.again(&repo)))
+}
+
+#[tauri::command(async)]
+fn set_submodule_url(app: State<App>, repo: Trusted, path: String, url: String) -> Res<()> {
+    app.write(|_| submodules::set_url(&repo, &path, &url))
+}
+
+#[tauri::command(async)]
+fn remove_submodule(app: State<App>, repo: Trusted, path: String) -> Res<()> {
+    app.write(|_| submodules::remove(&repo, &path))
+}
+
+#[tauri::command(async)]
+fn lfs_content(app: State<App>, repo: Trusted, what: Content, remote: Option<String>) -> Res<()> {
+    app.write(|r| lfs::content(&repo, what, remote.as_deref(), r))
 }
 
 fn added(app: &AppHandle) -> Res<Vec<String>> {
@@ -447,27 +653,47 @@ pub fn run() {
             remove_repo,
             risks,
             trust_repo,
+            watch,
+            unwatch,
             status,
             log,
             search,
             replaced,
             identity,
             branches,
+            remotes,
+            rebases,
+            orphans,
             tags,
             only_on,
             stashes,
+            submodules,
+            flow,
+            lfs_ready,
+            lfs_patterns,
             stash_files,
             commit_files,
             diff_file,
             diff_commit,
+            image_file,
+            image_commit,
+            blame,
             last_commit,
             stage,
             unstage,
             discard,
+            resolve,
+            ignore,
+            stop_tracking,
             hunk,
+            create_patch,
+            patch_has_commit,
+            apply_patch,
             commit,
             create_branch,
             checkout,
+            checkout_commit,
+            rename_branch,
             delete_branch,
             merge,
             rebase,
@@ -480,16 +706,31 @@ pub fn run() {
             delete_tag,
             stash_push,
             stash_op,
-            edit_conflict,
+            init_flow,
+            finish_flow,
+            lfs_init,
+            lfs_track,
+            lfs_untrack,
+            open_file,
+            show_file,
             open_folder,
             open_remote,
             open_terminal,
             fetch,
             pull,
             push,
+            push_to,
+            add_remote,
+            edit_remote,
+            delete_remote,
             push_tag,
             delete_remote_branch,
             clone_repo,
+            update_submodule,
+            add_submodule,
+            set_submodule_url,
+            remove_submodule,
+            lfs_content,
             account,
             missing_account,
             any_signed_in,
@@ -516,8 +757,9 @@ fn window_opens_in_the_page_colour() {
 /// Gặp dấu / hoặc dấu phẩy ngoài ngoặc kép thì Explorer mở thư mục Documents chứ không báo lỗi.
 #[test]
 fn explorer_gets_a_quoted_windows_path() {
-    let cmd = explorer(Path::new("C:/dự án/a,b"));
-    assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["\"C:\\dự án\\a,b\""]);
+    let args = |option| explorer(option, Path::new("C:/dự án/a,b")).get_args().map(|a| a.to_os_string()).collect::<Vec<_>>();
+    assert_eq!(args(""), ["\"C:\\dự án\\a,b\""]);
+    assert_eq!(args("/select,"), ["/select,\"C:\\dự án\\a,b\""]);
 }
 
 /// Repo có thể chứa một powershell.exe giả, và tên thư mục có dấu `;` thì Windows Terminal hiểu là lệnh mới.

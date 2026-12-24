@@ -1,8 +1,59 @@
 #![allow(dead_code)]
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    io::{Read, Write},
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
+};
 use tempfile::TempDir;
-use treemine_lib::{git::git, read::*};
+use treemine_lib::{git::git, ops::Pull, read::*};
+
+/// Thư mục nối (junction) kiểu Windows, tạo được mà không cần quyền quản trị.
+pub fn junction(link: &Path, to: &Path) {
+    let made = Command::new("cmd").args(["/C", "mklink", "/J"]).args([link, to]).output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+}
+
+/// Các kho này qua địa chỉ web trên chính máy này, kho "x" nằm ở `<địa chỉ>/x`. Git không cho lấy submodule từ một thư mục, nên
+/// test cần địa chỉ thật.
+pub fn serve(repos: &[(&str, &Repo)]) -> String {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    let repos: Vec<_> = repos.iter().map(|(name, r)| (format!("/{name}/"), r.path.clone())).collect();
+    thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let repos = repos.clone();
+            thread::spawn(move || {
+                let (mut head, mut byte) = (Vec::new(), [0]);
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head);
+                let asked = head.split([' ', '?']).nth(1).unwrap_or_default();
+                let body = repos.iter().find_map(|(name, path)| {
+                    let file = asked.strip_prefix(name.as_str())?;
+                    if file == "info/refs" {
+                        git(path).args(["update-server-info"]).ok().unwrap();
+                    }
+                    fs::read(path.join(".git").join(file)).ok()
+                });
+                let status = if body.is_some() { "200 OK" } else { "404 Not Found" };
+                let body = body.unwrap_or_default();
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(&[head.as_bytes(), &body].concat());
+            });
+        }
+    });
+    url
+}
+
+/// Hộp Pull khi không đổi lựa chọn nào.
+pub fn pull_main() -> Pull {
+    Pull { remote: "origin".into(), branch: "main".into(), rebase: false, commit: true, log: false, no_ff: false }
+}
 
 /// Repo tạm có sẵn người commit; tự xóa khi hết test.
 pub struct Repo {
@@ -89,10 +140,32 @@ impl Repo {
         inner.commit("a.txt", "1\n", "một");
         r.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.path.to_str().unwrap(), "phu"]);
         r.git(&["commit", "-q", "-m", "submodule"]);
-        let sub = Repo { _dir: TempDir::new().unwrap(), path: r.path.join("phu") };
-        sub.setup();
-        sub.commit("a.txt", "2\n", "hai");
+        r.sub("phu").commit("a.txt", "2\n", "hai");
         r
+    }
+
+    /// Submodule đang mở ở `path`, để chạy Git trong đó.
+    pub fn sub(&self, path: &str) -> Repo {
+        let sub = Repo { _dir: TempDir::new().unwrap(), path: self.path.join(path) };
+        sub.setup();
+        sub
+    }
+
+    /// Ghi vào kho một submodule ở `path` trỏ tới commit `id` của kho ở `url`, chưa mở.
+    pub fn link(&self, path: &str, url: &str, id: &str) {
+        for (key, value) in [("path", path), ("url", url)] {
+            self.git(&["config", "--file", ".gitmodules", &format!("submodule.{path}.{key}"), value]);
+        }
+        self.point(path, id);
+        // Có thư mục trống ở đó, như sau khi clone.
+        fs::create_dir_all(self.path.join(path)).unwrap();
+    }
+
+    /// Đổi commit mà kho này ghi cho submodule.
+    pub fn point(&self, path: &str, id: &str) {
+        self.git(&["add", ".gitmodules"]);
+        self.git(&["update-index", "--add", "--cacheinfo", &format!("160000,{id},{path}")]);
+        self.git(&["commit", "-q", "-m", &format!("{path} tới {id}")]);
     }
 
     /// Khác biệt của một file như khi bấm vào nó trong phần Thay đổi. File không còn trong danh sách thì trống.

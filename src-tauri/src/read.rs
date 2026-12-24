@@ -2,19 +2,23 @@
 
 use crate::{
     git::{Cmd, git},
-    patch,
+    lfs, ops, patch,
+    trust::stray,
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fs,
     path::{Component, Path, PathBuf},
+    thread,
 };
 
 const DIFF_BYTES: usize = 5 * 1024 * 1024;
 const DIFF_LINES: usize = 5000;
 const LINE_CHARS: usize = 2000;
+const IMAGE_BYTES: usize = 20 * 1024 * 1024;
 /// Cấu hình diff riêng của người dùng (bỏ tiền tố, đổi số dòng ngữ cảnh…) sẽ làm `git apply` không đọc được.
-const DIFF: [&str; 7] =
+pub const DIFF: [&str; 7] =
     ["--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -72,6 +76,17 @@ pub struct Branch {
     pub id: String,
     pub remote: bool,
     pub current: bool,
+    /// Nơi nhánh này lấy về và nơi nó gửi lên: tên remote và tên nhánh ở đó. Chưa gắn với remote nào thì rỗng.
+    pub upstream: Option<(String, String)>,
+    pub target: Option<(String, String)>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Remote {
+    pub name: String,
+    /// Địa chỉ lấy về, và mọi địa chỉ gửi lên. Mật khẩu hay token trong địa chỉ thì đã bỏ đi.
+    pub url: String,
+    pub push: Vec<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -105,6 +120,20 @@ pub struct DiffText {
     pub hunks: Vec<String>,
 }
 
+/// Một dòng của tệp và commit đã viết ra nó. Dòng chưa commit thì `id` toàn số 0.
+#[derive(Serialize, Debug)]
+pub struct BlameLine {
+    pub id: String,
+    pub author: String,
+    pub text: String,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Blame {
+    pub lines: Vec<BlameLine>,
+    pub cut: bool,
+}
+
 #[derive(Serialize, Debug)]
 pub struct LastCommit {
     pub message: String,
@@ -120,8 +149,14 @@ pub fn check_id(id: &str) -> Result<(), String> {
     if id.len() >= 4 && id.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { Err("BAD_ID".into()) }
 }
 
+/// Tên tệp trong commit do người khác đặt. Gặp đường dẫn sang máy khác thì Git hỏi tới máy đó, và Windows gửi kèm thông tin
+/// đăng nhập.
+fn check_name(path: &str) -> Result<(), String> {
+    if stray(path) { Err(format!("BAD_NAME\t{path}")) } else { Ok(()) }
+}
+
 /// Nơi Git ghi việc đang dở. Ở worktree phụ và submodule thì .git là một file ghi đường dẫn tới nơi đó.
-fn git_dir(repo: &Path) -> PathBuf {
+pub fn git_dir(repo: &Path) -> PathBuf {
     let dot = repo.join(".git");
     fs::read_to_string(&dot).map_or(dot, |link| repo.join(link.trim().trim_start_matches("gitdir: ")))
 }
@@ -316,13 +351,78 @@ pub fn identity(repo: &Path) -> String {
 }
 
 pub fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
-    let out = read(repo).args(["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)", "refs/heads", "refs/remotes"]).ok()?;
+    let format = "--format=%(HEAD)%(objectname)%00%(refname)%00%(push:remotename)%00%(push:remoteref)";
+    // Nhánh gắn thẳng với một địa chỉ (`gh pr checkout`) thì Git để trống %(upstream), nên phải đọc từ cài đặt.
+    let (out, config) = thread::scope(|s| {
+        let keys = r"^branch\..*\.(remote|merge)$";
+        let config = s.spawn(move || read(repo).args(["config", "-z", "--get-regexp", keys]).run());
+        let out = read(repo).args(["for-each-ref", format, "refs/heads", "refs/remotes"]).ok();
+        (out, config.join().unwrap())
+    });
+    let (out, config) = (out?, config?.stdout);
+    let config = String::from_utf8_lossy(&config);
+    let config: HashMap<_, _> = config.split('\0').filter_map(|entry| entry.split_once('\n')).collect();
+    // "." là theo dõi một nhánh khác ngay trên máy. Nhánh cũng có thể gắn với thứ không phải nhánh, như refs/pull/1/head.
+    let place = |remote: &str, name: &str| {
+        let on_remote = !remote.is_empty() && remote != "." && !name.is_empty();
+        on_remote.then(|| (remote.to_string(), name.strip_prefix("refs/heads/").unwrap_or(name).to_string()))
+    };
     let branch = |line: &str| {
-        let (id, name) = line[1..].split_once(' ')?;
-        let l = label(name)?;
-        Some(Branch { remote: l.kind == "remote", name: l.name, id: id.into(), current: line.starts_with('*') })
+        let [id, full, remote, to] = line.get(1..)?.split('\0').collect::<Vec<_>>()[..] else { return None };
+        let l = label(full)?;
+        let set = |key: &str| config.get(&*format!("branch.{}.{key}", l.name)).filter(|_| l.kind == "branch").map_or("", |v| v);
+        let (from, upstream) = (set("remote"), set("merge"));
+        // Gửi lên một remote khác với nơi lấy về (remote.pushDefault) thì giữ tên nhánh trên máy.
+        let to = [to, if remote == from { upstream } else { "" }, full].into_iter().find(|name| !name.is_empty())?;
+        Some(Branch {
+            remote: l.kind == "remote",
+            id: id.into(),
+            current: line.starts_with('*'),
+            upstream: place(from, upstream),
+            target: place(remote, to),
+            name: l.name,
+        })
     };
     Ok(out.lines().filter_map(branch).collect())
+}
+
+pub fn remotes(repo: &Path) -> Result<Vec<Remote>, String> {
+    let out = read(repo).args(["remote", "-v"]).ok()?;
+    let mut list: Vec<Remote> = Vec::new();
+    for (name, rest) in out.lines().filter_map(|line| line.split_once('\t')) {
+        let Some((url, way)) = rest.rsplit_once(" (") else { continue };
+        let url = ops::without_secret(url);
+        match list.last_mut() {
+            Some(last) if last.name == name && way.starts_with("push") => last.push.push(url),
+            _ => list.push(Remote { name: name.into(), url, push: vec![] }),
+        }
+    }
+    Ok(list)
+}
+
+/// Cài đặt của Git, `None` khi chưa đặt. Viết bật hay tắt kiểu nào cũng thành "true", "false"; chữ khác thì giữ nguyên.
+pub fn setting(repo: &Path, key: &str) -> Result<Option<String>, String> {
+    let out = read(repo).args(["config", "--type=bool-or-str", "--get", key]).run()?;
+    match out.code {
+        0 => Ok(Some(String::from_utf8_lossy(&out.stdout).trim_end().into())),
+        1 => Ok(None),
+        _ => Err(out.stderr),
+    }
+}
+
+/// Cách rebase người dùng cài sẵn cho lúc lấy về, có thể là một kiểu riêng như "merges": của nhánh này, không có thì chung.
+pub fn rebase_setting(repo: &Path, branch: &str) -> Result<Option<String>, String> {
+    setting(repo, &format!("branch.{branch}.rebase"))?.map_or_else(|| setting(repo, "pull.rebase"), |kind| Ok(Some(kind)))
+}
+
+pub fn rebases(repo: &Path, branch: &str) -> Result<bool, String> {
+    Ok(rebase_setting(repo, branch)?.is_some_and(|kind| kind != "false"))
+}
+
+/// Số commit không nhánh hay thẻ nào giữ: đang tách khỏi nhánh mà chuyển đi thì không còn thấy chúng.
+pub fn orphans(repo: &Path) -> Result<usize, String> {
+    let out = read(repo).args(["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--tags"]).ok()?;
+    out.trim().parse().map_err(|_| out)
 }
 
 /// Mới nhất trước. Tag có chú thích thì lấy commit mà nó trỏ tới.
@@ -403,8 +503,9 @@ fn clip(cmd: Cmd, by_hunk: bool) -> Result<DiffText, String> {
         text.push_str(&line[..end.unwrap_or(line.len())]);
         text.push('\n');
     }
-    let hunks = if by_hunk && !out.cut {
-        patch::split(&out.stdout).hunks.iter().take(whole).map(|h| patch::id(h)).collect()
+    let parts = patch::split(&out.stdout).hunks;
+    let hunks = if by_hunk && !out.cut && !parts.first().is_some_and(|h| lfs::swapped(h)) {
+        parts.iter().take(whole).map(|h| patch::id(h)).collect()
     } else {
         Vec::new()
     };
@@ -436,8 +537,89 @@ pub fn diff_file(repo: &Path, file: &FileChange, staged: bool) -> Result<DiffTex
 
 pub fn diff_commit(repo: &Path, file: &CommitFile) -> Result<DiffText, String> {
     check_id(&file.id)?;
+    [Some(&file.path), file.orig.as_ref()].into_iter().flatten().try_for_each(|path| check_name(path))?;
     let cmd = read(repo).args(["--literal-pathspecs", "diff-tree", "-p", "-M"]).args(ONE_COMMIT).args(DIFF);
     clip(cmd.args([&file.id, "--"]).args(&file.orig).args([&file.path]), false)
+}
+
+/// Nội dung tệp ở `place`: một commit, hoặc một ngăn của index. Ở đó không có tệp này thì rỗng.
+fn blob(repo: &Path, place: &str, path: &str) -> Result<Vec<u8>, String> {
+    check_name(path)?;
+    let out = read(repo).args(["cat-file", "blob", &format!("{place}:{path}")]).limit(IMAGE_BYTES).run()?;
+    if out.cut {
+        return Err("BIG_IMAGE".into());
+    }
+    if out.code != 0 {
+        return Ok(Vec::new());
+    }
+    lfs::stored(repo, &out.stdout).map_or(Ok(out.stdout), |file| image(&file))
+}
+
+fn image(file: &Path) -> Result<Vec<u8>, String> {
+    let size = fs::metadata(file).map_err(|e| e.to_string())?.len();
+    if size > IMAGE_BYTES as u64 { Err("BIG_IMAGE".into()) } else { fs::read(file).map_err(|e| e.to_string()) }
+}
+
+/// Bản cũ hoặc bản mới của một tệp đang thay đổi, để hiện ảnh. Tệp xung đột thì `old` là bên này, không thì là bên kia.
+pub fn image_file(repo: &Path, file: &FileChange, staged: bool, old: bool) -> Result<Vec<u8>, String> {
+    let FileChange { path, orig, .. } = file;
+    if file.conflict {
+        return blob(repo, if old { ":2" } else { ":3" }, path);
+    }
+    if staged && old {
+        return blob(repo, "HEAD", orig.as_ref().unwrap_or(path));
+    }
+    if staged || old {
+        return blob(repo, ":0", path);
+    }
+    if file.worktree == 'D' {
+        return Ok(Vec::new());
+    }
+    image(&ops::file(repo, path)?)
+}
+
+pub fn image_commit(repo: &Path, file: &CommitFile, old: bool) -> Result<Vec<u8>, String> {
+    check_id(&file.id)?;
+    if old {
+        blob(repo, &format!("{}^", file.id), file.orig.as_ref().unwrap_or(&file.path))
+    } else {
+        blob(repo, &file.id, &file.path)
+    }
+}
+
+/// Ai viết từng dòng của tệp trên đĩa, hoặc của tệp ở commit `id`.
+pub fn blame(repo: &Path, path: &str, id: Option<&str>) -> Result<Blame, String> {
+    match id {
+        Some(id) => check_id(id).and(check_name(path))?,
+        None => ops::file(repo, path).map(drop)?,
+    }
+    let cmd = read(repo).args(["blame", "--porcelain", "--no-textconv", "--encoding=UTF-8"]).args(id);
+    let out = cmd.args(["--", path]).limit(DIFF_BYTES).run()?;
+    if !out.cut && out.code != 0 {
+        return Err(out.stderr);
+    }
+    let mut blame = Blame { lines: Vec::new(), cut: out.cut };
+    let mut authors = HashMap::new();
+    // Mỗi dòng của tệp có một dòng ghi mã commit, vài dòng nói về commit đó nếu nó mới gặp lần đầu, rồi tới nội dung sau dấu tab.
+    let mut id = "";
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if id.is_empty() {
+            id = line.split(' ').next().unwrap_or_default();
+        } else if let Some(text) = line.strip_prefix('\t') {
+            let end = text.char_indices().nth(LINE_CHARS).map(|(at, _)| at);
+            blame.cut |= end.is_some();
+            let author = authors.get(id).copied().unwrap_or_default();
+            blame.lines.push(BlameLine {
+                id: id.into(),
+                author: String::from(author),
+                text: text[..end.unwrap_or(text.len())].into(),
+            });
+            id = "";
+        } else if let Some(author) = line.strip_prefix("author ") {
+            authors.insert(id, author);
+        }
+    }
+    Ok(blame)
 }
 
 pub fn last_commit(repo: &Path) -> Result<LastCommit, String> {

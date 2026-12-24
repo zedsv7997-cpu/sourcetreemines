@@ -6,20 +6,32 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { actions } from './actions'
-import { api, type LogView, PAGE, type Account, type Branch, type Commit, type Stash, type Status, type Tag } from './api'
+import { api, type LogView, PAGE, type Account, type Branch, type Commit, type Flow, type FlowKind, type Remote, type Stash, type Status, type Submodule, type Tag } from './api'
+import { BlameDialog } from './Blame'
 import { Changes, type Draft } from './Changes'
-import { AccountDialog, BranchDialog, CloneDialog, ConfirmDialog, GuideDialog, ResetDialog, SignInDialog, StashDialog, TagDialog, type Confirm } from './Dialogs'
+import {
+  AccountDialog, BranchDialog, CloneDialog, ConfirmDialog, FetchDialog, GuideDialog, IgnoreDialog, PullDialog, PushDialog, RemoteDialog, ResetDialog, SignInDialog, StashDialog, TagDialog,
+  type Confirm,
+} from './Dialogs'
 import { branchColors, line, lineName } from './graph'
+import { FlowFinishDialog, FlowInitDialog, FlowNextDialog, flowOf, FlowStartDialog } from './Flow'
 import { History, StashView } from './History'
+import { LfsDialog } from './Lfs'
+import { ApplyPatchDialog, CreatePatchDialog } from './Patch'
 import { RearrangeDialog } from './Rearrange'
 import { Sidebar } from './Sidebar'
+import { AddSubmoduleDialog, SourceUrlDialog } from './Submodules'
 import { known, lang, LANGS, speak, t, type Job, type Lang } from './text'
 import { Start } from './Start'
 import { TitleBar, type Theme, type View } from './TitleBar'
-import { editMenu, ErrorBody, folder, menuAt, plain, PointerMenu, rawError, Split, TextMenu, type MenuItem, type MenuState } from './ui'
+import { editMenu, ErrorBody, folder, menuAt, plain, PointerMenu, rawError, Split, TextMenu, useKeys, type MenuItem, type MenuState } from './ui'
 
 export interface Data {
-  repo: string; status: Status; branches: Branch[]; tags: Tag[]; stashes: Stash[]; commits: Commit[]; account: Account; identity: string
+  repo: string; status: Status; branches: Branch[]; remotes: Remote[]; tags: Tag[]; stashes: Stash[]; submodules: Submodule[]; commits: Commit[]; account: Account; identity: string
+  /** Kho đã bật Git LFS. */
+  lfs: boolean
+  /** Chưa bật Git-flow thì `null`. */
+  flow: Flow | null
   /** Có thể còn commit cũ chưa tải. */
   more: boolean
 }
@@ -29,12 +41,31 @@ export type Ask =
   /** Bắt buộc đăng nhập. `gitlab`: repo đang mở cần đúng tài khoản GitLab. */
   | { kind: 'signIn'; gitlab?: boolean; then?: () => void }
   | { kind: 'clone' }
+  /** `old`: sửa remote này. `then`: việc đang chờ có remote. */
+  | { kind: 'remote'; old?: Remote; then?: () => void }
+  /** `from`: gửi nhánh này thay cho nhánh đang đứng. */
+  | { kind: 'push'; from?: string; remote?: string }
+  /** `rebase`: người dùng đã cài sẵn như vậy. */
+  | { kind: 'pull'; remote?: string; rebase: boolean }
+  | { kind: 'fetch' }
   | { kind: 'branch'; start: string; from: string }
+  | { kind: 'rename'; branch: Branch }
   | { kind: 'tag'; id: string; from: string }
   | { kind: 'reset'; commit: Commit; branch: string }
   /** `unpushed`: số commit trên cùng chưa có trên remote. */
   | { kind: 'rearrange'; branch: string; commits: Commit[]; unpushed: number }
   | { kind: 'stash' }
+  | { kind: 'ignore'; paths: string[] }
+  /** `id` rỗng: tệp trên đĩa. */
+  | { kind: 'blame'; path: string; id: string | null }
+  /** `commit`: chọn sẵn bản ghi này. */
+  | { kind: 'createPatch'; commit?: Commit }
+  | { kind: 'applyPatch' }
+  | { kind: 'addSubmodule' }
+  | { kind: 'lfs' }
+  | { kind: 'flowInit' | 'flowNext' }
+  | { kind: 'flowStart' | 'flowFinish'; type: FlowKind }
+  | { kind: 'sourceUrl'; submodule: Submodule }
   | { kind: 'guide' }
   | { kind: 'confirm'; confirm: Confirm }
 
@@ -108,25 +139,35 @@ export function App() {
   const loadId = useRef(0)
   const pages = useRef(1)
   const viewRef = useRef(ALL)
+  /** Lúc tệp đổi gần nhất, lúc bắt đầu lần tải gần nhất, và lần tải đó đã xong chưa. */
+  const changedAt = useRef(0)
+  const loadedAt = useRef(0)
+  const loading = useRef(false)
 
   const fail = useCallback((e: unknown, title = t.gitError) => {
     const text = rawError(e)
     if (text === 'CANCELLED') return
     if (text === 'GIT_NOT_FOUND') return setNoGit(true)
-    setError({ title, text })
+    // Có khi phần chính đã xong rồi mới dừng.
+    setError({ title: text === 'UNTRUSTED' ? t.halted : title, text })
   }, [])
+
+  /** Tệp đổi sau lần tải gần nhất thì tải lại. Đang tải hay đang làm việc khác thì xong việc đó mới xét, nên tệp đổi liên tục vẫn có lần tải xong. */
+  const catchUp = () => { if (changedAt.current > loadedAt.current && !loading.current && !busyRef.current && !document.hidden) refresh() }
 
   /** Lần tải sau luôn thắng lần trước, và chỉ nhận dữ liệu của repo đang mở. */
   const refresh = useCallback(async (): Promise<Data | null> => {
     const repo = repoRef.current
     if (!repo) return null
     const id = ++loadId.current, count = pages.current * PAGE
+    loadedAt.current = Date.now()
+    loading.current = true
     try {
-      const [status, branches, tags, stashes, account, identity, commits] = await Promise.all([
-        api.status(repo), api.branches(repo), api.tags(repo), api.stashes(repo), api.account(repo), api.identity(repo), api.log(repo, count, viewRef.current),
+      const [status, branches, remotes, tags, stashes, submodules, lfs, flow, account, identity, commits] = await Promise.all([
+        api.status(repo), api.branches(repo), api.remotes(repo), api.tags(repo), api.stashes(repo), api.submodules(repo), api.lfsReady(repo), api.flow(repo), api.account(repo), api.identity(repo), api.log(repo, count, viewRef.current),
       ])
       if (id !== loadId.current) return null
-      const data = { repo, status, branches, tags, stashes, account, identity, commits, more: commits.length === count }
+      const data = { repo, status, branches, remotes, tags, stashes, submodules, lfs, flow, account, identity, commits, more: commits.length === count }
       speak(lang, account.github)
       setData(data)
       setRisks([])
@@ -141,6 +182,11 @@ export function App() {
         setRisks(risks)
       }
       return null
+    } finally {
+      if (id === loadId.current) {
+        loading.current = false
+        catchUp()
+      }
     }
   }, [fail])
 
@@ -180,13 +226,19 @@ export function App() {
 
   useEffect(() => {
     const again = () => { if (!busyRef.current) refresh() }
-    const key = (e: KeyboardEvent) => { if (e.key === 'F5') again() }
     addEventListener('focus', again)
-    addEventListener('keydown', key)
-    return () => { removeEventListener('focus', again); removeEventListener('keydown', key) }
+    document.addEventListener('visibilitychange', catchUp)
+    return () => { removeEventListener('focus', again); document.removeEventListener('visibilitychange', catchUp) }
   }, [refresh])
 
   const loaded = data?.repo === repo ? data : null
+  const watched = loaded?.repo
+  useEffect(() => {
+    if (!watched) return
+    // Có ổ mạng không báo được, khi đó vẫn còn F5 và lúc quay lại cửa sổ.
+    api.watch(watched, at => { changedAt.current = at; catchUp() }).catch(() => {})
+    return () => { api.unwatch(watched).catch(() => {}) }
+  }, [watched])
   const branch = loaded?.status.branch ?? loaded?.status.rebasing
   const colors = useMemo(() => branchColors((loaded?.branches ?? []).map(b => lineName(b.name, b.remote))), [loaded?.branches])
   const here = line(colors.get(branch ?? '') ?? 0)
@@ -199,9 +251,11 @@ export function App() {
     setError(null)
     setDialog(null)
     let note: string | number | undefined
+    // Submodule đang mở đi theo kho này, commit mới của nó có khi phải tải về.
+    const stoppable = network || loaded?.submodules.some(s => s.open)
     // Việc nhanh thì không báo "Đang…", để khỏi nhấp nháy.
     const timer = setTimeout(() => {
-      note = toast.loading(job.doing, network ? { action: { label: t.stop, onClick: () => api.cancel() } } : undefined)
+      note = toast.loading(job.doing, stoppable ? { action: { label: t.stop, onClick: () => api.cancel() } } : undefined)
     }, network ? 0 : 400)
     let error: unknown
     try { await action() } catch (e) { error = rawError(e) }
@@ -210,6 +264,7 @@ export function App() {
     toast.dismiss(note)
     busyRef.current = false
     setBusy(false)
+    catchUp()
     if (error === undefined) {
       if (!quiet) toast.success(data && done ? done(data) : job.done)
       return true
@@ -218,7 +273,7 @@ export function App() {
     // để thêm thì thanh đó nói rõ hơn câu của Git.
     const stopped = data?.status.state
     if (stopped) setView('changes')
-    if (!stopped || !/CONFLICT|is now empty/.test(String(error))) fail(error, job.failed)
+    if (!stopped || !/CONFLICT|is now empty/.test(String(error))) fail(error, String(error).startsWith('SUB_LEFT') ? job.done : job.failed)
     return false
   }
   const run: Run = (...args) => work(false, ...args)
@@ -238,7 +293,7 @@ export function App() {
     return false
   }
 
-  const act = loaded && actions(loaded, run, online, setDialog, fail)
+  const act = loaded && actions(loaded, run, online, setDialog, fail, path => { enter(path) })
   const openMenu = (e: MouseEvent, items: MenuItem[]) => { const m = menuAt(e, items); if (!busyRef.current) setMenu(m) }
 
   const changeLog = (v: LogView) => {
@@ -335,17 +390,13 @@ export function App() {
     setBlank(false)
     if (!repo) toTab(tabs.at(-1))
   }
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'w') return
-      e.preventDefault()
-      if (dialog || e.repeat) return
-      if (repo) closeTab(repo)
-      else closeNewTab()
-    }
-    addEventListener('keydown', key)
-    return () => removeEventListener('keydown', key)
-  })
+  /** Các tab đang hiện, `null` là New tab. */
+  const shownTabs: (string | null)[] = [...tabs, ...(blank || !repo ? [null] : [])]
+  const step = (by: number) => {
+    const to = shownTabs.at((shownTabs.indexOf(repo) + by) % shownTabs.length)
+    if (to) toTab(to)
+    else newTab()
+  }
 
   const remove = async (path: string) => {
     try {
@@ -377,6 +428,12 @@ export function App() {
 
   const close = () => setDialog(null)
   const clone = () => signedIn(() => setDialog({ kind: 'clone' }))
+  const cloned = async (path: string, inside: boolean) => {
+    close()
+    await enter(path)
+    const repo = repoRef.current
+    if (inside && repo && (await api.submodules(repo).catch(() => [])).length) await work(true, t.jobs.updateSubmodule(null), () => api.updateSubmodule(repo, null))
+  }
   const chooseAccount = () => setDialog(loaded?.account.gitlab ? { kind: 'signIn', gitlab: true } : { kind: 'account' })
   const status = loaded?.status
   const stash = view === 'stash' ? loaded?.stashes.find(s => s.id === stashId) : undefined
@@ -398,16 +455,16 @@ export function App() {
     ...remoteBranches.map(b => ({ label: b.name, run: () => { run(t.jobs.merge(b.name, status.branch!), () => api.merge(repo!, b.name)) } })),
   ] : []
   const removeItem = (path: string): MenuItem => ({ label: t.removeRepo(folder(path)), run: () => { remove(path) } })
-  const addItems: MenuItem[] = [{ label: t.addRepo, run: add }, { label: t.cloneRepo, run: clone }, { label: t.createRepo, run: create }]
+  const addItems: MenuItem[] = [{ label: t.addRepo, keys: 'Ctrl+O', run: add }, { label: t.cloneRepo, keys: 'Ctrl+N', run: clone }, { label: t.createRepo, run: create }]
   const addMenu: MenuItem[] = [
     ...repos.filter(r => closed.includes(r)).map(r => ({ label: folder(r), run: () => { enter(r, true) }, onMenu: (e: MouseEvent) => openMenu(e, [removeItem(r)]) })),
     ...(closed.length ? ['-' as const] : []),
     ...addItems,
   ]
 
-  const pull = () => { online(t.jobs.pull, () => api.pull(repo!)) }
-  const push = () => { act?.push() }
-  const fetch = () => { online(t.jobs.fetch, () => api.fetch(repo!), { done: d => t.fetched(d.status.behind) }) }
+  const pull = () => { act?.pull() }
+  const push = () => act?.push()
+  const fetch = () => act?.fetch()
   const pushStash = () => setDialog({ kind: 'stash' })
   const unstaged = status?.files.filter(f => !f.conflict && f.worktree !== ' ') ?? []
   const loose = unstaged.filter(f => !f.nested)
@@ -416,59 +473,67 @@ export function App() {
   const openTerminal = (path = repo!) => { api.openTerminal(path).catch(fail) }
   const openRemote = (path = repo!) => { api.openRemote(path).catch(fail) }
   const toCommit = () => { setView('changes'); setFocusCommit(n => n + 1) }
-  const stage = (p: string[]) => run(t.jobs.stage, () => api.stage(repo!, p), { quiet: true })
-  const unstage = (p: string[]) => run(t.jobs.unstage, () => api.unstage(repo!, p), { quiet: true })
   const guide = () => setDialog({ kind: 'guide' })
-  const closeItem = (path: string): MenuItem => ({ label: t.closeTab(folder(path)), run: () => closeTab(path) })
+  const closeItem = (path: string): MenuItem => ({ label: t.closeTab(folder(path)), keys: path === repo ? 'Ctrl+W' : undefined, run: () => closeTab(path) })
   const off = !status, empty = !status?.oid
   const settingsMenu: MenuItem[] = [{ label: t.theme, items: themeMenu }, { label: t.language, items: langMenu }]
   const staged = status?.files.filter(f => !f.conflict && f.index !== ' ') ?? []
   const menus: [string, MenuItem[]][] = [
     [t.menuFile, [
-      { label: t.newTab, run: newTab }, '-', ...addItems,
-      ...(repo ? ['-' as const, closeItem(repo), removeItem(repo)] : []),
-      '-', { label: t.exit, run: () => { getCurrentWindow().close() } },
+      { label: t.newTab, keys: 'Ctrl+T', run: newTab }, '-', ...addItems, '-',
+      ...(repo ? [closeItem(repo), removeItem(repo)] : [{ label: t.closeTab(t.newTab), keys: 'Ctrl+W', disabled: !tabs.length, run: closeNewTab }]),
+      '-', { label: t.exit, keys: 'Alt+F4', run: () => { getCurrentWindow().close() } },
     ]],
     [t.menuEdit, editMenu()],
     [t.menuView, [
-      { label: t.changes, disabled: off, run: () => setView('changes') }, { label: t.history, disabled: off, run: () => setView('history') }, { label: t.search, disabled: off, run: () => setView('search') },
-      '-', { label: t.refresh, disabled: !repo, run: () => { refresh() } },
+      { label: t.changes, keys: 'Ctrl+1', disabled: off, run: () => setView('changes') }, { label: t.history, keys: 'Ctrl+2', disabled: off, run: () => setView('history') },
+      { label: t.search, keys: 'Ctrl+3', disabled: off, run: () => setView('search') },
+      '-', { label: t.nextTab, keys: 'Ctrl+Tab', disabled: shownTabs.length < 2, run: () => step(1) }, { label: t.prevTab, keys: 'Shift+Ctrl+Tab', disabled: shownTabs.length < 2, run: () => step(-1) },
+      '-', { label: t.refresh, keys: 'F5', disabled: !repo, run: () => { refresh() } },
     ]],
     [t.menuRepo, [
-      { label: t.pull, disabled: off, run: pull }, { label: t.push, disabled: off, run: push }, ...(act?.forcePush ? [{ label: t.forcePush, danger: true, run: act.forcePush }] : []), { label: t.fetch, disabled: off, run: fetch },
-      '-', { label: `${t.branchRun}…`, disabled: empty, run: newBranch }, { label: `${t.tagRun}…`, disabled: empty, run: newTag },
-      ...(mergeMenu.length ? [{ label: t.mergeBtn, items: mergeMenu }] : []),
-      '-', { label: `${t.stash}…`, disabled: empty || !status?.files.length, run: pushStash },
+      { label: `${t.pull}…`, keys: 'Shift+Ctrl+L', disabled: off, run: pull }, { label: `${t.push}…`, keys: 'Shift+Ctrl+P', disabled: empty, run: push },
+      ...(act?.forcePush ? [{ label: t.forcePush, danger: true, run: act.forcePush }] : []), { label: `${t.fetch}…`, keys: 'Shift+Ctrl+F', disabled: off, run: fetch },
+      '-', { label: `${t.branchRun}…`, keys: 'Shift+Ctrl+B', disabled: empty, run: newBranch }, { label: `${t.tagRun}…`, keys: 'Shift+Ctrl+T', disabled: empty, run: newTag },
+      ...(mergeMenu.length ? [{ label: t.mergeBtn, keys: 'Shift+Ctrl+M', items: mergeMenu }] : []),
+      '-', { label: `${t.stash}…`, keys: 'Shift+Ctrl+S', disabled: empty || !status?.files.length, run: pushStash },
+      '-', { label: t.addRemote, disabled: off, run: () => setDialog({ kind: 'remote' }) }, { label: t.addSubmodule, disabled: off, run: () => setDialog({ kind: 'addSubmodule' }) },
+      ...(act ? ['-' as const, { label: t.lfs, items: act.lfsMenu }, { label: t.flow, items: act.flowMenu }] : []),
     ]],
     [t.menuActions, [
-      { label: t.commitNav, disabled: off, run: toCommit }, '-',
-      { label: t.stageAll, disabled: !unstaged.length, run: () => stage(unstaged.map(f => f.path)) }, { label: t.unstageAll, disabled: !staged.length, run: () => unstage(staged.map(f => f.path)) },
-      { label: t.discard, disabled: !loose.length, run: discard },
-      '-', { label: t.openRemote, disabled: off, run: () => openRemote() }, { label: t.openTerminal, disabled: off, run: () => openTerminal() }, { label: t.openFolder, disabled: off, run: openFolder },
+      { label: t.commitNav, keys: 'Shift+Ctrl+C', disabled: off, run: toCommit }, '-',
+      { label: t.stageAll, disabled: !unstaged.length, run: () => { act?.stage(unstaged.map(f => f.path)) } }, { label: t.unstageAll, disabled: !staged.length, run: () => { act?.unstage(staged.map(f => f.path)) } },
+      { label: t.discard, keys: 'Shift+Ctrl+R', disabled: !loose.length, run: discard },
+      '-', { label: t.createPatch, disabled: off || (empty && !status?.files.length), run: () => setDialog({ kind: 'createPatch' }) }, { label: t.applyPatch, disabled: off, run: () => setDialog({ kind: 'applyPatch' }) },
+      '-', { label: t.openRemote, disabled: off, run: () => openRemote() }, { label: t.openTerminal, keys: 'Shift+Alt+T', disabled: off, run: () => openTerminal() }, { label: t.openFolder, disabled: off, run: openFolder },
     ]],
     [t.menuTools, [...settingsMenu, ...(loaded?.account.needed ? ['-' as const, { label: t.account, run: chooseAccount }] : [])]],
     [t.menuHelp, [{ label: t.guideBtn, run: guide }]],
   ]
+  // Mục Merge chỉ mở ra danh sách nhánh, phím của nó do nút Merge trên thanh công cụ lo.
+  useKeys([...menus.flatMap(([, items]) => items.filter(i => i !== '-' && !i.items)), ...(act?.flowMenu ?? [])])
 
   const changes = (bare: boolean) => loaded && act && status && repo && (
     <Changes key={repo} repo={repo} status={status} draft={draft} focusCommit={focusCommit} identity={loaded.identity} recent={loaded.commits.slice(0, 10)} bare={bare}
-      onDraft={setDraft} onAmend={setAmend} onStage={stage} onUnstage={unstage} onMenu={openMenu}
-      onDiscard={act.discard} onHunk={act.hunk} onStep={act.resume} onCommit={commit} onEdit={p => api.editConflict(repo, p).catch(fail)} />
+      onDraft={setDraft} onAmend={setAmend} onStage={act.stage} onUnstage={act.unstage} onMenu={openMenu} menuOf={act.fileMenu}
+      onHunk={act.hunk} onStep={act.resume} onCommit={commit} onEdit={p => api.openFile(repo, p).catch(fail)} />
   )
   const page = loaded && act && status && repo && (
     <Split id="main" fixed={0} size={212} min={170}>
       <Sidebar status={status} view={activeView} onView={setView} account={loaded.account}
-        branches={loaded.branches} tags={loaded.tags} stashes={loaded.stashes} stash={stash?.id ?? null}
+        branches={loaded.branches} remotes={loaded.remotes} tags={loaded.tags} stashes={loaded.stashes} submodules={loaded.submodules} stash={stash?.id ?? null}
         onGoto={goto} onCheckout={act.checkout} onAccount={chooseAccount}
-        onStash={s => { setView('stash'); setStashId(s.id) }}
+        onStash={s => { setView('stash'); setStashId(s.id) }} onSubmodule={act.openSubmodule}
+        onRemotesMenu={e => openMenu(e, [{ label: t.newRemote, run: () => setDialog({ kind: 'remote' }) }])} onRemoteMenu={(e, r) => openMenu(e, act.remoteMenu(r))}
         onBranchMenu={(e, b) => openMenu(e, act.branchMenu(b))} onTagMenu={(e, t) => openMenu(e, act.tagMenu(t))}
-        onStashMenu={(e, s) => openMenu(e, act.stashMenu(s))} />
+        onStashMenu={(e, s) => openMenu(e, act.stashMenu(s))}
+        onSubmodulesMenu={e => openMenu(e, [{ label: t.newSubmodule, run: () => setDialog({ kind: 'addSubmodule' }) }])} onSubmoduleMenu={(e, s) => openMenu(e, act.submoduleMenu(s))} />
       <div className="h-full bg-background">
         <Guard key={`${repo} ${view}`}>
           {view === 'history' || view === 'search'
             ? <History repo={repo} commits={loaded.commits} more={loaded.more} names={colors} selected={commitId} jump={jump} view={logView} searching={view === 'search'}
                 work={status.files.length ? { oid: status.oid, pane: changes(true) } : null} onView={changeLog} onSelect={setCommitId} onGoto={goto}
-                onMenu={(e, c) => openMenu(e, act.commitMenu(c))} onMore={() => { pages.current++; refresh() }} />
+                onMenu={(e, c) => openMenu(e, act.commitMenu(c))} fileMenu={act.commitFileMenu} onFileMenu={openMenu} onMore={() => { pages.current++; refresh() }} />
             : stash ? <StashView key={stash.id} repo={repo} stash={stash} onOp={act.stashOp} />
             : changes(false)}
         </Guard>
@@ -482,7 +547,7 @@ export function App() {
       <TitleBar repos={tabs} repo={repo} blank={blank} menus={menus} addMenu={addMenu} mergeMenu={mergeMenu} settingsMenu={settingsMenu} busy={busy} status={status ?? null}
         onSelectRepo={r => openRepo(r, true)} onCloseTab={closeTab} onTabMenu={(e, r) => openMenu(e, [closeItem(r), removeItem(r)])} onNewTab={newTab} onCloseNewTab={closeNewTab}
         onAdd={add} onClone={clone} onCreate={create} onCommit={toCommit}
-        onPull={pull} onPush={push} onFetch={fetch} onStash={pushStash} onDiscard={discard} onNewBranch={newBranch} onNewTag={newTag}
+        onPull={pull} onPush={push} onFetch={fetch} onStash={pushStash} onDiscard={discard} onNewBranch={newBranch} onNewTag={newTag} onFlow={() => setDialog({ kind: loaded?.flow ? 'flowNext' : 'flowInit' })}
         onOpenFolder={openFolder} onOpenTerminal={() => openTerminal()} onOpenRemote={() => openRemote()} />
 
       {error && (
@@ -527,9 +592,43 @@ export function App() {
           onDone={() => { close(); setError(null); refresh(); dialog.then?.() }} />
       )}
       {dialog?.kind === 'guide' && <GuideDialog onClose={close} />}
-      {dialog?.kind === 'clone' && <CloneDialog onClose={close} onDone={path => { close(); enter(path) }} />}
+      {dialog?.kind === 'clone' && <CloneDialog onClose={close} onDone={cloned} />}
+      {dialog?.kind === 'remote' && loaded && (
+        <RemoteDialog repo={loaded.repo} old={dialog.old} none={!loaded.remotes.length} onClose={close}
+          onDone={async () => { close(); await refresh(); dialog.then?.() }} />
+      )}
+      {dialog?.kind === 'addSubmodule' && loaded && (
+        <AddSubmoduleDialog repo={loaded.repo} onClose={close} onDone={path => { close(); toast.success(t.jobs.addSubmodule(path).done); refresh() }} />
+      )}
+      {dialog?.kind === 'lfs' && loaded && <LfsDialog repo={loaded.repo} ready={loaded.lfs} onClose={() => { close(); refresh() }} />}
+      {dialog?.kind === 'flowInit' && loaded && (
+        <FlowInitDialog old={loaded.flow} branches={localBranches.map(b => b.name)} onClose={close} onRun={flow => run(t.jobs.initFlow, () => api.initFlow(loaded.repo, flow))} />
+      )}
+      {dialog?.kind === 'flowNext' && loaded?.flow && <FlowNextDialog flow={loaded.flow} here={loaded.status.branch} menu={act!.flowMenu} onStart={act!.startFlow} onFinish={act!.askFinish} onClose={close} />}
+      {dialog?.kind === 'flowStart' && loaded?.flow && <FlowStartDialog type={dialog.type} flow={loaded.flow} branches={localBranches} onClose={close} onRun={act!.createBranch} />}
+      {dialog?.kind === 'flowFinish' && loaded?.flow && (
+        <FlowFinishDialog type={dialog.type} flow={loaded.flow} remote={!!loaded.remotes.length} onClose={close} onRun={act!.finishFlow}
+          list={localBranches.map(b => flowOf(loaded.flow!, b.name)).filter(b => b?.type === dialog.type).map(b => b!.name)}
+          here={[flowOf(loaded.flow, loaded.status.branch ?? '')].find(b => b?.type === dialog.type)?.name} />
+      )}
+      {dialog?.kind === 'sourceUrl' && loaded && (
+        <SourceUrlDialog repo={loaded.repo} submodule={dialog.submodule} onClose={close} onDone={() => { close(); toast.success(t.sourceChanged(dialog.submodule.path)); refresh() }} />
+      )}
+      {dialog?.kind === 'push' && loaded && (
+        <PushDialog {...dialog} branches={loaded.branches} remotes={loaded.remotes} onClose={close}
+          onRun={(remote, list, tags) => online(t.jobs.push(list.length === 1 ? list[0].local : null), () => api.pushTo(loaded.repo, remote, list, tags))} />
+      )}
+      {dialog?.kind === 'pull' && loaded?.status.branch && (
+        <PullDialog {...dialog} here={loaded.status.branch} branches={loaded.branches} remotes={loaded.remotes} onClose={close}
+          onRun={how => online(t.jobs.pull, () => api.pull(loaded.repo, how))}
+          onRefresh={async remote => { if (await act!.fetchNow({ remote, prune: false, tags: false, force: false })) setDialog({ ...dialog, remote }) }} />
+      )}
+      {dialog?.kind === 'fetch' && loaded && <FetchDialog remotes={loaded.remotes} onClose={close} onRun={act!.fetchNow} />}
       {dialog?.kind === 'branch' && (
-        <BranchDialog from={dialog.from} onClose={close} onRun={n => run(t.jobs.createBranch(n), () => api.createBranch(repo!, n, dialog.start))} />
+        <BranchDialog from={dialog.from} onClose={close} onRun={n => act?.createBranch(n, dialog.start)} />
+      )}
+      {dialog?.kind === 'rename' && (
+        <BranchDialog old={dialog.branch} onClose={close} onRun={n => run(t.jobs.renameBranch(dialog.branch.name, n), () => api.renameBranch(repo!, dialog.branch.name, n))} />
       )}
       {dialog?.kind === 'tag' && (
         <TagDialog from={dialog.from} remote={!!loaded?.branches.some(b => b.remote)} onClose={close} onRun={async (n, message, push) => {
@@ -541,6 +640,12 @@ export function App() {
           onRun={m => run(t.jobs.reset(dialog.branch, dialog.commit.id.slice(0, 7)), () => api.reset(repo!, dialog.commit.id, m))} />
       )}
       {dialog?.kind === 'stash' && <StashDialog onClose={close} onRun={(m, u) => run(t.jobs.stash, () => api.stashPush(repo!, m, u))} />}
+      {dialog?.kind === 'ignore' && <IgnoreDialog paths={dialog.paths} onClose={close} onRun={what => run(t.jobs.ignore, () => api.ignore(repo!, what))} />}
+      {dialog?.kind === 'blame' && loaded && <BlameDialog repo={loaded.repo} path={dialog.path} id={dialog.id} onClose={close} onGoto={id => { close(); goto(id) }} />}
+      {dialog?.kind === 'createPatch' && loaded && (
+        <CreatePatchDialog repo={loaded.repo} files={loaded.status.files} commits={loaded.commits} commit={dialog.commit} onClose={close} onDone={() => { close(); toast.success(t.patchMade) }} />
+      )}
+      {dialog?.kind === 'applyPatch' && loaded && <ApplyPatchDialog repo={loaded.repo} onClose={close} onDone={() => { close(); toast.success(t.patchApplied); refresh() }} />}
       {dialog?.kind === 'rearrange' && (
         <RearrangeDialog {...dialog} onClose={close} onRun={todo => run(t.jobs.rearrange(dialog.branch), () => api.rearrange(repo!, todo))} />
       )}

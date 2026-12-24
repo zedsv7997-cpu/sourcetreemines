@@ -31,6 +31,8 @@ test('cột số dòng thẳng hàng', () => {
 test('không có đoạn nào thì nói rõ vì sao', () => {
   const note = (text: string) => parseDiff(`diff --git a/x b/x\n${text}`).note
   expect(note('Binary files a/x and b/x differ\n')).toContain('nhị phân')
+  // Khi có xung đột thì Git không ghi tên tệp ở dòng này.
+  expect(note('diff --cc x\nindex 1,2..0\nBinary files differ\n')).toContain('nhị phân')
   expect(note('new file mode 100644\nindex 000..e69\n')).toBe('Tệp mới, chưa có nội dung.')
   expect(note('old mode 100644\nnew mode 100755\n')).toBe('Chỉ đổi quyền của tệp, từ 100644 sang 100755.')
   expect(note('similarity index 100%\nrename from a\nrename to b\n')).toBe('Chỉ đổi tên, nội dung giữ nguyên.')

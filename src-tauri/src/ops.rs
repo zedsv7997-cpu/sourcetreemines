@@ -4,11 +4,12 @@ use crate::{
     accounts::{self, no_prompt},
     git::{CANCELLED, Cmd, Running, git, git_global},
     patch, read,
-    trust::stray,
+    trust::{away, pending, stray, tree},
 };
 use serde::Deserialize;
 use std::{
     fs,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     thread,
     time::Duration,
@@ -56,6 +57,56 @@ pub enum TodoAction {
     Drop,
 }
 
+/// Bên nào của xung đột. Khi rebase thì Mine là nhánh đích, còn Theirs là commit đang được đặt lại.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Mine,
+    Theirs,
+}
+
+/// Bỏ qua đúng những đường dẫn này (thư mục thì có dấu / ở cuối), mọi file có đuôi này, hoặc một mẫu người dùng tự gõ.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase", tag = "by", content = "what")]
+pub enum Ignore {
+    Paths(Vec<String>),
+    Extensions(Vec<String>),
+    Pattern(String),
+}
+
+/// Các lựa chọn của hộp Fetch. `remote` rỗng là mọi remote.
+#[derive(Deserialize, Default)]
+pub struct Fetch {
+    pub remote: Option<String>,
+    pub prune: bool,
+    pub tags: bool,
+    /// Thẻ trên máy khác với trên remote thì lấy theo remote.
+    pub force: bool,
+}
+
+/// Các lựa chọn của hộp Pull.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pull {
+    pub remote: String,
+    pub branch: String,
+    pub rebase: bool,
+    /// Gộp xong thì ghi commit luôn.
+    pub commit: bool,
+    /// Chép tiêu đề các commit được gộp vào nội dung commit gộp.
+    pub log: bool,
+    /// Luôn tạo commit gộp.
+    pub no_ff: bool,
+}
+
+/// Một nhánh đã chọn trong hộp Push. `track`: gắn nó với nhánh vừa gửi tới.
+#[derive(Deserialize)]
+pub struct Send {
+    pub local: String,
+    pub to: String,
+    pub track: bool,
+}
+
 /// Một dòng của danh sách rebase. Có `message` thì làm xong dòng này sẽ đặt lại nội dung commit.
 #[derive(Deserialize)]
 pub struct Todo {
@@ -65,12 +116,29 @@ pub struct Todo {
 }
 
 /// Tên nhánh/URL bắt đầu bằng '-' sẽ bị Git hiểu thành tùy chọn.
-fn check_name(name: &str) -> Done {
+pub fn check_name(name: &str) -> Done {
     if name.is_empty() || name.starts_with('-') { Err(format!("BAD_NAME\t{name}")) } else { Ok(()) }
 }
 
+/// Xem trước cây của những commit sắp được đưa xuống đĩa.
+fn check(repo: &Path, trees: &[Vec<u8>]) -> Done {
+    let (list, _) = away(|| git(repo).read_only(), trees)?;
+    list.first().map_or(Ok(()), |what| Err(format!("FAR_PATH\t{what}")))
+}
+
+pub fn check_trees(repo: &Path, revs: impl IntoIterator<Item = impl AsRef<[u8]>>) -> Done {
+    check(repo, &revs.into_iter().map(tree).collect::<Vec<_>>())
+}
+
+/// Các commit của nhánh đang đứng mà `base` chưa có, tức là những commit sẽ được đặt lại khi rebase.
+fn ahead(repo: &Path, base: &str) -> Result<Vec<String>, String> {
+    // Nhánh chưa có commit nào thì Git báo lỗi, và cũng không có gì để đặt lại.
+    let out = git(repo).read_only().args(["rev-list", &format!("{base}..HEAD"), "--"]).run()?;
+    Ok(String::from_utf8_lossy(&out.stdout).lines().map(String::from).collect())
+}
+
 /// Tag trùng tên được Git ưu tiên hơn nhánh, khi đó phải gọi nhánh bằng tên đầy đủ.
-fn branch_ref(repo: &Path, name: &str) -> Result<String, String> {
+pub fn branch_ref(repo: &Path, name: &str) -> Result<String, String> {
     check_name(name)?;
     if !read::tags(repo)?.iter().any(|t| t.name == name) {
         return Ok(name.into());
@@ -97,15 +165,19 @@ pub fn stage(repo: &Path, paths: &[String]) -> Done {
     with_paths(repo, &["add", "-A"], paths)
 }
 
-pub fn unstage(repo: &Path, paths: &[String]) -> Done {
+/// Kèm tên cũ của những file đã đổi tên.
+pub fn with_old_names(repo: &Path, paths: &[String]) -> Result<Vec<String>, String> {
     let files = read::status(repo)?.files;
     let orig = files.into_iter().filter(|f| paths.contains(&f.path)).filter_map(|f| f.orig);
-    let all: Vec<String> = paths.iter().cloned().chain(orig).collect();
-    with_paths(repo, &["reset", "-q"], &all)
+    Ok(paths.iter().cloned().chain(orig).collect())
+}
+
+pub fn unstage(repo: &Path, paths: &[String]) -> Done {
+    with_paths(repo, &["reset", "-q"], &with_old_names(repo, paths)?)
 }
 
 /// Đường dẫn đi qua một thư mục nối (junction, symlink) nên file thật nằm ngoài kho.
-fn linked(repo: &Path, path: &str) -> bool {
+pub fn linked(repo: &Path, path: &str) -> bool {
     let dirs = Path::new(path).ancestors().skip(1).take_while(|dir| !dir.as_os_str().is_empty());
     dirs.map(|dir| repo.join(dir)).any(|dir| dir.is_symlink())
 }
@@ -116,11 +188,12 @@ pub fn discard(repo: &Path, paths: &[String]) -> Done {
     let mut tracked = Vec::new();
     let mut untracked = Vec::new();
     for path in paths {
-        match files.iter().find(|f| f.path == *path) {
+        // Vừa bỏ theo dõi thì cùng đường dẫn có hai dòng: một đã stage là xóa, một chưa được theo dõi.
+        match files.iter().find(|f| f.path == *path && f.worktree != ' ') {
             Some(f) if f.nested => return Err(format!("NESTED\t{path}")),
             Some(_) if linked(repo, path) => return Err(format!("LINKED\t{path}")),
             Some(f) if f.untracked => untracked.push(repo.join(path)),
-            Some(f) if !f.conflict && f.worktree != ' ' => tracked.push(path.clone()),
+            Some(f) if !f.conflict => tracked.push(path.clone()),
             _ => return Err(format!("CANT_DISCARD\t{path}")),
         }
     }
@@ -129,6 +202,78 @@ pub fn discard(repo: &Path, paths: &[String]) -> Done {
         fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     }
     Ok(())
+}
+
+/// Lấy nguyên một bên cho các file đang xung đột, rồi stage. Bên đó không có file thì file bị xóa.
+pub fn resolve(repo: &Path, paths: &[String], side: Side) -> Done {
+    let files = read::status(repo)?.files;
+    let mut kept = Vec::new();
+    let mut gone = Vec::new();
+    for path in paths {
+        let file = files.iter().find(|f| f.conflict && f.path == *path).ok_or(format!("RESOLVED\t{path}"))?;
+        if file.nested {
+            return Err(format!("NESTED\t{path}"));
+        }
+        if linked(repo, path) {
+            return Err(format!("LINKED\t{path}"));
+        }
+        let (own, other) = match side {
+            Side::Mine => (file.index, file.worktree),
+            Side::Theirs => (file.worktree, file.index),
+        };
+        // D: bên này đã xóa. Bên kia là A mà bên này không phải A: chỉ bên kia mới có file này.
+        let list = if own == 'D' || (own, other) == ('U', 'A') { &mut gone } else { &mut kept };
+        list.push(path.clone());
+    }
+    let side = match side {
+        Side::Mine => "--ours",
+        Side::Theirs => "--theirs",
+    };
+    with_paths(repo, &["checkout", "-q", side], &kept)?;
+    with_paths(repo, &["rm", "-q", "-f"], &gone)?;
+    stage(repo, &kept)
+}
+
+/// Thêm vào .gitignore ở gốc kho.
+pub fn ignore(repo: &Path, what: &Ignore) -> Done {
+    // Những ký tự này Git hiểu thành mẫu.
+    let exact = |text: &str| ['\\', '*', '?', '['].iter().fold(text.to_string(), |t, c| t.replace(*c, &format!("\\{c}")));
+    let lines: Vec<_> = match what {
+        Ignore::Paths(paths) => paths.iter().map(|path| format!("/{}", exact(path))).collect(),
+        Ignore::Extensions(all) => all.iter().map(|extension| format!("*.{}", exact(extension))).collect(),
+        Ignore::Pattern(pattern) => vec![pattern.clone()],
+    };
+    let file = repo.join(".gitignore");
+    // Git không đọc .gitignore là đường nối, còn ghi vào đó là ghi vào một file ở chỗ khác.
+    if file.is_symlink() {
+        return Err("LINKED\t.gitignore".into());
+    }
+    let add = || {
+        let had = fs::read(&file).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(vec![]) } else { Err(e) })?;
+        let end = if had.windows(2).any(|w| w == b"\r\n") { "\r\n" } else { "\n" };
+        let gap = if had.is_empty() || had.ends_with(b"\n") { "" } else { end };
+        let text: String = lines.iter().map(|line| format!("{line}{end}")).collect();
+        fs::OpenOptions::new().create(true).append(true).open(&file)?.write_all(format!("{gap}{text}").as_bytes())
+    };
+    add().map_err(|e: std::io::Error| format!(".gitignore: {e}"))
+}
+
+/// File vẫn nằm trên đĩa. Phần đã stage mà chưa có ở đâu khác thì Git từ chối.
+pub fn stop_tracking(repo: &Path, paths: &[String]) -> Done {
+    with_paths(repo, &["rm", "-q", "--cached"], paths)
+}
+
+/// Đường dẫn để đưa cho chương trình khác mở: phải nằm trong kho và còn trên đĩa.
+pub fn file(repo: &Path, path: &str) -> Result<PathBuf, String> {
+    let file = repo.join(path);
+    // Xem tên trước, vì chỉ cần hỏi tới một đường dẫn mạng là Windows gửi thông tin đăng nhập cho máy đó.
+    if stray(path) {
+        return Err(format!("GONE\t{path}"));
+    }
+    if linked(repo, path) || file.is_symlink() {
+        return Err(format!("LINKED\t{path}"));
+    }
+    if file.exists() { Ok(file) } else { Err(format!("GONE\t{path}")) }
 }
 
 /// Tính lại diff rồi tìm đúng đoạn người dùng đã thấy; file đã đổi thì dấu vân tay không khớp nữa.
@@ -156,32 +301,52 @@ pub fn commit(repo: &Path, message: &str, amend: bool) -> Done {
 }
 
 /// Không có -q thì chuyển xong Git chạy `git status` trong từng submodule của nhánh mới, trước khi kịp xem cài đặt của chúng.
-fn switch<'a>(repo: &Path) -> Cmd<'a> {
-    git(repo).args(["switch", "-q"])
+fn switch<'a>(repo: &Path, to: &str) -> Result<Cmd<'a>, String> {
+    check_trees(repo, [to])?;
+    Ok(git(repo).args(["switch", "-q"]))
 }
 
 pub fn create_branch(repo: &Path, name: &str, start: &str) -> Done {
     check_name(name)?;
     read::check_id(start)?;
-    switch(repo).args(["--no-track", "-c", name, start]).ok().map(drop)
+    switch(repo, start)?.args(["--no-track", "-c", name, start]).ok().map(drop)
 }
 
 pub fn checkout(repo: &Path, name: &str, remote: bool) -> Done {
     check_name(name)?;
     if !remote {
-        return switch(repo).args([name]).ok().map(drop);
+        return switch(repo, &format!("refs/heads/{name}"))?.args([name]).ok().map(drop);
     }
     let local = name.split_once('/').map_or(name, |(_, branch)| branch);
     let exists = read::branches(repo)?.iter().any(|b| !b.remote && b.name == local);
-    if exists { checkout(repo, local, false) } else { switch(repo).args(["--track", name]).ok().map(drop) }
+    if exists {
+        return checkout(repo, local, false);
+    }
+    switch(repo, &format!("refs/remotes/{name}"))?.args(["--track", name]).ok().map(drop)
+}
+
+/// Đứng thẳng ở một commit, không ở nhánh nào.
+pub fn checkout_commit(repo: &Path, id: &str) -> Done {
+    read::check_id(id)?;
+    switch(repo, id)?.args(["--detach", id]).ok().map(drop)
+}
+
+pub fn rename_branch(repo: &Path, name: &str, to: &str) -> Done {
+    check_name(name)?;
+    check_name(to)?;
+    git(repo).args(["branch", "-m", name, to]).ok().map(drop)
 }
 
 pub fn merge(repo: &Path, branch: &str) -> Done {
-    git(repo).args(["merge", "--no-edit", &branch_ref(repo, branch)?]).ok().map(drop)
+    let from = branch_ref(repo, branch)?;
+    check_trees(repo, [&from])?;
+    git(repo).args(["merge", "--no-edit", &from]).ok().map(drop)
 }
 
 pub fn rebase(repo: &Path, onto: &str) -> Done {
-    git(repo).args(["rebase", &branch_ref(repo, onto)?]).ok().map(drop)
+    let onto = branch_ref(repo, onto)?;
+    check_trees(repo, ahead(repo, &onto)?.iter().chain([&onto]))?;
+    git(repo).args(["rebase", &onto]).ok().map(drop)
 }
 
 /// Lệnh app chèn vào danh sách rebase để đặt lại nội dung của commit thứ `i` trong danh sách.
@@ -203,6 +368,7 @@ pub fn rearrange(repo: &Path, todo: &[Todo]) -> Done {
     let chain: Vec<Vec<&str>> = out.lines().map(|l| l.split(' ').collect()).collect();
     let same = chain.len() == todo.len() && chain.iter().all(|c| c.len() <= 2 && todo.iter().any(|t| t.id == c[0]));
     let Some(oldest) = chain.last().filter(|_| same) else { return Err("BRANCH_CHANGED".into()) };
+    check_trees(repo, chain.iter().flatten())?;
 
     // Trình soạn thảo của Git chỉ là lệnh chép các file này vào thư mục rebase. Nhờ vậy dừng vì xung đột rồi
     // tiếp tục vẫn còn đủ nội dung mới, và Git tự dọn khi xong hoặc khi hủy.
@@ -241,16 +407,23 @@ fn mainline(repo: &Path, id: &str) -> Result<&'static [&'static str], String> {
 }
 
 pub fn cherry_pick(repo: &Path, id: &str) -> Done {
-    git(repo).args(["cherry-pick"]).args(mainline(repo, id)?).args([id]).ok().map(drop)
+    let line = mainline(repo, id)?;
+    check_trees(repo, [id])?;
+    git(repo).args(["cherry-pick"]).args(line).args([id]).ok().map(drop)
 }
 
 pub fn revert(repo: &Path, id: &str) -> Done {
-    git(repo).args(["revert", "--no-edit"]).args(mainline(repo, id)?).args([id]).ok().map(drop)
+    let line = mainline(repo, id)?;
+    // Hoàn tác là đưa về như ở commit cha.
+    check_trees(repo, [format!("{id}^")])?;
+    git(repo).args(["revert", "--no-edit"]).args(line).args([id]).ok().map(drop)
 }
 
 /// Tiếp tục, bỏ qua hoặc hủy thao tác đang dở. Tên trạng thái cũng là tên lệnh Git.
 pub fn resume(repo: &Path, step: Step) -> Done {
     let state = read::status(repo)?.state.ok_or("NO_STATE")?;
+    // Lúc xem kho mà thiếu những commit này thì tới đây Git mới đi lấy về.
+    check(repo, &pending(&read::git_dir(repo)))?;
     let step = match step {
         Step::Continue => "--continue",
         Step::Skip => "--skip",
@@ -284,6 +457,7 @@ pub fn reset(repo: &Path, id: &str, mode: ResetMode) -> Done {
         ResetMode::Mixed => "--mixed",
         ResetMode::Hard => "--hard",
     };
+    check_trees(repo, [id])?;
     git(repo).args(["reset", "-q", mode, id]).ok().map(drop)
 }
 
@@ -303,6 +477,10 @@ pub fn stash_op(repo: &Path, index: usize, id: &str, op: StashOp) -> Done {
     if !read::stashes(repo)?.iter().any(|s| s.index == index && s.id == id) {
         return Err("STASH_CHANGED".into());
     }
+    if !matches!(op, StashOp::Drop) {
+        // Commit thứ ba giữ những file chưa theo dõi, có khi không có.
+        check_trees(repo, [id, &format!("{id}^3")])?;
+    }
     let op = match op {
         StashOp::Apply => "apply",
         StashOp::Pop => "pop",
@@ -311,13 +489,109 @@ pub fn stash_op(repo: &Path, index: usize, id: &str, op: StashOp) -> Done {
     git(repo).args(["stash", op, "-q", &format!("stash@{{{index}}}")]).ok().map(drop)
 }
 
-pub fn fetch(repo: &Path, r: &Running) -> Done {
-    remotes(repo)?;
-    no_prompt(repo).args(["fetch", "--all", "--no-recurse-submodules"]).running(r).ok().map(drop)
+/// Địa chỉ người dùng gõ vào, trước khi Git ghi nó xuống .git/config.
+pub fn check_url(url: &str) -> Done {
+    check_name(url)?;
+    if has_secret(url) { Err("URL_SECRET".into()) } else { Ok(()) }
 }
 
-pub fn pull(repo: &Path, r: &Running) -> Done {
-    no_prompt(repo).args(["pull", "--no-edit", "--no-recurse-submodules"]).running(r).ok().map(drop)
+pub fn add_remote(repo: &Path, name: &str, url: &str) -> Done {
+    check_name(name)?;
+    check_url(url)?;
+    git(repo).args(["remote", "add", "--", name, url]).ok().map(drop)
+}
+
+/// `url` rỗng thì giữ địa chỉ cũ.
+pub fn edit_remote(repo: &Path, name: &str, new: &str, url: Option<&str>) -> Done {
+    check_name(new)?;
+    url.map_or(Ok(()), check_url)?;
+    if new != name {
+        git(repo).args(["remote", "rename", "--", name, new]).ok()?;
+    }
+    url.map_or(Ok(()), |url| git(repo).args(["remote", "set-url", "--", new, url]).ok().map(drop))
+}
+
+pub fn delete_remote(repo: &Path, name: &str) -> Done {
+    git(repo).args(["remote", "remove", "--", name]).ok().map(drop)
+}
+
+/// Tên lạ thì Git coi là địa chỉ, có thể là một thư mục trong kho. Nhánh lấy bằng `gh pr checkout` thì gắn thẳng với một địa chỉ.
+pub fn known_remote(repo: &Path, name: &str) -> Done {
+    check_name(name)?;
+    let mut used = read::branches(repo)?.into_iter().flat_map(|b| [b.upstream, b.target]).flatten();
+    let known = remotes(repo)?.iter().any(|r| r == name) || used.any(|(remote, _)| remote == name);
+    if known { Ok(()) } else { Err(format!("UNKNOWN_REMOTE\t{name}")) }
+}
+
+/// Tên đầy đủ của một nhánh ở remote.
+fn remote_ref(name: &str) -> String {
+    if name.starts_with("refs/") { name.into() } else { format!("refs/heads/{name}") }
+}
+
+pub fn fetch(repo: &Path, how: &Fetch, r: &Running) -> Done {
+    remotes(repo)?;
+    let mut args = vec!["fetch", "--no-recurse-submodules"];
+    args.extend(how.prune.then_some("--prune"));
+    args.extend(how.tags.then_some("--tags"));
+    args.extend(how.force.then_some("--force"));
+    if let Some(remote) = &how.remote {
+        known_remote(repo, remote)?;
+        args.extend(["--", remote]);
+    } else {
+        args.push("--all");
+    }
+    no_prompt(repo).args(args).running(r).ok().map(drop)
+}
+
+pub fn pull(repo: &Path, how: &Pull, r: &Running) -> Done {
+    known_remote(repo, &how.remote)?;
+    check_name(&how.branch)?;
+    let branch = read::status(repo)?.branch.ok_or("DETACHED")?;
+    let branches = read::branches(repo)?;
+    // Chưa có commit nào thì nhánh chưa có trong danh sách.
+    let upstream = branches.iter().find(|b| b.current).and_then(|b| b.upstream.as_ref());
+    let from = remote_ref(&how.branch);
+    let mut args = vec!["fetch", "--no-recurse-submodules"];
+    // Đúng nhánh đang theo dõi thì không ghi rõ, nhờ vậy Git lấy về luôn các nhánh khác của remote đó.
+    if upstream.is_none_or(|(remote, name)| *remote != how.remote || *name != how.branch) {
+        args.extend(["--", &how.remote, &from]);
+    }
+    no_prompt(repo).args(args).running(r).ok()?;
+
+    // Từ đây làm lại đúng phần sau của git pull. Không gọi thẳng git pull được, vì phải xem commit vừa lấy về đã.
+    let fetched = fs::read(read::git_dir(repo).join("FETCH_HEAD")).map_err(|e| e.to_string())?;
+    let fetched = String::from_utf8_lossy(&fetched);
+    // Nhánh không được chọn thì ở giữa hai dấu tab có chữ not-for-merge.
+    let heads: Vec<_> = fetched.lines().filter_map(|line| Some(line.split_once("\t\t")?.0)).collect();
+    if heads.is_empty() {
+        return Err(format!("{from}: no such ref was fetched."));
+    }
+    let own = if how.rebase { ahead(repo, "FETCH_HEAD")? } else { vec![] };
+    check_trees(repo, own.iter().map(String::as_str).chain(heads))?;
+
+    let known = format!("{}/{}", how.remote, how.branch);
+    let base = format!("refs/remotes/{known}");
+    let mut args = Vec::new();
+    if own.is_empty() {
+        args.extend(["merge", "--no-edit"]);
+        // Nhánh chưa có commit nào thì chỉ đi tới được, Git từ chối --no-ff.
+        if how.rebase || !branches.iter().any(|b| b.current) {
+            args.push("--ff-only");
+        } else {
+            args.extend((!how.commit).then_some("--no-commit"));
+            args.extend(how.log.then_some("--log"));
+            let ff = read::setting(repo, "pull.ff")?.map(|ff| if ff == "false" { "--no-ff" } else { "--ff" });
+            args.extend(if how.no_ff { Some("--no-ff") } else { ff });
+        }
+    } else {
+        args.extend(["rebase", "--onto", "FETCH_HEAD"]);
+        args.extend(read::rebase_setting(repo, &branch)?.filter(|kind| kind.starts_with('m')).map(|_| "--rebase-merges"));
+        // Nhờ nhật ký của nhánh remote trên máy mà Git biết commit nào remote đã bỏ đi, để không đặt lại nó.
+        args.extend(branches.iter().any(|b| b.remote && b.name == known).then_some("--fork-point"));
+    }
+    args.extend(read::setting(repo, "pull.autoStash")?.map(|on| if on == "true" { "--autostash" } else { "--no-autostash" }));
+    args.push(if args.contains(&"--fork-point") { &base } else { "FETCH_HEAD" });
+    no_prompt(repo).args(args).running(r).ok().map(drop)
 }
 
 /// Tên remote do .git/config đặt, mà `git fetch --all` cũng ghép thẳng vào dòng lệnh của nó.
@@ -327,7 +601,7 @@ fn remotes(repo: &Path) -> Result<Vec<String>, String> {
 }
 
 /// Remote để đẩy lên khi nhánh chưa gắn với remote nào.
-fn default_remote(repo: &Path) -> Result<String, String> {
+pub fn default_remote(repo: &Path) -> Result<String, String> {
     let mut names = remotes(repo)?;
     let i = names.iter().position(|n| n == "origin").unwrap_or(0);
     if names.is_empty() { Err("NO_REMOTE".into()) } else { Ok(names.swap_remove(i)) }
@@ -335,24 +609,10 @@ fn default_remote(repo: &Path) -> Result<String, String> {
 
 /// Nơi nhánh này gửi lên: remote, ref ở đó, và đã gắn với nơi đó chưa. Chưa gắn thì là nhánh cùng tên ở remote mặc định.
 fn destination(repo: &Path, branch: &str) -> Result<(String, String, bool), String> {
-    let same = format!("refs/heads/{branch}");
-    let format = "--format=%(push:remotename)%00%(push:remoteref)%00%(upstream:remotename)%00%(upstream:remoteref)";
-    let out = git(repo).read_only().args(["for-each-ref", format, &same]).ok()?;
-    let mut fields = out.trim_end().split('\0');
-    let [remote, to, from, upstream] = [(); 4].map(|()| fields.next().unwrap_or_default());
-    // "." là theo dõi một nhánh khác ngay trên máy.
-    if remote.is_empty() || remote == "." {
-        return Ok((default_remote(repo)?, same, false));
+    match read::branches(repo)?.into_iter().find(|b| !b.remote && b.name == branch).and_then(|b| b.target) {
+        Some((remote, to)) => Ok((remote, remote_ref(&to), true)),
+        None => Ok((default_remote(repo)?, format!("refs/heads/{branch}"), false)),
     }
-    // Gửi lên một remote khác với nơi lấy về (remote.pushDefault) thì giữ tên nhánh trên máy.
-    let to = if !to.is_empty() {
-        to
-    } else if remote == from && !upstream.is_empty() {
-        upstream
-    } else {
-        &same
-    };
-    Ok((remote.into(), to.into(), true))
 }
 
 /// `git` tắt submodule.recurse, mà Git coi như tắt luôn push.recurseSubmodules, tức là mất lời nhắc submodule chưa được gửi
@@ -375,6 +635,24 @@ pub fn push(repo: &Path, force: bool, r: &Running) -> Done {
     args.extend((!known).then_some("-u"));
     // Ghi rõ cả hai đầu, không thì `push.default` của người dùng có thể gửi luôn những nhánh khác.
     push_from(repo).args(args).args(["--", &remote, &format!("{from}:{to}")]).running(r).ok().map(drop)
+}
+
+/// Gửi các nhánh đã chọn, và mọi thẻ nếu có `tags`.
+pub fn push_to(repo: &Path, remote: &str, branches: &[Send], tags: bool, r: &Running) -> Done {
+    known_remote(repo, remote)?;
+    branches.iter().flat_map(|b| [&b.local, &b.to]).try_for_each(|name| check_name(name))?;
+    // -u có tác dụng với cả lệnh, nên nhánh cần gắn và nhánh không cần phải gửi riêng.
+    for track in [true, false] {
+        let chosen = branches.iter().filter(|b| b.track == track);
+        let refs: Vec<_> = chosen.map(|b| format!("refs/heads/{}:{}", b.local, remote_ref(&b.to))).collect();
+        let tags = tags && !track;
+        // Không ghi nhánh nào thì Git tự chọn theo cài đặt của người dùng.
+        if !refs.is_empty() || tags {
+            let options = track.then_some("-u").into_iter().chain(tags.then_some("--tags"));
+            push_from(repo).args(options).args(["--", remote]).args(refs).running(r).ok()?;
+        }
+    }
+    Ok(())
 }
 
 /// Nhánh trên remote mà gửi đè sẽ đụng tới, và những commit sẽ bị thay ở đó.
@@ -411,12 +689,26 @@ const GITLAB_TOKENS: [&str; 13] = [
     "glwt-",
 ];
 
+/// Vị trí phần tài khoản ghi trong địa chỉ, không tính dấu @ ở cuối.
+fn user_in(url: &str) -> Option<std::ops::Range<usize>> {
+    let start = url.find("://")? + 3;
+    let host = url[start..].split('/').next()?;
+    Some(start..start + host.rfind('@')?)
+}
+
 /// Địa chỉ có mật khẩu hoặc token. Chỉ có tên tài khoản thì không sao.
 pub fn has_secret(url: &str) -> bool {
-    let Some((_, rest)) = url.split_once("://") else { return false };
-    let Some((user, _)) = rest.split('/').next().unwrap_or_default().rsplit_once('@') else { return false };
+    let Some(user) = user_in(url).map(|at| &url[at]) else { return false };
     // Token GitHub từ 40 ký tự, token GitLab ngắn hơn nhưng có phần đầu riêng.
     user.contains(':') || user.len() >= 40 || GITLAB_TOKENS.iter().any(|t| user.starts_with(t))
+}
+
+/// Địa chỉ để hiện lên màn hình.
+pub fn without_secret(url: &str) -> String {
+    match user_in(url) {
+        Some(at) if has_secret(url) => format!("{}{}", &url[..at.start], &url[at.end + 1..]),
+        _ => url.into(),
+    }
 }
 
 /// Tạo repo mới trong thư mục. Đã là repo rồi thì giữ nguyên.
@@ -448,6 +740,40 @@ pub fn web_page(repo: &Path) -> Result<String, String> {
     web_url(url.trim()).ok_or("NO_WEB".into())
 }
 
+/// Phần đầu của lệnh clone. Chưa chép gì ra đĩa, để còn xem trước.
+pub fn clone_cmd<'a>() -> Cmd<'a> {
+    git_global().args(accounts::NO_PROMPT).args(["clone", "--no-checkout"])
+}
+
+/// Chép ra đĩa kho vừa clone. Kho chưa có commit nào thì không có gì để chép.
+pub fn check_out(repo: &Path, r: &Running) -> Done {
+    if git(repo).read_only().args(["rev-parse", "-q", "--verify", "HEAD"]).run()?.code != 0 {
+        return Ok(());
+    }
+    check_trees(repo, ["HEAD"])?;
+    no_prompt(repo).args(["checkout", "-q"]).running(r).ok().map(drop)
+}
+
+/// Clone vào `dest` rồi làm `then`. Không xong thì `dest` trở lại như cũ: chưa có, hoặc trống.
+pub fn clone_then(cmd: Cmd, url: &str, dest: &Path, r: &Running, then: impl FnOnce() -> Done) -> Done {
+    let empty = fs::read_dir(dest).is_ok_and(|mut files| files.next().is_none());
+    let ours = empty || !dest.exists();
+    let done = cmd.args(["--", url]).args([dest]).running(r).ok().and_then(|_| then());
+    if ours && done.is_err() {
+        // Bị dừng ngang thì Git không kịp tự dọn. Tiến trình con vừa bị giết có thể còn giữ file thêm chốc lát.
+        for _ in 0..20 {
+            if !dest.exists() || fs::remove_dir_all(dest).is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        if empty {
+            let _ = fs::create_dir(dest);
+        }
+    }
+    done
+}
+
 pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Result<PathBuf, String> {
     let url = url.trim();
     check_name(url)?;
@@ -460,21 +786,10 @@ pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Re
         return Err(format!("NO_REPO_NAME\t{url}"));
     }
     let dest = parent.join(name);
-    let ours = !dest.exists();
-    let mut cmd = git_global().args(accounts::NO_PROMPT).args(["clone"]);
+    let mut cmd = clone_cmd();
     if let Some(user) = account {
         accounts::check_username(user)?;
         cmd = cmd.args(["-c", &format!("{}={user}", accounts::KEY)]);
     }
-    let done = cmd.args(["--", url]).args([&dest]).running(r).ok();
-    if ours && done.is_err() {
-        // Bị dừng ngang thì Git không kịp tự dọn. Tiến trình con vừa bị giết có thể còn giữ file thêm chốc lát.
-        for _ in 0..20 {
-            if !dest.exists() || fs::remove_dir_all(&dest).is_ok() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-    }
-    done.map(|_| dest)
+    clone_then(cmd, url, &dest, r, || check_out(&dest, r)).map(|()| dest)
 }

@@ -1,7 +1,7 @@
 mod common;
-use common::Repo;
+use common::{Repo, junction};
 use std::fs;
-use treemine_lib::{ops::*, read::*};
+use treemine_lib::{git::git, ops::*, read::*};
 
 fn p(paths: &[&str]) -> Vec<String> {
     paths.iter().map(|s| s.to_string()).collect()
@@ -566,9 +566,7 @@ fn discard_never_deletes_through_a_junction() {
     let outside = r.path.parent().unwrap().join("ngoài");
     fs::create_dir_all(outside.join("sâu")).unwrap();
     fs::write(outside.join("sâu/quý.txt"), "quý").unwrap();
-    let link = r.path.join("nối");
-    let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).args([&link, &outside]).output().unwrap();
-    assert!(made.status.success(), "{made:?}");
+    junction(&r.path.join("nối"), &outside);
     assert_eq!(st(&r), [" ? nối/sâu/quý.txt", " M a.txt"]);
     assert_eq!(discard(&r.path, &p(&["a.txt", "nối/sâu/quý.txt"])), Err("LINKED\tnối/sâu/quý.txt".into()));
     assert!(outside.join("sâu/quý.txt").exists());
@@ -592,4 +590,181 @@ fn nested_repos_are_marked() {
     let mut nested: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.nested)).collect();
     nested.sort();
     assert_eq!(nested, [("lồng/", true), ("phu", true), ("thường.txt", false)]);
+}
+
+/// main và "b" xung đột đủ kiểu: cùng sửa, mỗi bên xóa một file, cùng thêm một file, mỗi bên đổi một file sang tên khác nhau.
+fn all_conflicts() -> (Repo, Vec<String>) {
+    let r = Repo::new();
+    let names = p(&["[sửa].txt", "mình xóa.txt", "họ xóa.txt", "cùng thêm.txt", "tên cũ.txt", "tên b.txt", "tên main.txt"]);
+    names[..3].iter().for_each(|f| r.write(f, "gốc\n"));
+    r.write(&names[4], "đủ dài để Git nhận ra là đổi tên\n");
+    r.commit("khác.txt", "gốc\n", "gốc");
+    for (branch, gone, kept) in [("b", 2, [0, 1, 3]), ("main", 1, [0, 2, 3])] {
+        r.git(&["switch", "-q", if branch == "b" { "-c" } else { "--no-guess" }, branch]);
+        fs::remove_file(r.path.join(&names[gone])).unwrap();
+        kept.iter().for_each(|i| r.write(&names[*i], &format!("từ {branch}\n")));
+        fs::rename(r.path.join(&names[4]), r.path.join(format!("tên {branch}.txt"))).unwrap();
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-q", "-m", branch]);
+    }
+    merge(&r.path, "b").unwrap_err();
+    (r, names)
+}
+
+#[test]
+fn resolve_takes_one_side_whole() {
+    for (side, tree) in [(Side::Mine, "HEAD^1^{tree}"), (Side::Theirs, "HEAD^2^{tree}")] {
+        let (r, names) = all_conflicts();
+        assert_eq!(status(&r.path).unwrap().files.iter().filter(|f| f.conflict).count(), 7);
+        resolve(&r.path, &names, side).unwrap();
+        assert!(status(&r.path).unwrap().files.iter().all(|f| !f.conflict && f.worktree == ' '));
+        commit(&r.path, "gộp", false).unwrap();
+        // Mọi thay đổi đều nằm ở các file xung đột, nên lấy một bên là ra đúng cả cây của bên đó.
+        assert_eq!(r.git(&["rev-parse", "HEAD^{tree}"]), r.git(&["rev-parse", tree]), "{tree}");
+        assert_eq!(st(&r), [""; 0]);
+    }
+}
+
+#[test]
+fn resolve_only_the_chosen_files() {
+    let (r, names) = all_conflicts();
+    resolve(&r.path, &names[..1], Side::Theirs).unwrap();
+    assert_eq!(r.read(&names[0]), "từ b\n");
+    assert_eq!(status(&r.path).unwrap().files.iter().filter(|f| f.conflict).count(), 6);
+    // Có một file không còn xung đột thì không đụng file nào.
+    let error = resolve(&r.path, &p(&["cùng thêm.txt", "khác.txt"]), Side::Mine).unwrap_err();
+    assert_eq!(error, "RESOLVED\tkhác.txt");
+    assert!(r.read("cùng thêm.txt").contains("<<<<<<<"));
+}
+
+#[test]
+fn resolve_leaves_submodules_alone() {
+    let r = Repo::with_submodule();
+    let id = r.git(&["rev-parse", "HEAD:phu"]);
+    let mut index = format!("0 {}\tphu\n", "0".repeat(id.len()));
+    (1..=3).for_each(|stage| index += &format!("160000 {id} {stage}\tphu\n"));
+    git(&r.path).args(["update-index", "--index-info"]).stdin(index.into_bytes()).ok().unwrap();
+    assert_eq!(resolve(&r.path, &p(&["phu"]), Side::Theirs), Err("NESTED\tphu".into()));
+}
+
+#[test]
+fn resolve_never_writes_through_a_junction() {
+    let r = Repo::new();
+    r.commit("d/a.txt", "gốc\n", "gốc");
+    r.git(&["switch", "-q", "-c", "b"]);
+    r.commit("d/a.txt", "từ b\n", "b");
+    r.git(&["switch", "-q", "main"]);
+    r.commit("d/a.txt", "từ main\n", "main");
+    merge(&r.path, "b").unwrap_err();
+    let outside = r.path.parent().unwrap().join("ngoài");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("a.txt"), "quý").unwrap();
+    fs::remove_dir_all(r.path.join("d")).unwrap();
+    junction(&r.path.join("d"), &outside);
+    assert_eq!(resolve(&r.path, &p(&["d/a.txt"]), Side::Theirs), Err("LINKED\td/a.txt".into()));
+    assert_eq!(fs::read_to_string(outside.join("a.txt")).unwrap(), "quý");
+}
+
+#[test]
+fn rename_branch_keeps_its_upstream() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    rename_branch(&r.path, "main", "chính").unwrap();
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.branch.as_deref(), s.upstream.as_deref()), (Some("chính"), Some("origin/main")));
+    r.git(&["branch", "khác"]);
+    assert!(rename_branch(&r.path, "chính", "khác").unwrap_err().contains("already exists"));
+    for (name, to) in [("chính", "-m"), ("-m", "x"), ("chính", "")] {
+        assert!(rename_branch(&r.path, name, to).unwrap_err().starts_with("BAD_NAME"), "{name} {to}");
+    }
+}
+
+/// Không ở nhánh nào mà ghi thêm commit thì chuyển đi là không còn thấy chúng, nên phải đếm được để báo trước.
+#[test]
+fn checkout_commit_and_count_what_only_it_holds() {
+    let r = Repo::new();
+    let one = r.commit("a.txt", "1", "một");
+    r.commit("a.txt", "2", "hai");
+    checkout_commit(&r.path, &one).unwrap();
+    let s = status(&r.path).unwrap();
+    assert_eq!((s.branch, s.oid), (None, Some(one)));
+    assert_eq!(orphans(&r.path).unwrap(), 0);
+    r.commit("b.txt", "1", "lạc");
+    r.commit("b.txt", "2", "lạc nữa");
+    assert_eq!(orphans(&r.path).unwrap(), 2);
+    r.git(&["tag", "giữ"]);
+    assert_eq!(orphans(&r.path).unwrap(), 0);
+    for id in ["--orphan", "main"] {
+        assert_eq!(checkout_commit(&r.path, id), Err("BAD_ID".into()));
+    }
+}
+
+#[test]
+fn ignore_writes_lines_git_understands() {
+    let r = Repo::new();
+    let odd = ["thư mục/[a]/x#1 !.log", "#đầu.txt", "!than.txt"];
+    for f in odd.iter().chain(&["a.txt", "b.log", "thư mục/c.log", "đệm/d.tmp", "đệm/sâu/e.txt", "đệm/sâu/f.txt"]) {
+        r.write(f, "1");
+    }
+    let left = || {
+        let mut v: Vec<_> = status(&r.path).unwrap().files.into_iter().map(|f| f.path).collect();
+        v.sort();
+        v
+    };
+    ignore(&r.path, &Ignore::Paths(p(&odd))).unwrap();
+    let rest = [".gitignore", "a.txt", "b.log", "thư mục/c.log", "đệm/d.tmp", "đệm/sâu/e.txt", "đệm/sâu/f.txt"];
+    assert_eq!(left(), rest);
+    ignore(&r.path, &Ignore::Paths(p(&["đệm/sâu/"]))).unwrap();
+    assert_eq!(left(), rest[..5]);
+    ignore(&r.path, &Ignore::Extensions(p(&["log"]))).unwrap();
+    assert_eq!(left(), [".gitignore", "a.txt", "đệm/d.tmp"]);
+    ignore(&r.path, &Ignore::Pattern("đệm/*.tmp".into())).unwrap();
+    assert_eq!(left(), [".gitignore", "a.txt"]);
+}
+
+#[test]
+fn ignore_keeps_what_the_file_already_has() {
+    let r = Repo::new();
+    for (had, now) in [
+        ("", "/x\n"),
+        ("*.a", "*.a\n/x\n"),
+        ("*.a\n", "*.a\n/x\n"),
+        ("*.a\r\n*.b\r\n", "*.a\r\n*.b\r\n/x\r\n"),
+        ("*.a\r\n*.b", "*.a\r\n*.b\r\n/x\r\n"),
+    ] {
+        r.write(".gitignore", had);
+        ignore(&r.path, &Ignore::Paths(p(&["x"]))).unwrap();
+        assert_eq!(r.read(".gitignore"), now);
+    }
+}
+
+#[test]
+fn stop_tracking_keeps_the_file() {
+    let r = Repo::new();
+    r.write("[id].txt", "1");
+    r.commit("i.txt", "1", "một");
+    stop_tracking(&r.path, &p(&["[id].txt"])).unwrap();
+    assert_eq!(st(&r), [" ? [id].txt", "D  [id].txt"]);
+    assert_eq!(r.read("[id].txt"), "1");
+    // File lúc này hiện ở cả hai danh sách: bỏ thay đổi là xóa bản chưa được theo dõi.
+    discard(&r.path, &p(&["[id].txt"])).unwrap();
+    assert_eq!(st(&r), ["D  [id].txt"]);
+}
+
+#[test]
+fn file_is_opened_only_from_the_repo() {
+    let r = Repo::new();
+    r.commit("xóa.txt", "1", "một");
+    fs::remove_file(r.path.join("xóa.txt")).unwrap();
+    r.write("có dấu/[x].txt", "1");
+    let outside = r.path.parent().unwrap().join("ngoài");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("quý.txt"), "quý").unwrap();
+    junction(&r.path.join("nối"), &outside);
+    assert_eq!(file(&r.path, "có dấu/[x].txt"), Ok(r.path.join("có dấu/[x].txt")));
+    assert_eq!(file(&r.path, "nối/quý.txt"), Err("LINKED\tnối/quý.txt".into()));
+    for path in ["xóa.txt", "../ngoài/quý.txt", ".git/config"] {
+        assert_eq!(file(&r.path, path), Err(format!("GONE\t{path}")));
+    }
 }

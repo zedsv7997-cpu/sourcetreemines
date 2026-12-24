@@ -3,12 +3,14 @@
 
 use crate::{
     accounts::on_github,
-    git::{git, git_global},
-    ops, repos,
+    git::{Cmd, git, git_global},
+    lfs, ops,
+    read::git_dir,
+    repos,
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -17,7 +19,7 @@ use std::{
 };
 
 /// Phần cuối của tên các cài đặt chứa lệnh, chương trình, file cấu hình khác, hoặc nới lỏng việc chặn lệnh.
-const RUNS: [&str; 26] = [
+const RUNS: [&str; 29] = [
     "allow",
     "alternaterefscommand",
     "askpass",
@@ -30,8 +32,12 @@ const RUNS: [&str; 26] = [
     "editor",
     "external",
     "fsmonitor",
+    // Kho của một submodule.
+    "gitdir",
     "gitproxy",
     "hookspath",
+    // Định dạng này viết ra danh sách rebase, xuống dòng là thêm được một dòng `exec`.
+    "instructionformat",
     "pager",
     "path",
     "process",
@@ -42,13 +48,16 @@ const RUNS: [&str; 26] = [
     "sshcommand",
     "textconv",
     "tunnel",
+    // Bỏ được những biến mà app đặt để chặn.
+    "unsetenvvars",
     "uploadpack",
     "vcs",
 ];
 /// Làm lộ đăng nhập hoặc code: bỏ kiểm tra chứng chỉ của máy chủ, chuyển sang máy chủ khác, tự gửi danh tính của Windows,
-/// gửi kèm hay lưu lại cookie.
-const LEAKS: [&str; 13] = [
+/// gửi kèm hay lưu lại cookie. Danh sách bundle thì dẫn tiếp được tới một đường dẫn ở máy khác.
+const LEAKS: [&str; 14] = [
     "allowntlmauth",
+    "bundleuri",
     "cookiefile",
     "delegation",
     "extraheader",
@@ -68,7 +77,11 @@ const YES: [&str; 4] = ["true", "yes", "on", "1"];
 const NO: [&str; 4] = ["false", "no", "off", "0"];
 
 /// Đường dẫn ở máy khác: chỉ cần đọc tới là Windows gửi thông tin đăng nhập cho máy đó. `\??\` cũng dẫn tới đó được.
-fn far(mut path: &str) -> bool {
+pub fn far(mut path: &str) -> bool {
+    // Như files:////may-la/x: phần sau là đường dẫn.
+    if path.split_once("://").is_some_and(|(_, rest)| far(rest)) {
+        return true;
+    }
     // Git cho viết `:(optional)` và `%(prefix)/` ở đằng trước.
     while let Some((_, rest)) = path.strip_prefix([':', '%']).and_then(|p| p.strip_prefix('(')?.split_once(')')) {
         path = rest;
@@ -97,6 +110,76 @@ pub fn stray(name: &str) -> bool {
     matches!(name.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic()) || !name.split(['/', '\\']).all(inside)
 }
 
+/// LFS đọc file mà đường nối trỏ tới, nên không xem được gì từ chính nó.
+const LFS_LINK: &str = ".lfsconfig (symlink)";
+
+/// `.lfsconfig` đi theo code. LFS đọc nó cả khi chỉ còn trong index hay commit, rồi tới nơi ghi ở đó để lấy và gửi file.
+/// `config` là lệnh `git config` đã chỉ rõ đọc ở đâu.
+fn lfs_away(config: Cmd) -> Result<Vec<String>, String> {
+    // LFS đọc luôn file được kèm theo. Ở đây mà đi theo thì chính lệnh này đã đụng tới máy khác.
+    let out = config.args(["--no-includes", "--list", "-z"]).run()?;
+    // Viết sai thì LFS bỏ qua cả file. Lỗi khác là không đọc được, nên không biết trong đó có gì.
+    if out.code != 0 && !out.stderr.contains("bad config line") {
+        return Err(out.stderr);
+    }
+    let away = |(key, value): &(&str, &str)| far(value) || key.starts_with("include") || (key.ends_with("url") && folder(value));
+    let list = String::from_utf8_lossy(&out.stdout);
+    let entries = list.split('\0').filter_map(|entry| entry.split_once('\n')).filter(away);
+    Ok(entries.map(|(key, value)| format!(".lfsconfig: {key} = {value}")).collect())
+}
+
+/// Những gì trong các commit này dẫn sang máy khác: file tên dạng `\\máy\x` nằm ngay ở ngoài cùng, và cài đặt của LFS. Đưa
+/// chúng xuống đĩa thì Git hỏi tới file trước rồi mới từ chối tên, còn LFS tới đó lấy file, và Windows gửi thông tin đăng nhập
+/// cho máy đó. `objects` là cây của commit, hoặc `:.lfsconfig` trong index. Trả về kèm những cái không tìm ra.
+pub fn away<'a>(git: impl Fn() -> Cmd<'a>, objects: &[Vec<u8>]) -> Result<(Vec<String>, Vec<String>), String> {
+    let out = git().args(["cat-file", "--batch"]).stdin([&objects.join(&b'\n')[..], b"\n"].concat()).run()?;
+    // Gặp cái hỏng thì Git dừng giữa chừng, những cái sau chưa được xem.
+    if out.code != 0 {
+        return Err(out.stderr);
+    }
+    let (mut names, mut lfs, mut missing) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
+    let mut rest = &out.stdout[..];
+    // Mỗi cái có một dòng "mã loại số-byte", rồi tới nội dung và một dấu xuống dòng.
+    while let Some(end) = rest.iter().position(|b| *b == b'\n') {
+        let line = String::from_utf8_lossy(&rest[..end]);
+        rest = &rest[end + 1..];
+        let [id, kind, size] = line.split(' ').collect::<Vec<_>>()[..] else {
+            missing.extend(line.strip_suffix(" missing").map(String::from));
+            continue;
+        };
+        let Some((mut tree, after)) = size.parse().ok().and_then(|size| rest.split_at_checked(size)) else { continue };
+        rest = after.strip_prefix(b"\n").unwrap_or(after);
+        if kind == "blob" {
+            lfs.insert(id.to_string());
+            continue;
+        }
+        // Mỗi mục trong cây là quyền, dấu cách, tên, byte 0, và mã ở dạng nhị phân.
+        while let Some(end) = tree.iter().position(|b| *b == 0) {
+            let next = end + 1 + id.len() / 2;
+            let entry = String::from_utf8_lossy(&tree[..end]);
+            let (mode, name) = entry.split_once(' ').unwrap_or_default();
+            if name.starts_with(['/', '\\']) {
+                names.insert(name.to_string());
+            } else if name.eq_ignore_ascii_case(".lfsconfig") && mode == "120000" {
+                names.insert(LFS_LINK.to_string());
+            } else if name.eq_ignore_ascii_case(".lfsconfig") {
+                lfs.insert(tree.get(end + 1..next).unwrap_or_default().iter().map(|b| format!("{b:02x}")).collect());
+            }
+            tree = tree.get(next..).unwrap_or_default();
+        }
+    }
+    let mut list: Vec<_> = names.into_iter().collect();
+    for id in lfs {
+        list.extend(lfs_away(git().args(["config", "--blob", &id]))?);
+    }
+    Ok((list, missing))
+}
+
+/// Cây của một commit, theo cách gọi của Git.
+pub fn tree(rev: impl AsRef<[u8]>) -> Vec<u8> {
+    [rev.as_ref(), b"^{tree}"].concat()
+}
+
 /// Remote là thư mục đi kèm repo hoặc ở máy khác, không phải máy chủ hay thư mục trên ổ đĩa máy này.
 /// Gửi lên một thư mục thì Git chạy hook của thư mục đó.
 fn folder(url: &str) -> bool {
@@ -122,12 +205,23 @@ fn risky(key: &str, value: &str, remotes: &[&str]) -> bool {
         return true;
     }
     match (section, last) {
-        ("remote", "url" | "pushurl") => folder(value),
+        // LFS cũng tới thư mục ghi ở đây. Nó giải mã địa chỉ, như %2F, nên chỉ xem đầu địa chỉ có phải `//` không là chưa đủ.
+        ("remote", "url" | "pushurl" | "lfsurl" | "lfspushurl") | ("lfs", "url" | "pushurl") => folder(value),
         ("branch", "remote" | "pushremote") | ("remote", "pushdefault") => {
             value != "." && !remotes.contains(&value) && !on_github(value)
         }
+        // `git fetch origin` thấy nhóm trùng tên thì ghép từng tên trong nhóm vào dòng lệnh.
+        ("remotes", _) => value.split([' ', '\t', '\n']).any(|name| !name.is_empty() && !remotes.contains(&name)),
+        // Repo thiếu file thì Git chạy `git fetch <giá trị>`.
+        ("extensions", "partialclone") => !remotes.contains(&value),
+        // Khi rebase, Git chạy `git-merge-<giá trị>`: có dấu gạch chéo thì thành một file trong repo.
+        ("pull", "twohead") => value.contains(['/', '\\']),
+        // Danh sách rebase được đổi sang bảng mã này, có bảng mã biến ký tự lạ thành dấu xuống dòng.
+        ("i18n", "commitencoding" | "logoutputencoding") => !["utf-8", "utf8"].contains(&lower.as_str()),
         // Có thể kèm `-F file`.
         ("branch", "mergeoptions") => value.contains(['/', '\\']),
+        // Đổi được mã viết tắt trong danh sách rebase sang một commit khác với commit mà app đã xem.
+        ("core", "disambiguate") => true,
         // Tắt đi thì nhánh ghi được file vào .git.
         ("core", "protectntfs") => !YES.contains(&lower.as_str()),
         // Git làm luôn trong submodule, kể cả những submodule không xem trước được.
@@ -203,7 +297,7 @@ fn leads_out(config: &str) -> bool {
     // Dấu ngoặc kép nằm đâu cũng được, còn dấu \ cuối dòng thì nối dòng sau vào.
     let config = config.replace('"', "").replace("\\\r\n", "").replace("\\\n", "").to_lowercase();
     let odd = |value: &str| value.trim_start().starts_with(['/', '\\', ':', '%']);
-    config.contains("include") || config.split('=').skip(1).any(odd)
+    ["include", ":///", "://\\"].iter().any(|t| config.contains(t)) || config.split('=').skip(1).any(odd)
 }
 
 /// Các cài đặt trỏ sang máy khác, trong file này và những file nó kèm theo. Git cũng chỉ theo tới 10 lớp.
@@ -224,26 +318,88 @@ fn far_settings(file: &Path, depth: u8, list: &mut Vec<String>) -> Result<(), St
     Ok(())
 }
 
-/// Mỗi dòng là một cài đặt, một hook hoặc một chỗ khác trong .git, của repo rồi tới từng submodule vì `git status` chạy
-/// cả cấu hình của submodule. Cấu hình chung của người dùng thì không tính.
+/// Kho của các submodule trong thư mục `dir`, là .git/modules: (đường dẫn, tên để hiện). Tên submodule có thể có dấu gạch chéo.
+fn stores(dir: &Path, shown: &str) -> Vec<(PathBuf, String)> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let store = |entry: fs::DirEntry| {
+        let (path, shown) = (entry.path(), format!("{shown}/{}", entry.file_name().to_string_lossy()));
+        if path.is_file() || path.join("HEAD").exists() { vec![(path, shown)] } else { stores(&path, &shown) }
+    };
+    entries.flat_map(store).collect()
+}
+
+/// Cây của những commit sẽ xuống đĩa khi làm tiếp, bỏ qua hay hủy việc đang dở.
+pub fn pending(dir: &Path) -> Vec<Vec<u8>> {
+    let mut trees = Vec::new();
+    for (path, name) in ["rebase-merge", "rebase-apply", "sequencer"].iter().flat_map(|d| files(&dir.join(d), d)) {
+        // Danh sách việc thì xem mọi dòng, trong đó gọi được cả tên nhánh và nhãn. File khác thì mã nằm ở dòng đầu.
+        let lines = if name.ends_with("todo") { usize::MAX } else { 1 };
+        let data = fs::read(path).unwrap_or_default();
+        let lines = data.split(|b| *b == b'\n').take(lines).filter(|line| !line.starts_with(b"#"));
+        for word in lines.flat_map(|line| line.split(|b| b" \t\r".contains(b))) {
+            trees.extend([tree(word), tree([b"refs/rewritten/", word].concat())]);
+        }
+    }
+    trees
+}
+
+/// Mỗi dòng là một cài đặt, một hook hoặc một chỗ khác trong .git, của repo rồi tới từng submodule: `git status` chạy cả cấu
+/// hình của submodule đang mở, còn gộp và gửi lên thì mở cả kho của submodule đang đóng. Cấu hình chung của người dùng thì
+/// không tính.
 /// `at` đứng đầu mọi dòng. Có chỗ dẫn ra ngoài mà chưa nằm trong `known` thì chỉ trả về những chỗ đó.
 fn found(repo: &Path, at: &str, known: &[String]) -> Result<Vec<String>, String> {
     let mut list: Vec<_> = elsewhere(repo)?.iter().map(|line| format!("{at}{line}")).collect();
     if !all_known(&list, known) {
         return Ok(list);
     }
+    // Submodule đang đóng thì chỉ còn kho, không có thư mục làm việc.
+    let place: &[&str] = if repo.join(".git").exists() { &[] } else { &["--git-dir=.", "--work-tree=."] };
     // Thiếu file thì Git tự đi lấy về, bằng chương trình ghi trong cài đặt của repo.
-    let ask =
-        |args: &[&str]| git(repo).read_only().env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.fsmonitor=false"]).args(args).ok();
-    let (config, dirs, index) = thread::scope(|s| {
+    let git_here = || {
+        let git = git(repo).read_only().env("GIT_NO_LAZY_FETCH", "1");
+        git.args(["-c", "core.fsmonitor=false"]).args(place)
+    };
+    let ask = |args: &[&str]| git_here().args(args).ok();
+    let (config, dirs, index, commits, lfs) = thread::scope(|s| {
         let dirs = ["--show-toplevel", "--git-dir", "--git-common-dir", "--git-path", "hooks"];
-        let dirs = s.spawn(move || ask(&[&["rev-parse", "--path-format=absolute"][..], &dirs].concat()));
+        // Sau các thư mục là mã của commit đang đứng và bản cất mà việc gộp đang dở sẽ lấy lại, cái nào có thì mới in ra.
+        let heads = ["--revs-only", "HEAD", "MERGE_AUTOSTASH"];
+        let dirs = s.spawn(move || ask(&[&["rev-parse", "--path-format=absolute"][..], &dirs, &heads].concat()));
         let index = s.spawn(move || ask(&["ls-files", "-s", "-z"]));
+        let commits = s.spawn(move || {
+            let mut objects = vec![tree("HEAD"), tree("MERGE_AUTOSTASH"), b":.lfsconfig".to_vec()];
+            // Việc đang dở trong submodule thì app không làm tiếp.
+            objects.extend(at.is_empty().then(|| pending(&git_dir(repo))).into_iter().flatten());
+            away(git_here, &objects)
+        });
+        let lfs = s.spawn(move || {
+            let file = repo.join(".lfsconfig");
+            match fs::symlink_metadata(&file) {
+                Ok(info) if info.is_symlink() => Ok(vec![LFS_LINK.to_string()]),
+                Ok(info) if info.is_file() => lfs_away(git_here().args(["config", "--file"]).args([file])),
+                _ => Ok(vec![]),
+            }
+        });
         let config = ask(&["config", "--includes", "--show-scope", "--list", "-z"]);
-        (config, dirs.join().unwrap(), index.join().unwrap())
+        (config, dirs.join().unwrap(), index.join().unwrap(), commits.join().unwrap(), lfs.join().unwrap())
     });
-    let (config, dirs, index) = (config?, dirs?, index?);
-    let [top, own, common, used] = dirs.lines().map(Path::new).collect::<Vec<_>>()[..] else { return Err(dirs) };
+    let (config, dirs, index, (commits, missing)) = (config?, dirs?, index?, commits?);
+    let [top, own, common, used, ref heads @ ..] = dirs.lines().map(Path::new).collect::<Vec<_>>()[..] else { return Err(dirs) };
+    for line in lfs?.into_iter().chain(commits) {
+        let line = if line.starts_with(".lfsconfig") { format!("{at}{line}") } else { format!("{at}commit = {line}") };
+        if !list.contains(&line) {
+            list.push(line);
+        }
+    }
+    // `git status` cũng đọc file này, và theo đường nối tới bất cứ đâu.
+    if repo.join(".gitmodules").is_symlink() {
+        list.push(format!("{at}.gitmodules (symlink)"));
+    }
+    // Có mà không đọc được thì chưa biết trong đó có gì, còn Git tới lúc cần sẽ tự đi lấy về.
+    let lost = missing.iter().filter(|name| ["HEAD^{tree}", "MERGE_AUTOSTASH^{tree}"].contains(&name.as_str())).count();
+    if heads.len() + lost > 2 {
+        list.extend(heads.iter().map(|id| format!("{at}commit = {}", id.display())));
+    }
 
     let mut fields = config.split('\0');
     let mut entries = Vec::new();
@@ -275,12 +431,19 @@ fn found(repo: &Path, at: &str, known: &[String]) -> Result<Vec<String>, String>
         list.extend(paths.lines().filter(|l| l.contains(['/', '\\'])).map(|l| format!("{at}.git/{name} = {}", l.trim())));
     }
 
+    // Rebase và `git am` luôn để lại một trong hai file này. Thiếu cả hai mà làm tiếp thì Git áp dụng thẳng bản vá nằm trong đó.
+    let patches = own.join("rebase-apply");
+    if patches.exists() && !["rebasing", "applying"].iter().any(|name| patches.join(name).exists()) {
+        list.push(format!("{at}.git/rebase-apply"));
+    }
+
     // Hai thư mục sau là cách khai báo remote đời cũ, Git vẫn còn đọc.
     let mut hooks: Vec<_> =
         ["hooks", "remotes", "branches"].iter().flat_map(|d| files(&common.join(d), &format!(".git/{d}"))).collect();
     if used != common.join("hooks") && (own_hooks || used.starts_with(top)) {
         hooks.extend(files(used, &used.strip_prefix(top).unwrap_or(used).to_string_lossy()));
     }
+    hooks.retain(|(path, _)| !lfs::is_hook(path));
     if !hooks.is_empty() {
         // Kèm mã nội dung để hook bị thay thì hỏi lại.
         let ids = git(repo).read_only().args(["hash-object", "--no-filters", "--"]).args(hooks.iter().map(|(p, _)| p)).ok()?;
@@ -295,16 +458,33 @@ fn found(repo: &Path, at: &str, known: &[String]) -> Result<Vec<String>, String>
         if stray(name) || (sub && name.contains('\u{fffd}')) {
             list.push(format!("{at}.git/index = {name}"));
         } else if sub && top.join(name).join(".git").exists() {
-            subs.push(name);
+            subs.push((top.join(name), name.to_string()));
+        }
+    }
+    let real = |(dir, _): &(PathBuf, String)| {
+        let to = text(dir.join(".git"));
+        let to = to.trim_start_matches("gitdir:").trim_start();
+        near(to).then(|| fs::canonicalize(dir.join(to)).ok())?
+    };
+    let open: Vec<_> = subs.iter().filter_map(real).collect();
+    for (path, shown) in stores(&own.join("modules"), ".git/modules") {
+        if path.is_file() {
+            // Git cũng đi theo dòng `gitdir:` trong đó.
+            list.push(format!("{at}{shown} = {}", text(path)));
+        } else if !fs::canonicalize(&path).is_ok_and(|path| open.contains(&path)) {
+            subs.push((path, shown));
         }
     }
     let inner: Vec<_> = thread::scope(|s| {
-        let all: Vec<_> =
-            subs.iter().map(|name| s.spawn(move || found(&top.join(name), &format!("{at}{name}: "), known))).collect();
+        let all: Vec<_> = subs.iter().map(|(dir, name)| s.spawn(move || found(dir, &format!("{at}{name}: "), known))).collect();
         all.into_iter().map(|t| t.join().unwrap()).collect()
     });
     for inner in inner {
-        list.extend(inner?);
+        match inner {
+            // Kho hỏng của submodule đang đóng: Git cũng không mở được nên không có gì trong đó chạy được.
+            Err(e) if e == "fatal: not a git repository: '.'" => {}
+            inner => list.extend(inner?),
+        }
     }
     Ok(list)
 }
@@ -379,6 +559,10 @@ pub fn trust(file: &Path, repo: &Path, shown: &[String]) -> Result<(), String> {
 
 /// Một lần xem: repo nào, bắt đầu lúc nào, kết quả.
 type Look = (PathBuf, Instant, Result<(), String>);
+
+/// Xem lại repo, chưa ổn thì là lỗi UNTRUSTED. Cài đặt có khi nằm trong một file đổi theo commit, nên việc gồm nhiều lệnh Git
+/// phải gọi nó sau mỗi lệnh đổi file, rồi mới chạy lệnh tiếp.
+pub type Again<'a> = &'a dyn Fn() -> Result<(), String>;
 
 /// Chốt chặn trước mọi lệnh đụng tới repo. Nhớ lần xem gần nhất.
 #[derive(Default)]

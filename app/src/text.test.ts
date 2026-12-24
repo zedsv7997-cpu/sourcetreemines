@@ -51,6 +51,13 @@ test('câu tiếng Việt chỉ dùng tiếng Anh khi gọi đúng tên một n�
   expect([...all('vi'), ...all('vi', true)].filter(s => english.test(rest(s)))).toEqual([])
 })
 
+test('mã lỗi nào của phần Rust cũng có câu giải thích', () => {
+  const rust = Object.values(import.meta.glob<string>('../../src-tauri/src/*.rs', { query: '?raw', import: 'default', eager: true })).join('')
+  const codes = [...rust.matchAll(/(?:Err|ok_or|ok_or_else|map_err)\((?:\|\w*\| )?(?:format!\()?"([A-Z_]{3,})/g)].map(m => m[1])
+  expect(codes.length).toBeGreaterThan(20)
+  expect(codes.filter(code => !Object.hasOwn(t.errors, code))).toEqual([])
+})
+
 test('tên nút giống nhau ở cả hai thứ tiếng', () => {
   for (const lang of ['vi', 'en'] as const) {
     speak(lang)
@@ -104,6 +111,32 @@ test('nhận ra các lỗi hay gặp của Git', () => {
     ['On branch main\nnothing to commit, working tree clean', 'nothing'],
     ['On branch main\nChanges not staged for commit:\n\tmodified:   a.txt\nno changes added to commit (use "git add" and/or "git commit -a")', 'nothing'],
     [' ! [remote rejected] main (refusing to delete the current branch: refs/heads/main)', 'defaultBranch'],
+    ['error: remote origin already exists.', 'nameTaken'],
+    ["fatal: 'a b' is not a valid remote name", 'badName'],
+    [' ! [rejected]        v1         -> v1  (would clobber existing tag)', 'tagDiffers'],
+    ['fatal: refusing to merge unrelated histories', 'unrelated'],
+    ["fatal: invalid refspec 'refs/heads/main:refs/heads/a b'", 'badName'],
+    ["fatal: couldn't find remote ref refs/heads/cu", 'branchGone'],
+    ["Your configuration specifies to merge with the ref 'refs/heads/cu'\nfrom the remote, but no such ref was fetched.", 'branchGone'],
+    ['error: the following file has staged content different from both the\nfile and the HEAD:\n    a.txt\n(use -f to force removal)', 'stagedOnly'],
+    ['error: patch failed: a.txt:1\nerror: a.txt: patch does not apply', 'misfit'],
+    ['error: b.txt: already exists in working directory', 'misfit'],
+    ['error: git diff header lacks filename information when removing 3 leading pathname components (line 5)', 'misfit'],
+    ['error: xa/a.txt: No such file or directory', 'misfit'],
+    ['fatal: Dirty index: cannot apply patches (dirty: b.txt)', 'dirty'],
+    ["fatal: transport 'file' not allowed\nfatal: clone of 'C:/x' into submodule path 'C:/a/phu' failed", 'localSub'],
+    ['fatal: remote error: upload-pack: not our ref 1234', 'lostSub'],
+    ['error: Server does not allow request for unadvertised object 1234', 'lostSub'],
+    ['error: the following file has local modifications:\n    phu\n(use --cached to keep the file, or -f to force removal)', 'dirtySub'],
+    ['fatal: please stage your changes to .gitmodules or stash them to proceed', 'gitmodules'],
+    ["fatal: 'phu' does not have a commit checked out", 'emptySub'],
+    ['fatal: Remote branch x not found in upstream origin', 'noBranch'],
+    ["git: 'lfs' is not a git command. See 'git --help'.", 'noLfs'],
+    ['Hook already exists: pre-push\n\n\t#!/bin/sh', 'hookTaken'],
+    ['batch response: This repository exceeded its LFS budget. The account responsible for the budget should increase it to restore access.', 'lfsQuota'],
+    ['batch response: This repository is over its data quota.', 'lfsQuota'],
+    ['Error downloading object: a.png (1234): Smudge error: Error downloading a.png: [1234] Object does not exist on the server', 'lfsGone'],
+    ['These objects to be pruned are missing on remote:\n * 1234', 'lfsUnsent'],
     ['error: lint hỏng', undefined],
   ]
   for (const [error, hint] of cases) expect([error, known(error)]).toEqual([error, hint])

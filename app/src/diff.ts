@@ -41,7 +41,7 @@ export function parseDiff(text: string): Diff {
 
 function describe(head: string[]): string {
   const value = (key: string) => head.find(l => l.startsWith(key))?.slice(key.length)
-  if (head.some(l => /^Binary files .* differ$/.test(l))) return t.binary
+  if (head.some(l => /^Binary files (.* )?differ$/.test(l))) return t.binary
   if (value('new file mode')) return t.newEmpty
   if (value('deleted file mode')) return t.deletedEmpty
   if (value('old mode')) return t.modeOnly(value('old mode ')!, value('new mode ')!)

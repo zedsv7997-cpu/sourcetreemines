@@ -7,7 +7,7 @@ import { api, PAGE, type Commit, type CommitFile, type LogView, type RefLabel, t
 import { DiffView } from './DiffView'
 import { commitColors, edgePath, laneCount, layout, line, lineName } from './graph'
 import { t } from './text'
-import { BranchLabel, Drop, errorText, FilePath, formatDate, gitDate, Kind, List, longDate, Ring, SearchBox, Split, stashName, useSort } from './ui'
+import { BranchLabel, Drop, errorText, FilePath, formatDate, gitDate, Kind, List, longDate, Ring, SearchBox, Split, stashName, useKeys, useSort, type MenuItem } from './ui'
 
 const ROW = 19
 const LANE = 12
@@ -131,9 +131,10 @@ function Table({ commits, selected, jump, names, graph, onSelect, onMenu, childr
   )
 }
 
-/** Khung chi tiết chia Trái (thông tin + danh sách tệp) | Phải (Diff) chuẩn Sourcetree. */
-function Detail({ repo, id, files: read, children }: {
-  repo: string; id: string; files: (repo: string, id: string) => Promise<CommitFile[]>; children: ReactNode
+/** Khung chi tiết chia Trái (thông tin + danh sách tệp) | Phải (Diff) chuẩn Sourcetree. `menuOf`: menu chuột phải của một tệp. */
+function Detail({ repo, id, files: read, menuOf, onMenu, children }: {
+  repo: string; id: string; files: (repo: string, id: string) => Promise<CommitFile[]>
+  menuOf?: (f: CommitFile) => MenuItem[]; onMenu?: (e: MouseEvent, items: MenuItem[]) => void; children: ReactNode
 }) {
   const [files, setFiles] = useState<{ list: CommitFile[]; error?: string }>({ list: [] })
   const [path, setPath] = useState<string | null>(null)
@@ -150,7 +151,9 @@ function Detail({ repo, id, files: read, children }: {
   const { menu, sorted } = useSort([t.sortedStatus, t.sortedPath])
   const list = sorted(files.list, f => f.status)
   const file = list.find(f => f.path === path) ?? list[0]
+  useKeys(file && menuOf ? menuOf(file) : [])
   const load = useCallback(() => api.diffCommit(repo, file!), [repo, file?.id, file?.path])
+  const image = useCallback((old: boolean) => api.imageCommit(repo, file!, old), [load])
   const left = (
     <div className="flex h-full flex-col bg-background">
       <div className="flex h-7.5 shrink-0 items-center gap-3 border-b bg-surface-2 px-0.5">{menu}<span className="truncate">{t.files(list.length)}</span></div>
@@ -158,7 +161,8 @@ function Detail({ repo, id, files: read, children }: {
       {error && <p className="px-1.5 py-2 text-del">{error}</p>}
       <List className="min-h-0 flex-1 overflow-y-auto" aria-label={t.commitFiles}>
         {list.map(f => (
-          <div key={f.path} role="option" className="row" aria-selected={f === file} onClick={() => setPath(f.path)}>
+          <div key={f.path} role="option" className="row" aria-selected={f === file} onClick={() => setPath(f.path)}
+            onContextMenu={menuOf && (e => { setPath(f.path); onMenu!(e, menuOf(f)) })}>
             <Kind code={f.status} /><FilePath path={f.path} orig={f.orig} />
           </div>
         ))}
@@ -168,7 +172,7 @@ function Detail({ repo, id, files: read, children }: {
   const diff = (
     <div className="flex h-full flex-col bg-background">
       <div className="flex h-7.5 shrink-0 items-center gap-2 border-b bg-surface-2 px-1.5">{file && <><Kind code={file.status} /><FilePath path={file.path} orig={file.orig} /></>}</div>
-      <div className="min-h-0 flex-1">{file && <DiffView id={`${file.id} ${file.path}`} load={load} />}</div>
+      <div className="min-h-0 flex-1">{file && <DiffView id={`${file.id} ${file.path}`} load={load} sides={{ path: file.path, load: image }} />}</div>
     </div>
   )
   return <Split id="detail" fixed={0} size={532} min={260} rest={300}>{left}{diff}</Split>
@@ -177,7 +181,7 @@ function Detail({ repo, id, files: read, children }: {
 const Field = ({ name, children }: { name: string; children: ReactNode }) => <p className="break-all"><b className="font-semibold">{name}:</b> {children}</p>
 
 /** Màn hình Lịch sử như Sourcetree: trên là thanh lọc và bảng năm cột, dưới chia Thông tin + Tệp | Diff. */
-export function History({ repo, commits, more, names, selected, jump, view, work, searching, onView, onSelect, onGoto, onMore, onMenu }: {
+export function History({ repo, commits, more, names, selected, jump, view, work, searching, fileMenu, onView, onSelect, onGoto, onMore, onMenu, onFileMenu }: {
   repo: string; commits: Commit[]; names: Map<string, number>; selected: string | null
   /** Có thể còn commit cũ chưa tải. */
   more: boolean
@@ -189,6 +193,7 @@ export function History({ repo, commits, more, names, selected, jump, view, work
   /** Mở từ mục Search: đưa con trỏ vào ô tìm. */
   searching: boolean
   onView: (v: LogView) => void; onSelect: (id: string) => void; onGoto: (id: string) => void; onMore: () => void; onMenu: (e: MouseEvent, c: Commit) => void
+  fileMenu: (f: CommitFile) => MenuItem[]; onFileMenu: (e: MouseEvent, items: MenuItem[]) => void
 }) {
   const [query, setQuery] = useState('')
   const [count, setCount] = useState(PAGE)
@@ -258,7 +263,7 @@ export function History({ repo, commits, more, names, selected, jump, view, work
       </div>
 
       {commit.id === WORK ? work!.pane : (
-        <Detail repo={repo} id={commit.id} files={api.commitFiles}>
+        <Detail repo={repo} id={commit.id} files={api.commitFiles} menuOf={fileMenu} onMenu={onFileMenu}>
           <Field name={t.colCommit}>{commit.id} [{commit.id.slice(0, 7)}]</Field>
           {commit.parents.length > 0 && <Field name={t.parents}>{commit.parents.map(id => <button key={id} type="button" className="mr-1.5 text-primary hover:underline" onClick={() => onGoto(id)}>{id.slice(0, 7)}</button>)}</Field>}
           <Field name={t.colAuthor}>{commit.author} &lt;{commit.email}&gt;</Field>

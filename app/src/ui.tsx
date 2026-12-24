@@ -1,9 +1,9 @@
 import { ArrowRight, ChevronDown, CircleAlert, Copy, FileQuestion, GitBranch, Minus, Pencil, Plus, Search, Tag, X, type LucideIcon } from 'lucide-react'
-import { useId, useLayoutEffect, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { usePanelRef } from 'react-resizable-panels'
 import { Button } from '@/components/ui/button'
 import {
-  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
+  DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent,
   DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
@@ -11,6 +11,8 @@ import { cn } from '@/lib/utils'
 import { known, lang, t } from './text'
 
 export const folder = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
+/** Các phần mở rộng, không lặp lại. Tệp không có thì là `undefined`. */
+export const extensionsOf = (paths: string[]) => [...new Set(paths.map(p => /[^/]\.([^./]+)$/.exec(p)?.[1]))]
 
 /** Ký tự điều khiển chiều chữ làm code hoặc cài đặt hiện ra khác với thứ sẽ chạy, nên hiện mã của nó. */
 export const plain = (text: string) => text.replace(/[\u202a-\u202e\u2066-\u2069]/g, c => `[U+${c.charCodeAt(0).toString(16).toUpperCase()}]`)
@@ -78,33 +80,59 @@ export function Split({ id, vertical, fixed, size, min, rest = 160, seamless, ch
   )
 }
 
-/** Danh sách chọn một dòng; mũi tên lên/xuống chuyển dòng. */
+/** Mũi tên lên/xuống chuyển dòng như bấm vào dòng đó, giữ Shift thì như Shift và bấm. Danh sách chọn được nhiều dòng thì đánh dấu dòng bấm gần nhất bằng `data-at`. */
 export function List(props: ComponentProps<'div'>) {
   const move = (e: KeyboardEvent<HTMLElement>) => {
     if (e.target !== e.currentTarget || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return
     e.preventDefault()
     const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=option]')]
-    const at = rows.findIndex(r => r.getAttribute('aria-selected') === 'true')
+    const last = rows.findIndex(r => r.dataset.at), at = last < 0 ? rows.findIndex(r => r.getAttribute('aria-selected') === 'true') : last
     const next = rows[e.key === 'ArrowDown' ? at + 1 : Math.max(0, at - 1)]
-    next?.click()
+    next?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: e.shiftKey }))
     next?.scrollIntoView({ block: 'nearest' })
   }
   return <div role="listbox" tabIndex={0} onKeyDown={move} {...props} />
 }
 
-/** `onMenu`: chuột phải vào chính mục này. */
-export type MenuItem = { label: string; run?: () => void; danger?: boolean; disabled?: boolean; checked?: boolean; items?: MenuItem[]; onMenu?: (e: MouseEvent) => void } | '-'
+/** `onMenu`: chuột phải vào chính mục này. `keys`: phím tắt, viết như Sourcetree, ví dụ "Shift+Ctrl+P". */
+export type MenuItem = { label: string; keys?: string; run?: () => void; danger?: boolean; disabled?: boolean; checked?: boolean; items?: MenuItem[]; onMenu?: (e: MouseEvent) => void } | '-'
 export interface MenuState { x: number; y: number; items: MenuItem[] }
+
+const Keys = ({ children }: { children?: string }) => children && <DropdownMenuShortcut className="pl-6 text-[11px] tracking-normal" aria-hidden>{children}</DropdownMenuShortcut>
+const spoken = (keys?: string) => keys?.replace('Ctrl', 'Control')
 
 export const MenuItems = ({ items }: { items: MenuItem[] }) => items.map((i, n) =>
   i === '-' ? <DropdownMenuSeparator key={n} />
   : i.items ? (
     <DropdownMenuSub key={n}>
-      <DropdownMenuSubTrigger>{i.label}</DropdownMenuSubTrigger>
+      <DropdownMenuSubTrigger aria-keyshortcuts={spoken(i.keys)} className={i.keys && '[&>svg]:ml-0'}>{i.label}<Keys>{i.keys}</Keys></DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-48"><MenuItems items={i.items} /></DropdownMenuSubContent>
     </DropdownMenuSub>
   ) : i.checked !== undefined ? <DropdownMenuCheckboxItem key={n} checked={i.checked} closeOnClick onClick={i.run}>{i.label}</DropdownMenuCheckboxItem>
-  : <DropdownMenuItem key={n} variant={i.danger ? 'destructive' : 'default'} disabled={i.disabled} onClick={i.run} onContextMenu={i.onMenu}>{i.label}</DropdownMenuItem>)
+  : <DropdownMenuItem key={n} variant={i.danger ? 'destructive' : 'default'} disabled={i.disabled} aria-keyshortcuts={spoken(i.keys)} onClick={i.run} onContextMenu={i.onMenu}>{i.label}<Keys>{i.keys}</Keys></DropdownMenuItem>)
+
+/** Ô nhập và Windows tự làm các phím này, menu chỉ ghi cho biết. */
+const BUILT_IN = ['Ctrl+X', 'Ctrl+C', 'Ctrl+V', 'Ctrl+A', 'Alt+F4']
+const SIGNS: Record<string, string> = { Equal: 'Plus', NumpadAdd: 'Plus', Minus: 'Minus', NumpadSubtract: 'Minus' }
+/** Số, cộng, trừ thì xem phím nào được bấm, vì giữ Shift hay gõ tiếng Việt là ra chữ khác. */
+function pressed({ key, code, shiftKey, ctrlKey, altKey }: globalThis.KeyboardEvent) {
+  const name = /^Digit(\d)$/.exec(code)?.[1] ?? SIGNS[code] ?? (key.length === 1 ? key.toUpperCase() : key)
+  return [shiftKey && 'Shift', ctrlKey && 'Ctrl', altKey && 'Alt', name].filter(Boolean).join('+')
+}
+
+/** Bấm phím tắt của một mục cũng như bấm vào mục đó. Đang có hộp thoại, menu hoặc việc chạy dở thì thôi. */
+export function useKeys(items: MenuItem[]) {
+  useEffect(() => {
+    const press = (e: globalThis.KeyboardEvent) => {
+      const keys = pressed(e), item = items.find(i => i !== '-' && i.keys === keys)
+      if (!item || item === '-' || BUILT_IN.includes(keys)) return
+      e.preventDefault()
+      if (!e.repeat && !item.disabled && !document.querySelector('[role=dialog], [role=alertdialog], [role=menu], fieldset:disabled')) item.run?.()
+    }
+    addEventListener('keydown', press)
+    return () => removeEventListener('keydown', press)
+  })
+}
 
 /** Nút thả xuống trông như ô chọn. */
 export const Drop = ({ label, items }: { label: string; items: MenuItem[] }) => (
@@ -183,10 +211,10 @@ export function editMenu(): MenuItem[] {
     return navigator.clipboard.writeText(b ? b.value.slice(b.selectionStart ?? 0, b.selectionEnd ?? 0) : String(getSelection()))
   }
   return [
-    { label: t.cutText, run: () => { if (box()) copy().then(() => type('delete')) } },
-    { label: t.copyText, run: () => { copy() } },
-    { label: t.pasteText, run: () => { navigator.clipboard.readText().then(text => { if (box()) type('insertText', text) }) } },
-    '-', { label: t.selectAll, run: () => { box()?.focus(); box()?.select() } },
+    { label: t.cutText, keys: 'Ctrl+X', run: () => { if (box()) copy().then(() => type('delete')) } },
+    { label: t.copyText, keys: 'Ctrl+C', run: () => { copy() } },
+    { label: t.pasteText, keys: 'Ctrl+V', run: () => { navigator.clipboard.readText().then(text => { if (box()) type('insertText', text) }) } },
+    '-', { label: t.selectAll, keys: 'Ctrl+A', run: () => { box()?.focus(); box()?.select() } },
   ]
 }
 

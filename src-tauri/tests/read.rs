@@ -1,5 +1,5 @@
 mod common;
-use common::Repo;
+use common::{Repo, junction};
 use std::{fs, path::Path};
 use treemine_lib::{git::git, read::*};
 
@@ -128,8 +128,22 @@ fn log_parents_and_refs() {
     assert_eq!(on_first, [("main", "branch"), ("origin/main", "remote"), ("v1", "tag")]);
     assert_eq!(log(&r.path, 1, LogView::ALL).unwrap().len(), 1);
     let b = branches(&r.path).unwrap();
-    assert!(b.contains(&Branch { name: "nhánh/x".into(), id: second, remote: false, current: true }));
-    assert!(b.contains(&Branch { name: "origin/main".into(), id: first, remote: true, current: false }));
+    assert!(b.contains(&Branch {
+        name: "nhánh/x".into(),
+        id: second,
+        remote: false,
+        current: true,
+        upstream: None,
+        target: None
+    }));
+    assert!(b.contains(&Branch {
+        name: "origin/main".into(),
+        id: first,
+        remote: true,
+        current: false,
+        upstream: None,
+        target: None
+    }));
 }
 
 #[test]
@@ -350,4 +364,172 @@ fn search_covers_the_whole_history() {
     assert_eq!(find(&id[..9].to_uppercase(), 9), ["khác"]);
     assert_eq!(find("việc", 2), ["việc 5", "việc 4"]);
     assert_eq!(find("--all", 9), [""; 0]);
+}
+
+/// Từng dòng dưới dạng "mã ngắn|người viết|nội dung"; dòng chưa ghi thì mã là "-".
+fn blamed(r: &Repo, path: &str, id: Option<&str>) -> Vec<String> {
+    let short = |id: &str| if id.trim_matches('0').is_empty() { "-".into() } else { r.git(&["log", "-1", "--format=%s", id]) };
+    let lines = blame(&r.path, path, id).unwrap().lines;
+    lines.iter().map(|l| format!("{}|{}|{}", short(&l.id), l.author, l.text)).collect()
+}
+
+#[test]
+fn blame_tells_who_wrote_each_line() {
+    let r = Repo::new();
+    r.commit("thư mục/[a] có dấu.txt", "một\nauthor Kẻ Gian\nba\n", "đầu");
+    r.git(&["config", "user.name", "Người Khác"]);
+    r.commit("thư mục/[a] có dấu.txt", "một\nauthor Kẻ Gian\nBA\r\n", "sửa ba");
+    r.git(&["mv", "thư mục/[a] có dấu.txt", "tên mới.txt"]);
+    r.git(&["commit", "-q", "-m", "đổi tên"]);
+    r.write("tên mới.txt", "không\nmột\nauthor Kẻ Gian\nBA\r\n");
+    assert_eq!(
+        blamed(&r, "tên mới.txt", None),
+        ["-|Not Committed Yet|không", "đầu|Người Thử|một", "đầu|Người Thử|author Kẻ Gian", "sửa ba|Người Khác|BA"]
+    );
+}
+
+#[test]
+fn blame_at_a_commit() {
+    let r = Repo::new();
+    r.commit("a.txt", "1\n2\n", "đầu");
+    let first = r.git(&["rev-parse", "HEAD"]);
+    r.commit("a.txt", "1\nhai\n", "sau");
+    fs::remove_file(r.path.join("a.txt")).unwrap();
+    assert_eq!(blamed(&r, "a.txt", Some(&first)), ["đầu|Người Thử|1", "đầu|Người Thử|2"]);
+    assert_eq!(blame(&r.path, "a.txt", None).unwrap_err(), "GONE\ta.txt");
+    assert_eq!(blame(&r.path, "a.txt", Some("HEAD")).unwrap_err(), "BAD_ID");
+}
+
+#[test]
+fn blame_of_odd_files() {
+    let r = Repo::new();
+    r.commit("trống.txt", "", "một");
+    assert!(blame(&r.path, "trống.txt", None).unwrap().lines.is_empty());
+    r.write("mới.txt", "chưa ghi\nkhông xuống dòng");
+    r.git(&["add", "mới.txt"]);
+    assert_eq!(blamed(&r, "mới.txt", None), ["-|Not Committed Yet|chưa ghi", "-|Not Committed Yet|không xuống dòng"]);
+    r.commit("dài.txt", &format!("{}\nngắn\n", "x".repeat(3000)), "hai");
+    let long = blame(&r.path, "dài.txt", None).unwrap();
+    assert_eq!((long.cut, long.lines[0].text.len(), long.lines[1].text.as_str()), (true, 2000, "ngắn"));
+    assert!(!blame(&r.path, "mới.txt", None).unwrap().cut);
+}
+
+/// Xem ai viết cũng như xem diff: không chạy chương trình đổi nội dung mà kho cài, và không đọc ra ngoài kho.
+#[test]
+fn blame_runs_nothing_and_stays_inside() {
+    let r = Repo::new();
+    r.commit(".gitattributes", "*.txt diff=x\n", "một");
+    r.commit("a.txt", "1\n", "hai");
+    r.git(&["config", "diff.x.textconv", "touch chay.dau; cat"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    assert_eq!(blamed(&r, "a.txt", None), ["hai|Người Thử|1"]);
+    assert_eq!(blamed(&r, "a.txt", Some(&head)), ["hai|Người Thử|1"]);
+    assert!(!r.exists("chay.dau"));
+    let away = r.path.parent().unwrap().join("ngoài");
+    fs::create_dir(&away).unwrap();
+    fs::write(away.join("x.txt"), "bí mật").unwrap();
+    junction(&r.path.join("nối"), &away);
+    for (path, error) in [("../ngoài/x.txt", "GONE"), ("nối/x.txt", "LINKED"), (".git/config", "GONE")] {
+        assert_eq!(blame(&r.path, path, None).unwrap_err(), format!("{error}\t{path}"));
+        assert!(blame(&r.path, path, Some(&head)).is_err());
+    }
+}
+
+/// Ảnh giả: chỉ cần có byte 0 để Git coi là nhị phân.
+fn png(name: &str) -> String {
+    format!("\u{0}PNG {name}")
+}
+
+/// Bản cũ và bản mới của tệp ở phần Thay đổi. Bản nào không có thì rỗng.
+fn sides(r: &Repo, path: &str, staged: bool) -> [String; 2] {
+    let file = status(&r.path).unwrap().files.into_iter().find(|f| f.path == path).unwrap();
+    [true, false].map(|old| String::from_utf8(image_file(&r.path, &file, staged, old).unwrap()).unwrap())
+}
+
+#[test]
+fn both_images_of_a_change() {
+    let r = Repo::new();
+    r.commit("ảnh/[1] cũ.png", &png("ghi"), "một");
+    r.write("ảnh/[1] cũ.png", &png("chọn"));
+    r.git(&["add", "."]);
+    r.write("ảnh/[1] cũ.png", &png("đĩa"));
+    r.write("mới.png", &png("mới"));
+    assert_eq!(sides(&r, "ảnh/[1] cũ.png", true), [png("ghi"), png("chọn")]);
+    assert_eq!(sides(&r, "ảnh/[1] cũ.png", false), [png("chọn"), png("đĩa")]);
+    assert_eq!(sides(&r, "mới.png", false), [String::new(), png("mới")]);
+    r.git(&["add", "mới.png"]);
+    assert_eq!(sides(&r, "mới.png", true), [String::new(), png("mới")]);
+    fs::remove_file(r.path.join("ảnh/[1] cũ.png")).unwrap();
+    assert_eq!(sides(&r, "ảnh/[1] cũ.png", false), [png("chọn"), String::new()]);
+    r.git(&["commit", "-q", "-a", "-m", "hai"]);
+    r.git(&["mv", "mới.png", "tên khác.png"]);
+    assert_eq!(sides(&r, "tên khác.png", true), [png("mới"), png("mới")]);
+}
+
+#[test]
+fn both_images_of_a_commit() {
+    let r = Repo::new();
+    let sides = |id: &str, path: &str| {
+        let file = commit_files(&r.path, id).unwrap().into_iter().find(|f| f.path == path).unwrap();
+        [true, false].map(|old| String::from_utf8(image_commit(&r.path, &file, old).unwrap()).unwrap())
+    };
+    r.commit("a.png", &png("một"), "một");
+    let first = r.git(&["rev-parse", "HEAD"]);
+    r.commit("a.png", &png("hai"), "hai");
+    let second = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["mv", "a.png", "b.png"]);
+    r.git(&["commit", "-q", "-m", "ba"]);
+    let third = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["rm", "-q", "b.png"]);
+    r.git(&["commit", "-q", "-m", "bốn"]);
+    let last = r.git(&["rev-parse", "HEAD"]);
+    assert_eq!(sides(&first, "a.png"), [String::new(), png("một")]);
+    assert_eq!(sides(&second, "a.png"), [png("một"), png("hai")]);
+    assert_eq!(sides(&third, "b.png"), [png("hai"), png("hai")]);
+    assert_eq!(sides(&last, "b.png"), [png("hai"), String::new()]);
+    // Tệp chưa theo dõi trong một bản cất nằm ở commit riêng, commit đó không có cha.
+    r.write("cất.png", &png("cất"));
+    r.git(&["stash", "-q", "-u"]);
+    let stash = stashes(&r.path).unwrap().remove(0);
+    let file = stash_files(&r.path, &stash.id).unwrap().remove(0);
+    assert_eq!(file.status, '?');
+    assert!(image_commit(&r.path, &file, true).unwrap().is_empty());
+    assert_eq!(image_commit(&r.path, &file, false).unwrap(), png("cất").into_bytes());
+}
+
+/// Khi có xung đột thì hai bản là của hai bên, để biết nên lấy bên nào.
+#[test]
+fn both_images_of_a_conflict() {
+    let r = Repo::new();
+    r.commit("a.png", &png("gốc"), "gốc");
+    r.git(&["switch", "-q", "-c", "b"]);
+    r.commit("a.png", &png("bên kia"), "b");
+    r.git(&["switch", "-q", "main"]);
+    r.commit("a.png", &png("bên này"), "main");
+    assert!(git(&r.path).args(["merge", "b"]).ok().is_err());
+    assert_eq!(sides(&r, "a.png", false), [png("bên này"), png("bên kia")]);
+}
+
+#[test]
+fn images_stay_inside_the_repo_and_small() {
+    let r = Repo::new();
+    r.write("trong.png", &png("được"));
+    let away = r.path.parent().unwrap().join("ngoài");
+    fs::create_dir(&away).unwrap();
+    fs::write(away.join("x.png"), "bí mật").unwrap();
+    junction(&r.path.join("nối"), &away);
+    let mut file = status(&r.path).unwrap().files.into_iter().find(|f| f.path == "trong.png").unwrap();
+    for (path, error) in [("../ngoài/x.png", "GONE"), ("nối/x.png", "LINKED"), (".git/config", "GONE")] {
+        file.path = path.into();
+        assert_eq!(image_file(&r.path, &file, false, false).unwrap_err(), format!("{error}\t{path}"));
+    }
+    let big = vec![0; 21 * 1024 * 1024];
+    fs::write(r.path.join("to.png"), &big).unwrap();
+    file.path = "to.png".into();
+    assert_eq!(image_file(&r.path, &file, false, false).unwrap_err(), "BIG_IMAGE");
+    r.git(&["add", "to.png"]);
+    r.git(&["commit", "-q", "-m", "to"]);
+    let file = CommitFile { status: 'A', path: "to.png".into(), orig: None, id: r.git(&["rev-parse", "HEAD"]) };
+    assert_eq!(image_commit(&r.path, &file, false).unwrap_err(), "BIG_IMAGE");
+    assert_eq!(image_commit(&r.path, &CommitFile { id: "HEAD".into(), ..file }, false).unwrap_err(), "BAD_ID");
 }

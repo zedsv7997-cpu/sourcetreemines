@@ -1,9 +1,9 @@
-import { ArrowRightLeft, ChevronRight, Cloud, Ellipsis, GitBranch, Monitor, Tag as TagIcon, UserRound } from 'lucide-react'
+import { ArrowRightLeft, ChevronRight, Cloud, Ellipsis, FolderGit2, GitBranch, Monitor, Tag as TagIcon, UserRound } from 'lucide-react'
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
-import type { Account, Branch, Stash, Status, Tag } from './api'
+import type { Account, Branch, Remote, Stash, Status, Submodule, Tag } from './api'
 import { t } from './text'
 import { StashIcon, type View } from './TitleBar'
 import { formatDate, Ring, SearchBox, stashName } from './ui'
@@ -13,8 +13,10 @@ interface Props {
   view: View
   onView: (v: View) => void
   branches: Branch[]
+  remotes: Remote[]
   tags: Tag[]
   stashes: Stash[]
+  submodules: Submodule[]
   /** Bản cất đang xem. */
   stash: string | null
   account: Account
@@ -22,30 +24,46 @@ interface Props {
   onGoto: (id: string) => void
   onCheckout: (b: Branch) => void
   onStash: (s: Stash) => void
+  onSubmodule: (s: Submodule) => void
+  /** Menu của cả nhóm Remotes, và của từng remote. */
+  onRemotesMenu: (e: MouseEvent) => void
+  onRemoteMenu: (e: MouseEvent, r: Remote) => void
   onBranchMenu: (e: MouseEvent, b: Branch) => void
   onTagMenu: (e: MouseEvent, t: Tag) => void
   onStashMenu: (e: MouseEvent, s: Stash) => void
+  /** Menu của cả nhóm Submodules, và của từng submodule. */
+  onSubmodulesMenu: (e: MouseEvent) => void
+  onSubmoduleMenu: (e: MouseEvent, s: Submodule) => void
   onAccount: () => void
 }
 
 const HEADING = 'flex items-center gap-2 text-[13px] text-muted-foreground uppercase [&_svg]:shrink-0'
 /** Tên nhánh, thẻ… thụt vào ngang chữ của tiêu đề nhóm. */
 const INDENT = 'pl-13.5'
+/** Các nút ở cuối dòng, chỉ hiện khi rê chuột hoặc đi bằng phím Tab. */
+const MORE = 'pointer-events-none absolute top-0 right-0 flex h-full items-center bg-sidebar opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
 
-/** Nhóm đóng mở được, app nhớ trạng thái. Lần đầu chỉ mở Branches như Sourcetree; đang lọc thì mở hết. */
-function Group({ id, title, icon, filtering, children }: { id: string; title: string; icon: ReactNode; filtering: boolean; children: ReactNode }) {
+/** Nút ba chấm mở menu, thay cho chuột phải. */
+const More = ({ of, onMenu }: { of: string; onMenu: (e: MouseEvent) => void }) =>
+  <Button variant="ghost" size="icon-sm" className="disabled:opacity-0" aria-label={t.actionsFor(of)} title={t.actionsFor(of)} onClick={onMenu}><Ellipsis /></Button>
+
+/** Nhóm đóng mở được, app nhớ trạng thái. Lần đầu chỉ mở Branches như Sourcetree; đang lọc thì mở hết. Không có `icon` là một remote trong nhóm Remotes. */
+function Group({ id, title, icon, filtering, onMenu, children }: { id: string; title: string; icon?: ReactNode; filtering: boolean; onMenu?: (e: MouseEvent) => void; children: ReactNode }) {
   const key = `group-${id}`
-  const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (id === 'branches' ? 'open' : '')) === 'open')
+  const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (id === 'branches' || !icon ? 'open' : '')) === 'open')
   const change = (open: boolean) => {
     setOpen(open)
     localStorage.setItem(key, open ? 'open' : 'closed')
   }
   return (
     <Collapsible open={open || filtering} onOpenChange={change}>
-      <CollapsibleTrigger className={cn(HEADING, 'h-8.75 w-full gap-1.75 pr-2 pl-2 hover:text-foreground [&_svg]:size-5 [&_svg]:stroke-[1.4]')}>
-        <ChevronRight className={cn('size-4! stroke-2! transition-transform', (open || filtering) && 'rotate-90')} aria-hidden />
-        {icon}<span className="truncate">{title}</span>
-      </CollapsibleTrigger>
+      <div className="group relative" onContextMenu={onMenu}>
+        <CollapsibleTrigger className={icon ? cn(HEADING, 'h-8.75 w-full gap-1.75 pr-2 pl-2 hover:text-foreground [&_svg]:size-5 [&_svg]:stroke-[1.4]') : 'flex h-6.25 w-full items-center gap-1 pr-2 pl-8.5 hover:bg-hover'}>
+          <ChevronRight className={cn('size-4! shrink-0 stroke-2! transition-transform', (open || filtering) && 'rotate-90')} aria-hidden />
+          {icon}<span className="truncate">{title}</span>
+        </CollapsibleTrigger>
+        {onMenu && <span className={MORE}><More of={title} onMenu={onMenu} /></span>}
+      </div>
       <CollapsibleContent>{children}</CollapsibleContent>
     </Collapsible>
   )
@@ -54,18 +72,16 @@ function Group({ id, title, icon, filtering, children }: { id: string; title: st
 /** Vòng tròn trước nhánh đang đứng. */
 const Here = () => <span className="absolute left-8.5 grid h-full place-items-center"><Ring /></span>
 
-function Item({ label, title, here, selected, extra, onClick, onDouble, onMenu }: {
-  label: string; title: string; here?: boolean; selected?: boolean; extra?: ReactNode
-  onClick: () => void; onDouble?: () => void; onMenu: (e: MouseEvent) => void
+/** `short`: chữ hiện thay cho `label` khi dòng nằm dưới tên remote. */
+function Item({ label, short, title, here, dim, selected, extra, onClick, onDouble, onMenu }: {
+  label: string; short?: string; title: string; here?: boolean; dim?: boolean; selected?: boolean; extra?: ReactNode
+  onClick?: () => void; onDouble?: () => void; onMenu: (e: MouseEvent) => void
 }) {
   return (
-    <div className={cn('row group relative p-0', 'h-6.25', here && 'font-semibold')} aria-current={here ? 'location' : selected} onContextMenu={onMenu}>
+    <div className={cn('row group relative p-0', 'h-6.25', here && 'font-semibold', dim && 'text-muted-foreground')} aria-current={here ? 'location' : selected} onContextMenu={onMenu}>
       {here && <Here />}
-      <button type="button" className={cn('flex h-full min-w-0 flex-1 items-center pr-2 text-left', INDENT)} title={title} onClick={onClick} onDoubleClick={onDouble}><span className="truncate">{label}</span></button>
-      <div className="pointer-events-none absolute right-0 flex h-full items-center bg-sidebar opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
-        {extra}
-        <Button variant="ghost" size="icon-sm" className="disabled:opacity-0" aria-label={t.actionsFor(label)} title={t.actionsFor(label)} onClick={onMenu}><Ellipsis /></Button>
-      </div>
+      <button type="button" aria-label={short && label} className={cn('flex h-full min-w-0 flex-1 items-center pr-2 text-left', short ? 'pl-17.5' : INDENT)} title={title} onClick={onClick} onDoubleClick={onDouble}><span className="truncate">{short ?? label}</span></button>
+      <div className={MORE}>{extra}<More of={label} onMenu={onMenu} /></div>
     </div>
   )
 }
@@ -75,8 +91,8 @@ export function Sidebar(p: Props) {
   const [query, setQuery] = useState('')
   const text = query.trim().toLowerCase(), filtering = !!text
   const has = (name: string) => name.toLowerCase().includes(text)
-  const branch = (b: Branch) => (
-    <Item key={b.name} label={b.name} here={b.current} title={b.name}
+  const branch = (b: Branch, short?: string) => (
+    <Item key={b.name} label={b.name} short={short} here={b.current} title={b.name}
       extra={!b.current && (
         <Button variant="ghost" size="icon-sm" className="disabled:opacity-0" aria-label={t.switchTo(b.name)} title={t.switchTo(b.name)} onClick={() => p.onCheckout(b)}>
           <ArrowRightLeft />
@@ -85,6 +101,7 @@ export function Sidebar(p: Props) {
       onClick={() => p.onGoto(b.id)} onDouble={() => p.onCheckout(b)} onMenu={e => p.onBranchMenu(e, b)} />
   )
   const local = p.branches.filter(b => !b.remote && has(b.name)), remote = p.branches.filter(b => b.remote && has(b.name))
+  const owner = (b: Branch) => p.remotes.find(r => b.name.startsWith(`${r.name}/`))
   const navTab = (v: View, label: string) => (
     <button type="button" role="tab" aria-selected={p.view === v} onClick={() => p.onView(v)}
       className={cn('mx-2.5 h-6.25 truncate pl-11 text-left', p.view === v ? 'bg-selected' : 'hover:bg-hover')}>{label}</button>
@@ -104,16 +121,28 @@ export function Sidebar(p: Props) {
       <div className="min-h-0 flex-1 overflow-y-auto pt-1 pb-4">
         <Group id="branches" title={t.branches} filtering={filtering} icon={<GitBranch aria-hidden />}>
           {!status.branch && <p className={cn('relative flex h-6 items-center font-semibold', INDENT)}><Here /><span className="truncate">{status.rebasing ?? t.detached}</span></p>}
-          {local.map(branch)}
+          {local.map(b => branch(b))}
         </Group>
         <Group id="tags" title={t.tags} filtering={filtering} icon={<TagIcon aria-hidden />}>
           {p.tags.filter(tag => has(tag.name)).map(tag => <Item key={tag.name} label={tag.name} title={tag.name} onClick={() => p.onGoto(tag.id)} onMenu={e => p.onTagMenu(e, tag)} />)}
         </Group>
-        <Group id="remote" title={t.remote} filtering={filtering} icon={<Cloud aria-hidden />}>{remote.map(branch)}</Group>
+        <Group id="remote" title={t.remote} filtering={filtering} icon={<Cloud aria-hidden />} onMenu={p.onRemotesMenu}>
+          {p.remotes.map(r => {
+            const list = remote.filter(b => owner(b) === r)
+            return (list.length > 0 || has(r.name)) && <Group key={r.name} id={`remote-${r.name}`} title={r.name} filtering={filtering} onMenu={e => p.onRemoteMenu(e, r)}>{list.map(b => branch(b, b.name.slice(r.name.length + 1)))}</Group>
+          })}
+          {/* Nhánh còn sót của remote đã bỏ. */}
+          {remote.filter(b => !owner(b)).map(b => branch(b))}
+        </Group>
         <Group id="stashes" title={t.stashes} filtering={filtering} icon={<StashIcon />}>
           {p.stashes.filter(s => has(stashName(s.message))).map(s => <Item key={s.id} label={stashName(s.message)} title={`${stashName(s.message)}\n${t.stashedAt(formatDate(s.date))}`}
             selected={s.id === p.stash} onClick={() => p.onStash(s)} onMenu={e => p.onStashMenu(e, s)} />)}
         </Group>
+        {p.submodules.length > 0 && (
+          <Group id="submodules" title={t.submodules} filtering={filtering} icon={<FolderGit2 aria-hidden />} onMenu={p.onSubmodulesMenu}>
+            {p.submodules.filter(s => has(s.path)).map(s => <Item key={s.path} label={s.path} title={s.path} dim={!s.open} onDouble={() => p.onSubmodule(s)} onMenu={e => p.onSubmoduleMenu(e, s)} />)}
+          </Group>
+        )}
       </div>
 
       {p.account.needed && (

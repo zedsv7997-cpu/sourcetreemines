@@ -1,5 +1,5 @@
 mod common;
-use common::Repo;
+use common::{Repo, pull_main};
 use std::fs;
 use treemine_lib::{accounts::*, git::Running, ops, read::*, repos};
 
@@ -35,9 +35,9 @@ fn push_rejected_then_pull_merges() {
     ops::push(&o.path, false, &run).unwrap();
     r.commit("c.txt", "1", "của tôi");
     assert!(ops::push(&r.path, false, &run).unwrap_err().contains("rejected"));
-    ops::fetch(&r.path, &run).unwrap();
+    ops::fetch(&r.path, &ops::Fetch::default(), &run).unwrap();
     assert_eq!(status(&r.path).unwrap().behind, 1);
-    ops::pull(&r.path, &run).unwrap();
+    ops::pull(&r.path, &pull_main(), &run).unwrap();
     assert!(r.exists("b.txt"));
     ops::push(&r.path, false, &run).unwrap();
 }
@@ -78,7 +78,7 @@ fn remote_named_like_an_option_is_refused() {
     let bare = Repo::with_remote();
     r.git(&["remote", "add", "origin", &bare.git(&["remote", "get-url", "origin"])]);
     set("--upload-pack");
-    assert!(ops::fetch(&r.path, &run).unwrap_err().starts_with("BAD_NAME\t"));
+    assert!(ops::fetch(&r.path, &ops::Fetch::default(), &run).unwrap_err().starts_with("BAD_NAME\t"));
     assert!(!r.exists("da-chay"));
 }
 
@@ -94,6 +94,25 @@ fn clone_saves_account() {
     assert!(dest.join("a.txt").exists());
     let saved = treemine_lib::git::git(&dest).args(["config", "--local", "--get", KEY]).ok().unwrap();
     assert_eq!(saved.trim(), "ten-toi");
+}
+
+/// Kho chưa có gì, kho mà nhánh chính không còn, và kho không đứng ở nhánh nào.
+#[test]
+fn clone_of_unusual_repos() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = Repo::with_remote();
+    let bare = r.git(&["remote", "get-url", "origin"]);
+    let clone = |name: &str| {
+        let parent = dir.path().join(name);
+        fs::create_dir(&parent).unwrap();
+        ops::clone(&bare, &parent, None, &Running::default()).unwrap()
+    };
+    assert!(clone("rong").join(".git").exists());
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "origin", "main:khac"]);
+    assert!(!clone("mat").join("a.txt").exists());
+    r.git(&["--git-dir", &bare, "update-ref", "--no-deref", "HEAD", "khac"]);
+    assert!(clone("roi").join("a.txt").exists());
 }
 
 #[test]
@@ -294,7 +313,7 @@ fn force_push_never_drops_others_work() {
     ops::push(&o.path, false, &run).unwrap();
     r.commit("c.txt", "1", "của tôi");
     assert!(ops::push(&r.path, true, &run).is_err(), "chưa fetch");
-    ops::fetch(&r.path, &run).unwrap();
+    ops::fetch(&r.path, &ops::Fetch::default(), &run).unwrap();
     assert!(ops::push(&r.path, true, &run).is_err(), "đã fetch, chưa gộp");
     assert_eq!(r.other().git(&["log", "-1", "--format=%s"]), "của người khác");
 }
@@ -502,4 +521,361 @@ fn push_keeps_the_submodule_reminder_of_the_user() {
     r.git(&["config", "push.recurseSubmodules", "check"]);
     let error = ops::push(&r.path, false, &Running::default()).unwrap_err();
     assert!(error.contains("submodule paths contain changes"), "{error}");
+}
+
+#[test]
+fn remotes_show_where_they_go_without_secrets() {
+    let r = Repo::new();
+    r.git(&["remote", "add", "hai", "https://toi:matkhau@example.com/x.git"]);
+    r.git(&["remote", "set-url", "--push", "hai", "https://noi-khac.example/y.git"]);
+    r.git(&["remote", "set-url", "--push", "--add", "hai", "https://toi:matkhau@noi-nua.example/z.git"]);
+    r.git(&["remote", "add", "origin", "git@github.com:a/b.git"]);
+    // Kho chỉ tải một phần thì Git ghi thêm bộ lọc ở cuối dòng.
+    r.git(&["config", "remote.origin.promisor", "true"]);
+    r.git(&["config", "remote.origin.partialclonefilter", "blob:none"]);
+    let remote = |name: &str, url: &str, push: &[&str]| Remote {
+        name: name.into(),
+        url: url.into(),
+        push: push.iter().map(|u| u.to_string()).collect(),
+    };
+    let hai = remote("hai", "https://example.com/x.git", &["https://noi-khac.example/y.git", "https://noi-nua.example/z.git"]);
+    let origin = remote("origin", "git@github.com:a/b.git", &["git@github.com:a/b.git"]);
+    assert_eq!(remotes(&r.path).unwrap(), [hai, origin]);
+    assert_eq!(remotes(&Repo::new().path).unwrap(), []);
+}
+
+#[test]
+fn add_edit_and_delete_remote() {
+    let r = Repo::with_remote();
+    let bare = r.git(&["remote", "get-url", "origin"]);
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    let list = || remotes(&r.path).unwrap().into_iter().map(|m| (m.name, m.url)).collect::<Vec<_>>();
+    let one = |name: &str, url: &str| (name.to_string(), url.to_string());
+
+    ops::add_remote(&r.path, "gốc", "https://example.com/a.git").unwrap();
+    assert_eq!(list(), [one("gốc", "https://example.com/a.git"), one("origin", &bare)]);
+    assert!(ops::add_remote(&r.path, "origin", "https://example.com/b.git").unwrap_err().contains("already exists"));
+
+    // Đổi tên thì nhánh trên máy vẫn gắn với nó, và địa chỉ giữ nguyên.
+    ops::edit_remote(&r.path, "origin", "chính", None).unwrap();
+    assert_eq!(status(&r.path).unwrap().upstream.as_deref(), Some("chính/main"));
+    assert_eq!(list()[0], one("chính", &bare));
+    ops::edit_remote(&r.path, "chính", "chính", Some("https://example.com/c.git")).unwrap();
+    assert_eq!(list()[0], one("chính", "https://example.com/c.git"));
+
+    let before = list();
+    for (name, url) in [
+        ("-u", "https://example.com/x.git"),
+        ("", "https://example.com/x.git"),
+        ("x", "--upload-pack=x"),
+        ("x", "https://toi:matkhau@example.com/x.git"),
+    ] {
+        assert!(ops::add_remote(&r.path, name, url).is_err(), "thêm {name} {url}");
+        assert!(ops::edit_remote(&r.path, "gốc", name, Some(url)).is_err(), "sửa {name} {url}");
+    }
+    assert_eq!(list(), before);
+
+    ops::delete_remote(&r.path, "chính").unwrap();
+    assert_eq!(list(), [one("gốc", "https://example.com/a.git")]);
+    assert!(branches(&r.path).unwrap().iter().all(|b| !b.remote));
+    assert!(status(&r.path).unwrap().upstream.is_none());
+}
+
+#[test]
+fn branches_say_where_they_pull_from_and_push_to() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    r.git(&["branch", "gắn-main", "--track", "origin/main"]);
+    r.git(&["branch", "chưa-gắn"]);
+    r.git(&["branch", "theo-nhánh-máy", "--track", "main"]);
+    let at = |name: &str| {
+        let b = branches(&r.path).unwrap().into_iter().find(|b| !b.remote && b.name == name).unwrap();
+        (b.upstream, b.target)
+    };
+    let to = |remote: &str, name: &str| Some((remote.to_string(), name.to_string()));
+    assert_eq!(at("main"), (to("origin", "main"), to("origin", "main")));
+    assert_eq!(at("gắn-main"), (to("origin", "main"), to("origin", "main")));
+    assert_eq!(at("chưa-gắn"), (None, None));
+    assert_eq!(at("theo-nhánh-máy"), (None, None));
+    // Lấy về một nơi, gửi lên nơi khác.
+    r.git(&["remote", "add", "mine", "https://example.com/a.git"]);
+    r.git(&["config", "remote.pushDefault", "mine"]);
+    assert_eq!(at("gắn-main"), (to("origin", "main"), to("mine", "gắn-main")));
+}
+
+#[test]
+fn fetch_does_only_what_was_chosen() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    let id = r.commit("a.txt", "1", "một");
+    r.git(&["tag", "v1"]);
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    r.git(&["push", "-q", "origin", "main:cũ", "v1"]);
+    let second = Repo::with_remote();
+    second.commit("b.txt", "1", "ở kho hai");
+    second.git(&["push", "-q", "origin", "main"]);
+    r.git(&["remote", "add", "hai", &second.git(&["remote", "get-url", "origin"])]);
+    let o = r.other();
+    o.git(&["push", "-q", "origin", "--delete", "cũ"]);
+    let moved = o.commit("c.txt", "1", "hai");
+    o.git(&["tag", "-f", "v1"]);
+    o.git(&["push", "-q", "-f", "origin", "main", "v1"]);
+    let names = || branches(&r.path).unwrap().into_iter().filter(|b| b.remote).map(|b| b.name).collect::<Vec<_>>();
+    let fetch = |how: ops::Fetch| ops::fetch(&r.path, &how, &run);
+
+    fetch(ops::Fetch { remote: Some("hai".into()), ..Default::default() }).unwrap();
+    assert_eq!(
+        (names(), status(&r.path).unwrap().behind),
+        (vec!["hai/main".into(), "origin/cũ".into(), "origin/main".into()], 0)
+    );
+    fetch(ops::Fetch::default()).unwrap();
+    assert_eq!((names().len(), status(&r.path).unwrap().behind), (3, 1));
+    fetch(ops::Fetch { prune: true, ..Default::default() }).unwrap();
+    assert_eq!(names(), ["hai/main", "origin/main"]);
+
+    let v1 = || r.git(&["rev-parse", "v1"]);
+    assert!(fetch(ops::Fetch { tags: true, ..Default::default() }).unwrap_err().contains("would clobber existing tag"));
+    assert_eq!(v1(), id);
+    fetch(ops::Fetch { tags: true, force: true, ..Default::default() }).unwrap();
+    assert_eq!(v1(), moved);
+    let unknown = fetch(ops::Fetch { remote: Some("lạ".into()), ..Default::default() });
+    assert_eq!(unknown, Err("UNKNOWN_REMOTE\tlạ".into()));
+}
+
+/// main trên máy và "feat" trên remote mỗi bên có một commit riêng.
+fn both_moved() -> Repo {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    r.git(&["push", "-q", "origin", "main:feat"]);
+    let o = r.other();
+    o.git(&["switch", "-q", "feat"]);
+    o.commit("b.txt", "1", "của feat");
+    o.git(&["push", "-q", "origin", "feat"]);
+    r.commit("c.txt", "1", "của tôi");
+    r
+}
+
+#[test]
+fn pull_takes_the_chosen_branch_in_the_chosen_way() {
+    let r = both_moved();
+    let own = r.git(&["rev-parse", "HEAD"]);
+    // Không chọn rebase thì là gộp, dù cài đặt của người dùng nói khác.
+    r.git(&["config", "pull.rebase", "true"]);
+    let feat = || ops::Pull { branch: "feat".into(), ..pull_main() };
+    let pull = |from: &str, how: ops::Pull| {
+        r.git(&["reset", "-q", "--hard", from]);
+        ops::pull(&r.path, &how, &Running::default())
+    };
+    let parents = || r.git(&["log", "-1", "--format=%P"]).split(' ').count();
+
+    pull(&own, feat()).unwrap();
+    assert_eq!((r.exists("b.txt"), parents()), (true, 2));
+    assert_eq!(r.git(&["rev-parse", "origin/feat"]), r.git(&["rev-parse", "HEAD^2"]));
+    pull(&own, ops::Pull { log: true, ..feat() }).unwrap();
+    assert!(r.git(&["log", "-1", "--format=%b"]).contains("của feat"));
+    pull(&own, ops::Pull { commit: false, ..feat() }).unwrap();
+    assert_eq!(status(&r.path).unwrap().state.as_deref(), Some("merge"));
+    pull(&own, ops::Pull { rebase: true, ..feat() }).unwrap();
+    assert_eq!(r.git(&["log", "--format=%s"]), "của tôi\ncủa feat\nmột");
+
+    // Máy này không có gì riêng thì chỉ cần đi tới, trừ khi muốn luôn có commit gộp.
+    for (no_ff, count) in [(false, 1), (true, 2)] {
+        pull(&format!("{own}~1"), ops::Pull { no_ff, ..feat() }).unwrap();
+        assert_eq!((r.exists("b.txt"), parents()), (true, count), "no_ff={no_ff}");
+    }
+    assert_eq!(pull(&own, ops::Pull { remote: "lạ".into(), ..feat() }), Err("UNKNOWN_REMOTE\tlạ".into()));
+    assert_eq!(pull(&own, ops::Pull { branch: "-x".into(), ..feat() }), Err("BAD_NAME\t-x".into()));
+    r.git(&["switch", "-q", "--detach"]);
+    assert_eq!(pull(&own, feat()), Err("DETACHED".into()));
+}
+
+/// Lấy về đúng nhánh đang theo dõi thì các nhánh khác của remote đó cũng được cập nhật theo.
+#[test]
+fn pull_of_the_upstream_refreshes_the_other_branches() {
+    let r = both_moved();
+    ops::pull(&r.path, &pull_main(), &Running::default()).unwrap();
+    assert_eq!(r.git(&["log", "-1", "--format=%s", "origin/feat"]), "của feat");
+}
+
+/// `gh pr checkout` gắn nhánh thẳng với địa chỉ của người gửi, có khi với refs/pull/<số>/head.
+#[test]
+fn branch_tied_to_an_address_pulls_and_pushes_there() {
+    let r = both_moved();
+    let run = Running::default();
+    let url = format!("file:///{}", r.git(&["remote", "get-url", "origin"]).replace('\\', "/"));
+    r.git(&["config", "branch.main.remote", &url]);
+    r.git(&["config", "branch.main.merge", "refs/pull/1/head"]);
+    let main = branches(&r.path).unwrap().into_iter().find(|b| b.current).unwrap();
+    assert_eq!(main.target, Some((url.clone(), "refs/pull/1/head".into())));
+    let there = ops::Send { local: "main".into(), to: "refs/pull/1/head".into(), track: true };
+    ops::push_to(&r.path, &url, &[there], false, &run).unwrap();
+    assert_eq!(r.git(&["ls-remote", "origin", "refs/pull/1/head"]).split('\t').next(), Some(&*main.id));
+    ops::pull(&r.path, &ops::Pull { remote: url, branch: "feat".into(), ..pull_main() }, &run).unwrap();
+    assert!(r.exists("b.txt"));
+}
+
+/// Vừa tạo kho trên máy rồi nối nó với một kho đã có sẵn bản ghi.
+#[test]
+fn pull_into_a_repo_made_here() {
+    let there = Repo::with_remote();
+    there.commit("a.txt", "1", "ở remote");
+    there.git(&["push", "-q", "origin", "main"]);
+    let url = there.git(&["remote", "get-url", "origin"]);
+    let run = Running::default();
+
+    let empty = Repo::new();
+    ops::add_remote(&empty.path, "origin", &url).unwrap();
+    ops::pull(&empty.path, &pull_main(), &run).unwrap();
+    assert_eq!(empty.git(&["log", "--format=%s"]), "ở remote");
+    let empty = Repo::new();
+    ops::add_remote(&empty.path, "origin", &url).unwrap();
+    ops::pull(&empty.path, &ops::Pull { rebase: true, ..pull_main() }, &run).unwrap();
+    assert!(empty.exists("a.txt"));
+    let empty = Repo::new();
+    ops::add_remote(&empty.path, "origin", &url).unwrap();
+    empty.git(&["config", "merge.ff", "false"]);
+    ops::pull(&empty.path, &ops::Pull { no_ff: true, ..pull_main() }, &run).unwrap();
+    assert!(empty.exists("a.txt"));
+
+    // Đã có bản ghi riêng thì hai bên không chung gì: gộp bị từ chối, còn rebase thì được.
+    let own = Repo::new();
+    own.commit("b.txt", "1", "ở máy");
+    ops::add_remote(&own.path, "origin", &url).unwrap();
+    assert!(ops::pull(&own.path, &pull_main(), &run).unwrap_err().contains("refusing to merge unrelated histories"));
+    ops::pull(&own.path, &ops::Pull { rebase: true, ..pull_main() }, &run).unwrap();
+    assert_eq!(own.git(&["log", "--format=%s"]), "ở máy\nở remote");
+}
+
+// App tách `git pull` ra thành hai bước, nên các test sau giữ lại những điều Git vẫn tự làm.
+
+fn pull_from(r: &Repo, branch: &str, rebase: bool) -> Result<(), String> {
+    ops::pull(&r.path, &ops::Pull { branch: branch.into(), rebase, ..pull_main() }, &Running::default())
+}
+
+#[test]
+fn rebase_pull_leaves_out_what_the_remote_dropped() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    let o = r.other();
+    r.commit("b.txt", "1", "bị bỏ");
+    r.git(&["push", "-q"]);
+    o.commit("d.txt", "1", "thay thế");
+    o.git(&["push", "-q", "-f", "origin", "main"]);
+    r.commit("c.txt", "1", "của tôi");
+    pull_from(&r, "main", true).unwrap();
+    assert_eq!(r.git(&["log", "--format=%s"]), "của tôi\nthay thế\nmột");
+    // Remote không có gì mới thì commit của tôi giữ nguyên mã.
+    let id = r.git(&["rev-parse", "HEAD"]);
+    pull_from(&r, "main", true).unwrap();
+    assert_eq!(r.git(&["rev-parse", "HEAD"]), id);
+}
+
+/// Không có commit riêng thì chỉ đi tới, và hook của việc gộp vẫn chạy.
+#[test]
+fn rebase_pull_only_moves_forward_when_it_can() {
+    let r = both_moved();
+    r.git(&["reset", "-q", "--hard", "HEAD~1"]);
+    r.write(".git/hooks/post-merge", "#!/bin/sh\necho x > da-chay\n");
+    r.git(&["config", "merge.ff", "false"]);
+    pull_from(&r, "feat", true).unwrap();
+    assert_eq!((r.git(&["log", "--format=%s"]), r.exists("da-chay")), ("của feat\nmột".into(), true));
+}
+
+#[test]
+fn pull_names_the_merge_after_the_remote() {
+    let r = both_moved();
+    pull_from(&r, "feat", false).unwrap();
+    let url = r.git(&["remote", "get-url", "origin"]).replace('\\', "/");
+    let subject = r.git(&["log", "-1", "--format=%s"]).replace('\\', "/");
+    assert_eq!(subject, format!("Merge branch 'feat' of {}", url.trim_end_matches(".git")));
+}
+
+#[test]
+fn pull_follows_its_own_settings() {
+    std::thread::scope(|s| {
+        // (pull.ff, có commit riêng, số commit cha sau khi lấy về)
+        for (ff, own, parents) in [("false", false, 2), ("true", false, 1), ("only", false, 1), ("only", true, 2)] {
+            s.spawn(move || {
+                let r = both_moved();
+                if !own {
+                    r.git(&["reset", "-q", "--hard", "HEAD~1"]);
+                }
+                r.git(&["config", "pull.ff", ff]);
+                pull_from(&r, "feat", false).unwrap();
+                assert_eq!(r.git(&["log", "-1", "--format=%P"]).split(' ').count(), parents, "pull.ff={ff}");
+            });
+        }
+        for rebase in [false, true] {
+            s.spawn(move || {
+                let r = both_moved();
+                r.write("a.txt", "đang sửa");
+                assert!(pull_from(&r, "feat", true).is_err());
+                r.git(&["config", "pull.autoStash", "true"]);
+                pull_from(&r, "feat", rebase).unwrap();
+                assert_eq!((r.read("a.txt"), r.exists("b.txt")), ("đang sửa".into(), true), "rebase={rebase}");
+            });
+        }
+    });
+}
+
+/// Nhánh đang theo dõi đã bị xóa ở remote.
+#[test]
+fn pull_of_a_deleted_branch_says_so() {
+    let r = both_moved();
+    r.git(&["switch", "-q", "-c", "feat", "--track", "origin/feat"]);
+    r.git(&["push", "-q", "origin", ":feat"]);
+    r.git(&["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+    for rebase in [false, true] {
+        let error = pull_from(&r, "feat", rebase).unwrap_err();
+        assert!(error.contains("no such ref was fetched"), "{error}");
+    }
+}
+
+/// Hộp Pull đánh dấu sẵn "rebase" theo cài đặt của người dùng.
+#[test]
+fn rebase_setting_is_read_and_followed() {
+    let r = both_moved();
+    let get = |branch: &str| rebases(&r.path, branch).unwrap();
+    assert!(!get("main"));
+    r.git(&["config", "pull.rebase", "true"]);
+    assert!(get("main"));
+    r.git(&["config", "branch.main.rebase", "false"]);
+    assert!(!get("main") && get("khác"));
+    // Kiểu rebase riêng của họ: giữ nguyên các commit gộp.
+    r.git(&["config", "branch.main.rebase", "merges"]);
+    assert!(get("main"));
+    r.git(&["switch", "-q", "-c", "phụ", "HEAD~1"]);
+    r.commit("d.txt", "1", "của phụ");
+    r.git(&["switch", "-q", "main"]);
+    r.git(&["merge", "-q", "--no-edit", "phụ"]);
+    ops::pull(&r.path, &ops::Pull { branch: "feat".into(), rebase: true, ..pull_main() }, &Running::default()).unwrap();
+    assert_eq!(r.git(&["rev-list", "--count", "--merges", "HEAD"]), "1");
+}
+
+#[test]
+fn push_sends_the_chosen_branches() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    let id = r.commit("a.txt", "1", "một");
+    r.git(&["branch", "phụ"]);
+    r.git(&["branch", "riêng"]);
+    r.git(&["tag", "v1"]);
+    let send = |local: &str, to: &str, track| ops::Send { local: local.into(), to: to.into(), track };
+    let there = || r.git(&["ls-remote", "--heads", "--tags", "origin"]);
+    let upstream = |name: &str| branches(&r.path).unwrap().into_iter().find(|b| b.name == name).unwrap().upstream;
+
+    ops::push_to(&r.path, "origin", &[send("main", "main", true), send("phụ", "tên/khác", false)], false, &run).unwrap();
+    assert_eq!(there(), format!("{id}\trefs/heads/main\n{id}\trefs/heads/tên/khác"));
+    assert_eq!((upstream("main"), upstream("phụ")), (Some(("origin".into(), "main".into())), None));
+    ops::push_to(&r.path, "origin", &[], true, &run).unwrap();
+    assert_eq!(there(), format!("{id}\trefs/heads/main\n{id}\trefs/heads/tên/khác\n{id}\trefs/tags/v1"));
+
+    assert_eq!(ops::push_to(&r.path, "lạ", &[send("main", "main", true)], false, &run), Err("UNKNOWN_REMOTE\tlạ".into()));
+    for (local, to) in [("main", "-x"), ("main", ""), ("-x", "main")] {
+        assert!(ops::push_to(&r.path, "origin", &[send(local, to, true)], false, &run).unwrap_err().starts_with("BAD_NAME"));
+    }
 }

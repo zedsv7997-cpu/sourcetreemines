@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEv
 import { Button } from '@/components/ui/button'
 import type { DiffText } from './api'
 import { gutters, parseDiff, type DiffLine, type Hunk, type LineKind } from './diff'
-import { t } from './text'
+import { lang, t } from './text'
 import { errorText, plain } from './ui'
 import { cn } from '@/lib/utils'
 
@@ -22,6 +22,55 @@ const changed = (l: DiffLine) => l.kind === 'add' || l.kind === 'del'
 export const Note = ({ children }: { children: ReactNode }) => (
   <p className="grid h-full place-content-center p-6 text-center text-muted-foreground">{children}</p>
 )
+
+/** Đọc một bản của tệp để hiện ảnh. `names`: tên hai bản, khi không phải bản cũ và bản mới. */
+export interface Sides { path: string; names?: [string, string]; load: (old: boolean) => Promise<ArrayBuffer> }
+
+const IMAGE = /\.(a?png|jpe?g|jfif|gif|webp|bmp|ico|avif|svg)$/i
+const SVG = /\.svg$/i
+/** Đầu của phần chữ mà Git LFS để trong commit thay cho tệp thật. */
+const POINTER = 'version https://git-lfs.github.com/spec/v1'
+
+/** Nền kẻ ô để thấy phần trong suốt. */
+const CHECKER = 'bg-[conic-gradient(var(--muted)_25%,var(--background)_0_50%,var(--muted)_0_75%,var(--background)_0)] bg-size-[16px_16px]'
+
+interface Side { name: string; url: string; bytes: number; away: boolean }
+
+function Picture({ name, url, bytes, away }: Side) {
+  const [look, setLook] = useState<{ size?: string; bad?: boolean }>({})
+  const kb = new Intl.NumberFormat(lang, { style: 'unit', unit: 'kilobyte', maximumFractionDigits: 1 }).format(bytes / 1024)
+  return (
+    <figure className="flex min-w-0 flex-1 flex-col not-first:border-l">
+      <figcaption className="flex h-7.5 shrink-0 items-center gap-3 border-b bg-surface-2 px-2.5"><b className="font-semibold">{name}</b><span className="truncate text-muted-foreground tabular-nums">{look.size ? `${look.size}, ${kb}` : !away && kb}</span></figcaption>
+      <div className="min-h-0 flex-1 p-2.5">
+        {look.bad && <Note>{away ? t.awayImage : t.badImage}</Note>}
+        <div className={cn('relative h-full', CHECKER)} hidden={look.bad}>
+          <img src={url} alt={name} className="absolute inset-0 m-auto max-h-full max-w-full" onError={() => setLook({ bad: true })}
+            onLoad={({ currentTarget: { naturalWidth: w, naturalHeight: h } }) => setLook({ size: `${w} x ${h}` })} />
+        </div>
+      </div>
+    </figure>
+  )
+}
+
+/** Hai bản của một ảnh, cạnh nhau như Sourcetree. */
+function Images({ sides: { path, names = [t.before, t.after], load } }: { sides: Sides }) {
+  const [shown, setShown] = useState<{ list: Side[]; error?: string } | null>(null)
+  useEffect(() => {
+    let current = true
+    Promise.all([load(true), load(false)]).then(both => {
+      // Trình duyệt tự nhận ra các loại ảnh khác, riêng SVG thì phải nói.
+      const url = (data: ArrayBuffer) => URL.createObjectURL(new Blob([data], { type: SVG.test(path) ? 'image/svg+xml' : '' }))
+      const away = (data: ArrayBuffer) => new TextDecoder().decode(data.slice(0, POINTER.length)) === POINTER
+      if (current) setShown({ list: both.flatMap((data, i) => data.byteLength ? [{ name: names[i], url: url(data), bytes: data.byteLength, away: away(data) }] : []) })
+    }, e => { if (current) setShown({ list: [], error: errorText(e) }) })
+    return () => { current = false }
+  }, [load])
+  useEffect(() => () => shown?.list.forEach(p => URL.revokeObjectURL(p.url)), [shown])
+  if (!shown) return null
+  if (!shown.list.length) return <Note>{shown.error ?? t.binary}</Note>
+  return <div className="flex h-full">{shown.list.map(p => <Picture key={p.name} {...p} />)}</div>
+}
 
 /** Các dòng của một đoạn. Tách riêng để lúc chọn dòng chỉ vẽ lại đúng đoạn đó. */
 const Lines = memo(function Lines({ id, hunk, gutter, picked, onPick }: {
@@ -54,17 +103,17 @@ const Lines = memo(function Lines({ id, hunk, gutter, picked, onPick }: {
 
 /**
  * Đổi `load` là đọc lại; đổi `id` là sang file khác nên cuộn về đầu. `actions` vẽ nút cho từng đoạn, nhận mã đoạn và
- * các dòng đang được chọn trong đoạn đó.
+ * các dòng đang được chọn trong đoạn đó. Tệp là ảnh thì đọc thêm `sides`.
  */
-export function DiffView({ id, load, actions }: {
-  id: string | null; load: () => Promise<DiffText>; actions?: (id: string, hunk: Hunk, lines: number[]) => ReactNode
+export function DiffView({ id, load, sides, actions }: {
+  id: string | null; load: () => Promise<DiffText>; sides: Sides; actions?: (id: string, hunk: Hunk, lines: number[]) => ReactNode
 }) {
-  const [shown, setShown] = useState<{ id: string; diff?: DiffText; error?: string } | null>(null)
+  const [shown, setShown] = useState<{ id: string; sides: Sides; diff?: DiffText; error?: string } | null>(null)
   const [picked, setPicked] = useState<{ hunk: string; lines: Set<number> } | null>(null)
   useEffect(() => {
     if (id === null) return
     let current = true
-    load().then(diff => { if (current) setShown({ id, diff }) }, e => { if (current) setShown({ id, error: errorText(e) }) })
+    load().then(diff => { if (current) setShown({ id, sides, diff }) }, e => { if (current) setShown({ id, sides, error: errorText(e) }) })
     return () => { current = false }
   }, [id, load])
   useEffect(() => setPicked(null), [id])
@@ -85,9 +134,11 @@ export function DiffView({ id, load, actions }: {
 
   if (id === null || !shown) return null
   if (!diff || !parsed) return <p className="p-4 whitespace-pre-wrap text-del select-text">{shown.error}</p>
+  if (IMAGE.test(shown.sides.path) && (parsed.note === t.binary || diff.text.includes(POINTER))) return <Images key={shown.id} sides={shown.sides} />
   if (!parsed.hunks.length) return <Note>{parsed.note}</Note>
   return (
     <div key={shown.id} className="h-full overflow-y-auto" tabIndex={0} onKeyDown={e => { if (e.key === 'Escape') setPicked(null) }}>
+      {SVG.test(shown.sides.path) && <div className="h-72 border-b"><Images sides={shown.sides} /></div>}
       {diff.cut && <p className="border-b bg-warn-soft px-2.5 py-1.5 text-warn">{t.cut}</p>}
       {parsed.hunks.map((h, n) => {
         const hunk = actions && diff.hunks[n]

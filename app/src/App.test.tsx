@@ -1,70 +1,7 @@
-import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { App } from './App'
-import { speak } from './text'
-
-type Handler = (args: Record<string, any>) => unknown
-let handlers: Record<string, Handler>
-let calls: { cmd: string; args: Record<string, any> }[]
-
-/** 23/12/2026 08:00 giờ Việt Nam. */
-const WHEN = Date.parse('2026-12-23T08:00:00+07:00') / 1000
-const file = (path: string, over = {}) => ({ path, orig: null, index: ' ', worktree: 'M', untracked: false, conflict: false, nested: false, ...over })
-const status = (over = {}) => ({
-  branch: 'main', oid: 'aaaa', upstream: null, ahead: 0, behind: 0, files: [], state: null, mergeMsg: null, rebasing: null, step: null, ...over,
-})
-const branch = (name: string, id: string, over = {}) => ({ name, id, remote: false, current: false, ...over })
-const commit = (id: string, parents: string[] = [], over = {}) => ({ id, parents, author: 'Tôi', email: 'toi@example.com', date: WHEN, refs: [], subject: `tiêu đề ${id}`, body: '', ...over })
-const called = (cmd: string) => calls.filter(c => c.cmd === cmd)
-const button = (name: string | RegExp) => screen.findByRole<HTMLButtonElement>('button', { name })
-/** Menu chuột phải của một dòng. */
-const menu = async (row: string, ...path: string[]) => {
-  fireEvent.contextMenu(await screen.findByText(row, { selector: 'span' }))
-  for (const item of path) fireEvent.click(await screen.findByRole('menuitem', { name: item }))
-}
-
-/** Chọn một mục trên thanh menu. */
-const bar = async (top: string, item: string) => {
-  fireEvent.click(await screen.findByRole('menuitem', { name: top }))
-  fireEvent.click(await screen.findByRole('menuitem', { name: item }))
-}
-const settings = async (item: string) => {
-  fireEvent.click(await button('Settings'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: item }))
-}
-
-beforeEach(() => {
-  calls = []
-  localStorage.clear()
-  // Lần đầu các nhóm này đóng như Sourcetree; phần lớn test cần thấy bên trong.
-  for (const id of ['tags', 'remote', 'stashes']) localStorage.setItem(`group-${id}`, 'open')
-  speak('vi')
-  handlers = {
-    repos: () => ({ repos: ['C:/a', 'C:/b'], closed: [], last: 'C:/a' }),
-    open_repo: ({ path }) => path,
-    status: () => status(),
-    log: () => [], branches: () => [], tags: () => [], stashes: () => [], commit_files: () => [],
-    account: () => ({ needed: true, username: 'toi', github: true }),
-    diff_file: () => ({ text: '', cut: false, hunks: [] }),
-    diff_commit: () => ({ text: '', cut: false, hunks: [] }),
-    list_accounts: () => [{ name: 'toi', signedIn: true }, { name: 'khac', signedIn: true }],
-    missing_account: () => null,
-    any_signed_in: () => true,
-    risks: () => [], identity: () => 'toi <toi@example.com>',
-  }
-  mockWindows('main')
-  mockIPC((cmd, args) => {
-    calls.push({ cmd, args: args as Record<string, any> })
-    return handlers[cmd]?.(args as Record<string, any>) ?? null
-  }, { shouldMockEvents: true })
-})
-afterEach(async () => {
-  cleanup()
-  // App bỏ theo dõi cửa sổ sau khi gỡ, lúc đó IPC giả vẫn phải còn.
-  await new Promise(r => setTimeout(r))
-  clearMocks()
-})
+import { WHEN, bar, branch, button, called, calls, commit, file, handlers, menu, settings, status, through } from './App.test.helpers'
 
 test('đổi repo nhanh không hiện dữ liệu cũ', async () => {
   let release = () => {}
@@ -101,13 +38,13 @@ test('push khi chưa có tài khoản mở hộp chọn, chọn xong mới push'
   handlers.account = () => ({ needed: true, username: null, github: true })
   handlers.missing_account = () => called('set_account').length ? null : 'github'
   render(<App />)
-  fireEvent.click(await button('Push'))
+  await through('Push')
   fireEvent.click(await screen.findByText('khac'))
   fireEvent.click(await button('Use this account'))
-  await waitFor(() => expect(called('push').length).toBe(1))
+  await waitFor(() => expect(called('push_to').length).toBe(1))
   expect(called('set_account')[0].args).toEqual({ repo: 'C:/a', username: 'khac' })
-  expect(called('push')[0].args).toEqual({ repo: 'C:/a', force: false })
-  expect(calls.findIndex(c => c.cmd === 'set_account')).toBeLessThan(calls.findIndex(c => c.cmd === 'push'))
+  expect(called('push_to')[0].args).toEqual({ repo: 'C:/a', remote: 'origin', branches: [{ local: 'main', to: 'main', track: true }], tags: false })
+  expect(calls.findIndex(c => c.cmd === 'set_account')).toBeLessThan(calls.findIndex(c => c.cmd === 'push_to'))
 })
 
 test('chọn nhầm tài khoản: báo lỗi trong hộp, không push', async () => {
@@ -115,14 +52,14 @@ test('chọn nhầm tài khoản: báo lỗi trong hộp, không push', async ()
   handlers.missing_account = () => 'github'
   handlers.set_account = () => { throw 'remote: Repository not found.' }
   render(<App />)
-  fireEvent.click(await button('Push'))
+  await through('Push')
   expect((await button('Use this account')).disabled).toBe(true)
   fireEvent.click(await screen.findByText('khac'))
   fireEvent.click(await button('Use this account'))
   const alert = await within(screen.getByRole('dialog')).findByRole('alert')
   expect(alert.textContent).toContain('khac không có quyền vào kho này')
   expect(alert.textContent).toContain('remote: Repository not found.')
-  expect(called('push')).toEqual([])
+  expect(called('push_to')).toEqual([])
 })
 
 /** App chưa có tài khoản nào, còn Windows đang giữ sẵn `windows`. Thêm và gỡ có tác dụng thật như phần Rust. */
@@ -155,11 +92,11 @@ test('đăng nhập tài khoản mới xong thì chọn sẵn nó, rồi gửi l
   const add = noneYet()
   handlers.login = () => { add('moi'); return ['moi'] }
   render(<App />)
-  fireEvent.click(await button('Push'))
+  await through('Push')
   fireEvent.click(await button('Sign in to GitHub…'))
   await waitFor(async () => expect((await button('Use this account')).disabled).toBe(false))
   fireEvent.click(await button('Use this account'))
-  await waitFor(() => expect(called('push').length).toBe(1))
+  await waitFor(() => expect(called('push_to').length).toBe(1))
   expect(called('set_account')[0].args).toEqual({ repo: 'C:/a', username: 'moi' })
 })
 
@@ -200,31 +137,31 @@ test('gửi lên khi tài khoản hết đăng nhập: không gọi Git, đăng 
   handlers.list_accounts = () => [{ name: 'toi', signedIn }]
   handlers.login = () => { signedIn = true; return ['toi'] }
   render(<App />)
-  fireEvent.click(await button('Push'))
+  await through('Push')
   await screen.findByText('Tài khoản toi không còn đăng nhập trên máy này. Hãy đăng nhập lại hoặc chọn tài khoản khác.')
-  expect(called('push')).toEqual([])
+  expect(called('push_to')).toEqual([])
   expect((await button('Use this account')).disabled).toBe(true)
   fireEvent.click(await button('Sign in to GitHub…'))
   await waitFor(async () => expect((await button('Use this account')).disabled).toBe(false))
   fireEvent.click(await button('Use this account'))
-  await waitFor(() => expect(called('push').length).toBe(1))
+  await waitFor(() => expect(called('push_to').length).toBe(1))
 })
 
 test('tài khoản còn đăng nhập thì gửi lên luôn, bao nhiêu lần cũng không hỏi', async () => {
   render(<App />)
   for (const times of [1, 2, 3]) {
     await waitFor(async () => expect((await button('Push')).matches(':disabled')).toBe(false))
-    fireEvent.click(await button('Push'))
-    await waitFor(() => expect(called('push').length).toBe(times))
+    await through('Push')
+    await waitFor(() => expect(called('push_to').length).toBe(times))
   }
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(called('missing_account').length).toBe(3)
 })
 
 test('lỗi do sai tài khoản có nút đổi tài khoản', async () => {
-  handlers.push = () => { throw 'error: 403' }
+  handlers.push_to = () => { throw 'error: 403' }
   render(<App />)
-  fireEvent.click(await button('Push'))
+  await through('Push')
   fireEvent.click(await button('Switch account'))
   await screen.findByText('khac')
 })
@@ -302,7 +239,7 @@ test('commit cuối đã khác, hoặc đang merge dở, thì thôi amend; chỉ
     fireEvent.click(await button(/^Commit to/))
     await waitFor(() => expect(called('commit').at(-1)?.args).toEqual({ repo: 'C:/a', message: left || 'cuối ở b', amend: false }))
     cleanup()
-    calls = []
+    calls.length = 0
   }
 })
 
@@ -383,10 +320,11 @@ test('cherry-pick commit đã có sẵn khi còn file chưa theo dõi: vẫn ch�
 
 test('đang dở mà không có file nào: việc khác hỏng vẫn phải báo lỗi', async () => {
   handlers.status = () => status({ branch: null, state: 'rebase', rebasing: 'feat', step: [1, 2] })
-  handlers.push = () => { throw 'DETACHED' }
+  handlers.fetch = () => { throw 'lint hỏng' }
   render(<App />)
-  fireEvent.click(await button('Push'))
-  expect((await screen.findByRole('alert')).textContent).toContain('Bạn không ở nhánh nào.')
+  fireEvent.click(await button('Fetch'))
+  fireEvent.click(await button('OK'))
+  expect((await screen.findByRole('alert')).textContent).toContain('lint hỏng')
 })
 
 test('merge dừng vì hook thì vẫn phải thấy câu báo của hook', async () => {
@@ -428,28 +366,6 @@ test('force push liệt kê đúng commit bị thay', async () => {
   box.getByText(/^2 bản ghi dưới đây trên origin\/main sẽ bị thay/)
   fireEvent.click(box.getByText('Force push'))
   await waitFor(() => expect(called('push')[0].args).toEqual({ repo: 'C:/a', force: true }))
-})
-
-/** Nhánh tách bằng `git checkout -b feat origin/main` thì gắn luôn với origin/main. */
-test('nhánh gắn với một nhánh khác tên trên remote: hỏi rồi mới gửi thẳng vào đó', async () => {
-  handlers.status = () => status({ branch: 'feat', upstream: 'origin/main', ahead: 1 })
-  handlers.replaced = () => ['origin/main', []]
-  render(<App />)
-  await bar('Repository', 'Push')
-  const box = within(await screen.findByRole('alertdialog'))
-  box.getByText('Gửi feat lên origin/main?')
-  expect(called('push')).toEqual([])
-  fireEvent.click(box.getByText('Push'))
-  await waitFor(() => expect(called('push').map(c => c.args)).toEqual([{ repo: 'C:/a', force: false }]))
-})
-
-test('lấy về từ một nhánh nhưng gửi lên nhánh cùng tên ở remote khác thì không hỏi', async () => {
-  handlers.status = () => status({ branch: 'feat', upstream: 'origin/main', ahead: 1 })
-  handlers.replaced = () => ['ban-sao/feat', []]
-  render(<App />)
-  await bar('Repository', 'Push')
-  await waitFor(() => expect(called('push').map(c => c.args)).toEqual([{ repo: 'C:/a', force: false }]))
-  expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
 test('nhánh chưa gắn upstream nhưng đã có trên remote vẫn force push được', async () => {
@@ -511,9 +427,9 @@ test('nút lấy và gửi nói rõ là GitHub, repo ở nơi khác thì ghi má
   handlers.account = ({ repo }) => ({ needed: false, username: null, github: repo === 'C:/a' })
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('origin/main', 'aaaa', { remote: true })]
   render(<App />)
-  fireEvent.click(await button('Pull'))
+  await through('Pull')
   await screen.findByText('Đã lấy từ GitHub về')
-  fireEvent.click(await button('Push'))
+  await through('Push')
   await screen.findByText('Đã gửi main lên GitHub')
   screen.getByText('Remotes')
   fireEvent.click(await button('b'))
@@ -817,9 +733,9 @@ test('repo lồng trong repo thì nói rõ, không hỏi Git diff', async () => 
 })
 
 test('lỗi hay gặp có lời giải thích, vẫn xem được nguyên văn của Git', async () => {
-  handlers.push = () => { throw ' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs' }
+  handlers.push_to = () => { throw ' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs' }
   render(<App />)
-  fireEvent.click(await button('Push'))
+  await through('Push')
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('Bấm Pull trước rồi Push lại.')
   expect(alert.textContent).toContain('[rejected]')
@@ -1001,8 +917,9 @@ test('tab giữ nguyên chỗ khi chuyển kho, đóng thì sang tab ngay bên p
 test('thanh menu làm được việc như thanh công cụ', async () => {
   render(<App />)
   await button('Push')
-  await bar('Repository', 'Push')
-  await waitFor(() => expect(called('push').length).toBe(1))
+  await bar('Repository', 'Push…')
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Push' }))
+  await waitFor(() => expect(called('push_to').length).toBe(1))
   await screen.findByText('Đã gửi main lên GitHub')
   await bar('View', 'History')
   await waitFor(() => expect(screen.getByRole('tab', { name: 'History' }).getAttribute('aria-selected')).toBe('true'))
@@ -1015,7 +932,7 @@ test('chưa có kho nào thì menu Repository bị mờ', async () => {
   render(<App />)
   await screen.findByText('Thêm kho đầu tiên')
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Repository' }))
-  expect((await screen.findByRole('menuitem', { name: 'Pull' })).getAttribute('aria-disabled')).toBe('true')
+  expect((await screen.findByRole('menuitem', { name: 'Pull…' })).getAttribute('aria-disabled')).toBe('true')
 })
 
 test('Discard trên thanh công cụ hỏi lại, chỉ gồm tệp chưa stage', async () => {
@@ -1063,7 +980,7 @@ const TRAP = ['core.fsmonitor = calc.exe', '.git/hooks/pre-commit (0123456789ab)
 /** Phần Rust từ chối mọi lệnh đụng tới kho `repo` cho tới khi người dùng tin danh sách `shown`. */
 const untrusted = (repo: string, shown: string[]) => {
   let trusted = false
-  for (const cmd of ['status', 'log', 'branches', 'tags', 'stashes', 'account', 'missing_account', 'push']) {
+  for (const cmd of ['status', 'log', 'branches', 'tags', 'stashes', 'account', 'missing_account', 'push_to']) {
     const real = handlers[cmd]
     handlers[cmd] = args => { if (!trusted && args.repo === repo) throw 'UNTRUSTED'; return real?.(args) ?? null }
   }
@@ -1134,11 +1051,11 @@ test('kho đang mở mà cài đặt đổi: che kho lại và hỏi ngay ở l�
 
 test('cài đặt đổi rồi mới bấm gửi lên: không gửi, nói rõ lý do và hỏi', async () => {
   render(<App />)
-  const push = await button('Push')
+  await button('Push')
   untrusted('C:/a', TRAP)
-  fireEvent.click(push)
+  await through('Push')
   await screen.findByText(TRAP[0])
-  expect((await screen.findByRole('alert')).textContent).toContain('Cài đặt của kho vừa thay đổi')
+  expect((await screen.findByRole('alert')).textContent).toMatch(/^Đã dừng lại, có thể mới xong một phầnCài đặt của kho vừa thay đổi/)
 })
 
 /** Bấm một mục trong menu của nút + trên thanh tab. */
@@ -1219,12 +1136,12 @@ test('kho GitLab: gửi lên thì đòi tài khoản GitLab, đăng nhập xong 
   handlers.missing_account = () => signedIn ? null : 'gitlab'
   handlers.login_gitlab = () => { signedIn = true; return null }
   render(<App />)
-  fireEvent.click(await button('Push'))
+  await through('Push')
   const box = within(await screen.findByRole('dialog', { name: 'Kho này cần tài khoản GitLab' }))
   expect(box.queryByRole('button', { name: 'Sign in to GitHub…' })).toBeNull()
-  expect(called('push')).toEqual([])
+  expect(called('push_to')).toEqual([])
   fireEvent.click(box.getByRole('button', { name: 'Sign in to GitLab…' }))
-  await waitFor(() => expect(called('push').length).toBe(1))
+  await waitFor(() => expect(called('push_to').length).toBe(1))
   await button('GitLab')
 })
 
@@ -1422,10 +1339,9 @@ test('cột trái: lần đầu chỉ mở Branches, gõ vào ô lọc thì mở
   render(<App />)
   const side = within(await screen.findByRole('navigation'))
   side.getByText('main')
-  expect([side.queryByText('v1'), side.queryByText('origin/feat')]).toEqual([null, null])
+  expect([side.queryByText('v1'), side.queryByLabelText('origin/feat')]).toEqual([null, null])
   fireEvent.change(side.getByLabelText('Search'), { target: { value: 'FEAT' } })
-  side.getByText('feat')
-  side.getByText('origin/feat')
+  expect(side.getAllByText('feat').map(e => e.closest('button')!.ariaLabel)).toEqual([null, 'origin/feat'])
   expect([side.queryByText('main'), side.queryByText('v1')]).toEqual([null, null])
 })
 

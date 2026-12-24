@@ -2,14 +2,14 @@ import { Menubar } from '@base-ui/react/menubar'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   ChevronDown, CircleArrowDown, CircleArrowUp, CircleFadingArrowUp, CirclePlus, Download, FolderOpen, GitBranch, GitMerge, Globe, Monitor, Plus, RotateCw,
-  Settings, SquareTerminal, Tag, X,
+  Settings, SquareTerminal, Tag, Workflow, X,
 } from 'lucide-react'
 import { useEffect, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import type { Status } from './api'
 import { t } from './text'
-import { AppLogo, folder, MenuItems, type MenuItem } from './ui'
+import { AppLogo, folder, MenuItems, useKeys, type MenuItem } from './ui'
 
 export type View = 'changes' | 'history' | 'search' | 'stash'
 export type Theme = 'system' | 'light' | 'dark'
@@ -66,6 +66,7 @@ export interface Bar {
   onDiscard: () => void
   onNewBranch: () => void
   onNewTag: () => void
+  onFlow: () => void
   onOpenFolder: () => void
   onOpenTerminal: () => void
   onOpenRemote: () => void
@@ -88,9 +89,12 @@ function ToolBtn({ icon, label, count = 0, className, ...props }: { icon: ReactN
 /** Khoảng hở giữa các nhóm nút, cửa sổ hẹp thì bỏ. */
 const Gap = () => <span className="w-5 shrink max-lg:w-0" aria-hidden />
 
-function ToolMenu({ items, align, ...props }: { items: MenuItem[]; align?: 'end' } & ComponentProps<typeof ToolBtn>) {
+/** `keys`: phím tắt để mở. */
+function ToolMenu({ items, align, keys, ...props }: { items: MenuItem[]; align?: 'end'; keys: string } & ComponentProps<typeof ToolBtn>) {
+  const [open, setOpen] = useState(false)
+  useKeys([{ label: props.label, keys, disabled: !items.length, run: () => setOpen(true) }])
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger render={<ToolBtn disabled={!items.length} {...props} />} />
       <DropdownMenuContent className="w-auto max-w-80 min-w-52" align={align}><MenuItems items={items} /></DropdownMenuContent>
     </DropdownMenu>
@@ -169,16 +173,17 @@ export function TitleBar(p: Bar) {
             <ToolBtn icon={<CirclePlus />} label={t.commitNav} count={status.files.length} onClick={p.onCommit} />
             <Gap />
             <ToolBtn icon={<CircleArrowDown />} label={t.pull} count={status.behind} onClick={p.onPull} />
-            <ToolBtn icon={<CircleArrowUp />} label={t.push} count={status.ahead} onClick={p.onPush} />
+            <ToolBtn icon={<CircleArrowUp />} label={t.push} count={status.ahead} disabled={!status.oid} onClick={p.onPush} />
             <ToolBtn icon={<CircleFadingArrowUp className="rotate-180" />} label={t.fetch} onClick={p.onFetch} />
             <Gap />
             <ToolBtn icon={<GitBranch />} label={t.newBranch} disabled={!status.oid} onClick={p.onNewBranch} />
-            <ToolMenu icon={<GitMerge />} label={t.mergeBtn} items={p.mergeMenu} />
+            <ToolMenu icon={<GitMerge />} label={t.mergeBtn} items={p.mergeMenu} keys="Shift+Ctrl+M" />
             <Gap />
             <ToolBtn icon={<StashIcon />} label={t.stash} disabled={!status.oid || !status.files.length} onClick={p.onStash} />
             <Gap />
             <ToolBtn icon={<RotateCw />} label={t.discardRun} disabled={!status.files.some(f => !f.conflict && !f.nested && f.worktree !== ' ')} onClick={p.onDiscard} />
             <ToolBtn icon={<Tag />} label={t.newTag} disabled={!status.oid} onClick={p.onNewTag} />
+            <ToolBtn icon={<Workflow />} label={t.flow} disabled={!status.oid} onClick={p.onFlow} />
           </>}
           {!repo && <>
             <span className="flex h-full min-w-17 flex-col items-center justify-center gap-1.5 border-b-2 border-primary text-[12px] text-primary"><Monitor className="size-5.5 stroke-[1.4]" aria-hidden />{t.local}</span>
@@ -193,7 +198,7 @@ export function TitleBar(p: Bar) {
             <ToolBtn icon={<Globe />} label={t.openRemote} onClick={p.onOpenRemote} />
             <ToolBtn icon={<SquareTerminal />} label={t.openTerminal} onClick={p.onOpenTerminal} />
             <ToolBtn icon={<FolderOpen />} label={t.openFolder} onClick={p.onOpenFolder} />
-            <ToolMenu icon={<Settings />} label={t.settings} items={p.settingsMenu} align="end" />
+            <ToolMenu icon={<Settings />} label={t.settings} items={p.settingsMenu} align="end" keys="Ctrl+," />
           </div>
         )}
       </div>
