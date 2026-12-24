@@ -118,7 +118,7 @@ fn amend_replaces() {
     let r = Repo::new();
     r.commit("a.txt", "1", "sai");
     commit(&r.path, "đúng", true).unwrap();
-    let l = log(&r.path, 500).unwrap();
+    let l = log(&r.path, 500, LogView::ALL).unwrap();
     assert_eq!((l.len(), l[0].subject.as_str()), (1, "đúng"));
 }
 
@@ -129,7 +129,7 @@ fn failing_hook_returns_message() {
     r.write("a.txt", "1");
     stage(&r.path, &p(&["a.txt"])).unwrap();
     assert!(commit(&r.path, "x", false).unwrap_err().contains("lint hỏng"));
-    assert!(log(&r.path, 500).unwrap().is_empty());
+    assert!(log(&r.path, 500, LogView::ALL).unwrap().is_empty());
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn merge_conflict_then_commit() {
     r.write("a.txt", "đã gộp\n");
     stage(&r.path, &p(&["a.txt"])).unwrap();
     commit(&r.path, &status(&r.path).unwrap().merge_msg.unwrap(), false).unwrap();
-    assert_eq!(log(&r.path, 500).unwrap()[0].parents.len(), 2);
+    assert_eq!(log(&r.path, 500, LogView::ALL).unwrap()[0].parents.len(), 2);
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn stash_pop_conflict_keeps_stash() {
 }
 
 fn names(r: &Repo) -> Vec<String> {
-    log(&r.path, 500).unwrap().into_iter().map(|c| c.subject).collect()
+    log(&r.path, 500, LogView::ALL).unwrap().into_iter().map(|c| c.subject).collect()
 }
 
 #[test]
@@ -353,7 +353,10 @@ fn cherry_pick_clean_and_conflict() {
     r.write("a.txt", "đã gộp\n");
     stage(&r.path, &p(&["a.txt"])).unwrap();
     resume(&r.path, Step::Continue).unwrap();
-    assert_eq!(log(&r.path, 500).unwrap().iter().find(|c| c.refs.iter().any(|x| x.kind == "head")).unwrap().subject, "sửa ở b");
+    assert_eq!(
+        log(&r.path, 500, LogView::ALL).unwrap().iter().find(|c| c.refs.iter().any(|x| x.kind == "head")).unwrap().subject,
+        "sửa ở b"
+    );
 }
 
 #[test]
@@ -518,4 +521,75 @@ fn rearrange_refuses_a_stale_or_merged_list() {
     let head = r.git(&["rev-parse", "HEAD"]);
     assert!(rearrange(&r.path, &[todo(&newer, Pick, None), todo(&head, Pick, None)]).unwrap_err().starts_with("BRANCH_CHANGED"));
     assert_eq!(r.git(&["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn init_makes_a_repo_once() {
+    let dir = tempfile::TempDir::new().unwrap();
+    init(dir.path()).unwrap();
+    assert_eq!(status(dir.path()).unwrap().oid, None);
+    let config = dir.path().join(".git/config");
+    let before = fs::read(&config).unwrap();
+    init(dir.path()).unwrap();
+    assert_eq!(fs::read(&config).unwrap(), before);
+}
+
+#[test]
+fn web_address_of_remote() {
+    let web = |url: &str| web_url(url);
+    for url in
+        ["https://github.com/a/b.git", "https://toi@github.com/a/b", "git@github.com:a/b.git", "ssh://git@github.com/a/b.git"]
+    {
+        assert_eq!(web(url).as_deref(), Some("https://github.com/a/b"), "{url}");
+    }
+    // Không phải trang web, hoặc có ký tự lạ có thể thành tham số của lệnh khác: không mở.
+    for url in [
+        "C:/kho/a",
+        "../a",
+        "file:///C:/a",
+        "https://a.com/x&calc",
+        "https://a.com/x y",
+        "--upload-pack=calc",
+        "http://a.com/b",
+        "",
+    ] {
+        assert_eq!(web(url), None, "{url}");
+    }
+}
+
+/// Thư mục nối (junction) trỏ ra ngoài kho: Git liệt kê file bên trong như file của kho, xóa là xóa file ở chỗ kia.
+#[test]
+fn discard_never_deletes_through_a_junction() {
+    let r = Repo::new();
+    r.commit("a.txt", "gốc", "một");
+    r.write("a.txt", "sửa");
+    let outside = r.path.parent().unwrap().join("ngoài");
+    fs::create_dir_all(outside.join("sâu")).unwrap();
+    fs::write(outside.join("sâu/quý.txt"), "quý").unwrap();
+    let link = r.path.join("nối");
+    let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).args([&link, &outside]).output().unwrap();
+    assert!(made.status.success(), "{made:?}");
+    assert_eq!(st(&r), [" ? nối/sâu/quý.txt", " M a.txt"]);
+    assert_eq!(discard(&r.path, &p(&["a.txt", "nối/sâu/quý.txt"])), Err("LINKED\tnối/sâu/quý.txt".into()));
+    assert!(outside.join("sâu/quý.txt").exists());
+    assert_eq!(r.read("a.txt"), "sửa");
+}
+
+/// Git không đụng gì tới submodule mà vẫn báo xong, nên app phải nói rõ thay vì báo là đã bỏ.
+#[test]
+fn discard_submodule_refused() {
+    let r = Repo::with_submodule();
+    assert_eq!(discard(&r.path, &p(&["phu"])), Err("NESTED\tphu".into()));
+}
+
+#[test]
+fn nested_repos_are_marked() {
+    let r = Repo::with_submodule();
+    r.git(&["init", "-q", "lồng"]);
+    r.write("lồng/a.txt", "1");
+    r.write("thường.txt", "1");
+    let files = status(&r.path).unwrap().files;
+    let mut nested: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.nested)).collect();
+    nested.sort();
+    assert_eq!(nested, [("lồng/", true), ("phu", true), ("thường.txt", false)]);
 }

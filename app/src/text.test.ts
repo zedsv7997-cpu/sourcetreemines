@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { known, speak, t, type Lang } from './text'
+import { known, names, speak, t, type Lang } from './text'
 
 afterEach(() => speak('vi'))
 
@@ -15,7 +15,7 @@ test('mở app lần đầu là tiếng Việt, dù máy đặt tiếng Anh', as
   expect(navigator.language).toBe('en-US')
   document.documentElement.lang = ''
   const { lang, t } = await launch(null)
-  expect([lang, t.changes, document.documentElement.lang]).toEqual(['vi', 'Thay đổi', 'vi'])
+  expect([lang, t.noChanges, document.documentElement.lang]).toEqual(['vi', 'Không có thay đổi nào', 'vi'])
 })
 
 test('chỉ mở bằng tiếng Anh khi đã chọn tiếng Anh', async () => {
@@ -44,9 +44,18 @@ test('bản tiếng Anh không lẫn tiếng Việt', () => {
   expect(all('en').filter(s => /[À-ỹ]/.test(s))).toEqual([])
 })
 
-test('bản tiếng Việt không lẫn từ tiếng Anh của Git', () => {
+test('câu tiếng Việt chỉ dùng tiếng Anh khi gọi đúng tên một nút', () => {
+  const buttons = [...new Set(sentences(names).map(s => s.replaceAll('…', '').trim()))].filter(Boolean).sort((a, b) => b.length - a.length)
   const english = /\b(commit|branch|merge|rebase|push|pull|fetch|stash|stage|unstage|checkout|tag|remote|repo|clone|reset|revert|cherry|hunk|file|amend|force|upstream|head|terminal|app|discard|apply|pop|drop|abort|skip)(s|ed|ing)?\b/i
-  expect([...all('vi'), ...all('vi', true)].filter(s => english.test(s))).toEqual([])
+  const rest = (s: string) => buttons.reduce((s, name) => s.replaceAll(name, ''), s.replaceAll('…', ''))
+  expect([...all('vi'), ...all('vi', true)].filter(s => english.test(rest(s)))).toEqual([])
+})
+
+test('tên nút giống nhau ở cả hai thứ tiếng', () => {
+  for (const lang of ['vi', 'en'] as const) {
+    speak(lang)
+    expect(t).toMatchObject(names)
+  }
 })
 
 test('repo trên GitHub thì gọi thẳng tên GitHub, chỉ câu báo chưa nối đi đâu mới nhắc máy chủ khác', () => {

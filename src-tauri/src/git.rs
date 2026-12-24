@@ -56,19 +56,23 @@ pub struct Cmd<'a> {
     running: Option<&'a Running>,
 }
 
-/// Git không gắn với repo nào (clone, danh sách tài khoản).
+/// Git không gắn với repo nào (clone, danh sách tài khoản). Đứng ở thư mục Windows, vì app có thể được mở từ trong một repo
+/// và Git sẽ đọc cài đặt của repo đó.
 pub fn git_global<'a>() -> Cmd<'a> {
     let mut cmd = Command::new("git");
-    cmd.args(["-c", "core.quotepath=off"])
+    cmd.current_dir(std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()));
+    // Người dùng bật xem chữ ký thì `git log` chạy gpg và in lời của nó vào giữa kết quả.
+    cmd.args(["-c", "core.quotepath=off", "-c", "log.showSignature=false"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", ":")
         .creation_flags(CREATE_NO_WINDOW);
     Cmd { cmd, stdin: None, limit: usize::MAX, running: None }
 }
 
+/// Không bao giờ làm luôn trong submodule: submodule chưa mở, hoặc nhánh sắp chuyển tới mới có, thì chưa ai xem cài đặt của nó.
 pub fn git<'a>(repo: &Path) -> Cmd<'a> {
     let mut c = git_global();
-    c.cmd.arg("-C").arg(repo);
+    c.cmd.args(["-c", "submodule.recurse=false", "-C"]).arg(repo);
     c
 }
 
@@ -83,9 +87,10 @@ impl<'a> Cmd<'a> {
         self
     }
 
-    /// Lệnh chỉ đọc: không giành khóa index với Git ở terminal.
+    /// Lệnh chỉ đọc: không giành khóa index với Git ở terminal, và không bật cửa sổ đăng nhập khi repo thiếu file phải hỏi
+    /// máy chủ.
     pub fn read_only(self) -> Self {
-        self.env("GIT_OPTIONAL_LOCKS", "0")
+        self.env("GIT_OPTIONAL_LOCKS", "0").env("GCM_INTERACTIVE", "never")
     }
 
     pub fn stdin(mut self, data: Vec<u8>) -> Self {

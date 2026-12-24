@@ -56,32 +56,45 @@ Chữ đậm là phần thêm ở đợt 2 và 3. Push tag và xóa tag trên m�
 
 Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Sáng/tối theo Windows.
 
-**Hai thứ tiếng [Bạn chốt]:** mỗi lúc cả app chỉ dùng một thứ tiếng, đổi ở cuối menu tên repo, mặc định tiếng Việt. Bản tiếng Việt dịch cả thuật ngữ Git (commit là "bản ghi", stage là "chọn", push là "gửi lên"…). Những thứ app không dịch được: nguyên văn lỗi của Git và GitHub, nội dung do Git tự đặt như "Merge branch …", hộp chọn thư mục của Windows và cửa sổ đăng nhập GitHub.
+**Hai thứ tiếng [Bạn chốt]:** mỗi lúc cả app chỉ dùng một thứ tiếng, đổi trong Settings, mặc định tiếng Việt. Mọi chỗ bấm được (nút, menu, cột trái) mang tên tiếng Anh như Sourcetree ở cả hai thứ tiếng **[Bạn chốt]**. Câu chữ trong bản tiếng Việt thì dịch cả thuật ngữ Git (commit là "bản ghi", stage là "chọn", push là "gửi lên"…). Những thứ app không dịch được: nguyên văn lỗi của Git và GitHub, nội dung do Git tự đặt như "Merge branch …", hộp chọn thư mục của Windows và cửa sổ đăng nhập GitHub.
 
-**Pull và push nói rõ nơi lấy, nơi gửi [Bạn chốt]:** nút ghi "Lấy từ GitHub", "Gửi lên GitHub", các câu khác cũng gọi tên GitHub. Repo có địa chỉ nào không ở github.com thì ghi "máy chủ".
+**Bảng Hướng dẫn [Bạn chốt]:** không giải thích nút bằng chú thích khi rê chuột, mà gom hết vào một bảng, mở trong menu Help. Rê chuột chỉ còn hiện tên của nút chỉ có hình, đường dẫn và tên bị cắt.
+
+**Câu báo nói rõ nơi lấy, nơi gửi:** gọi thẳng tên GitHub. Repo có địa chỉ nào không ở github.com thì ghi "máy chủ".
 
 **Ý chính [Bạn chốt]: kiểu "Than chì". Khung không có màu, chỉ nhánh và phần thêm, xóa, cảnh báo mới có màu.** Hai hướng bị loại: giống ứng dụng có sẵn của Windows 11, và giống vở ô ly.
 
-- **Màu nhánh** tính từ tên nên mở lại vẫn như cũ; `main` luôn trắng trên nền tối, đen trên nền sáng. Có 7 màu, hai nhánh chỉ chung màu khi đã hết màu trống, nên thêm nhánh mới có thể làm một nhánh khác đổi màu. Màu này dùng cho đường trong sơ đồ, chấm ở cột nhánh, nhãn commit, và vạch trên cùng cửa sổ (theo nhánh đang đứng). Nút chính, ô đánh dấu và dòng đang chọn chỉ dùng trắng, đen, xám.
-- **Phông:** Mona Sans và JetBrains Mono, đủ dấu tiếng Việt, đóng gói kèm app.
-- **Thanh trên** gộp thanh tiêu đề với thanh công cụ: repo và nhánh ở trái, Thay đổi/Lịch sử ở giữa (thiếu chỗ thì lùi sang trái), các nút mạng và nút cửa sổ ở phải. Cửa sổ hẹp thì Kiểm tra và Cất tạm chỉ còn hình, hẹp nữa thì bỏ tên nhánh vì cột trái cũng có.
-- **Cột trái** chỉ có nhánh, tag, stash; tài khoản nằm dưới cùng.
-- **Lịch sử:** danh sách chiếm hết chiều cao; nội dung, file và diff của commit nằm bên phải. Hôm nay ghi giờ, trong tuần ghi thứ, cũ hơn ghi ngày, rê chuột thì thấy đủ. Nhánh trên remote ở cùng commit với nhánh cùng tên trên máy thì chung một nhãn, có hình đám mây.
-- **File** hiện tên trước, thư mục mờ phía sau, cuối dòng ghi Mới/Sửa/Xóa bằng chữ.
+- **Màu nhánh** tính từ tên nên mở lại vẫn như cũ; `main` luôn trắng trên nền tối, đen trên nền sáng. Có 7 màu, hai nhánh chỉ chung màu khi đã hết màu trống, nên thêm nhánh mới có thể làm một nhánh khác đổi màu. Màu này dùng cho đường trong sơ đồ, ô vuông ở đầu nhãn nhánh, và vòng tròn của nhánh đang đứng. Nút chính, ô đánh dấu và dòng đang chọn chỉ dùng trắng, đen, xám.
+- **Phông:** Segoe UI và Consolas có sẵn trong Windows, như Sourcetree.
+- **Bố cục [Bạn chốt]:** y như Sourcetree 3.4 trên Windows, riêng màu giữ nguyên của app. Góc vuông, chữ 12px, dòng sát nhau. Chức năng Sourcetree có mà app chưa làm (Git-flow, Commit options, danh sách kho trên máy chủ…) thì không để nút giả.
+- **Ba hàng trên cùng:** thanh menu File, Edit, View, Repository, Actions, Tools, Help; hàng tab; thanh công cụ có hình ở trên, chữ ở dưới. Force push nằm trong menu Repository.
+- **Tab [Bạn chốt]:** giống Sourcetree, nút X, chuột giữa hoặc Ctrl+W chỉ đóng tab, repo vẫn còn trong danh sách để mở lại. Gỡ hẳn khỏi danh sách bằng chuột phải, không xóa file trên máy. Tab giữ nguyên chỗ khi chuyển repo, đóng tab đang mở thì sang tab bên phải. Nút + mở New tab: trang Local repositories có ô tìm, nhánh và số tệp thay đổi của từng repo, bấm đúp để mở; thanh công cụ lúc đó là Clone, Add, Create. Không có tab nào, hoặc chưa có repo nào, thì app mở ở trang này.
+- **Cột trái** có File Status, History, Search ở trên, rồi tới ô lọc, nhánh, tag, remote, stash; lần đầu chỉ mở nhóm nhánh. Nhánh đang đứng in đậm, có vòng tròn; tài khoản nằm dưới cùng.
+- **File Status:** ngăn Staged ở trên, Unstaged ở dưới, kéo được vạch chia. Đầu dòng là biểu tượng thêm, sửa, xóa, tiếp theo là đường dẫn đầy đủ, cuối dòng có nút + hoặc − để stage, bỏ stage; bỏ thay đổi nằm trong menu chuột phải. Trên cùng có cách xếp và ô lọc, đang lọc thì các nút All chỉ làm với tệp đang thấy. Khung ghi nằm ngang phía dưới, có tên người ghi và ô gửi lên ngay sau khi ghi.
+- **History:** danh sách ở trên với các cột Graph, Description, Date, Author, Commit; cửa sổ hẹp thì ẩn bớt. Lọc được theo nhánh đang đứng, nhánh trên remote, xếp theo ngày hoặc theo nhánh. Có thay đổi thì dòng đầu là Uncommitted changes. Nội dung, file và diff của commit nằm bên dưới. Mỗi nhánh một nhãn, quá hai thì gom sau dấu …
 - **Diff** có số dòng, ẩn phần đầu kỹ thuật của Git, mỗi đoạn có nút riêng.
 
 ```
-┌ cua-hang-game ⌄  ● fix-ui   ( Thay đổi 3 │ Lịch sử )   Kiểm tra  Lấy từ GitHub 2  Gửi lên GitHub 1 ⌄  Cất tạm   ─ □ ✕ ┐
-├───────────────┬────────────────────────────┬──────────────────────────────────────────────────────────────────────────┤
-│ Nhánh       + │ Đã chọn 1      Bỏ chọn hết │ main.ts  app/src                                 Bỏ thay đổi…  Chọn tệp  │
-│ ● fix-ui      │ ☑ main.ts  app/src     Sửa │ Dòng 10–14  function start()                        Bỏ đoạn…  Chọn đoạn  │
-│ ● main        │ Chưa chọn 2       Chọn hết │   10 10     const a = 5                                                  │
-│ Trên GitHub   │ ☐ ghi chú.md  thư mục  Sửa │ ▌ 11    −   const b = 2                                                  │
-│ ● origin/main │ ☐ [id].ts  app/src     Mới │ ▌    11 +   const b = 3                                                  │
-│ Thẻ           ├────────────────────────────┤                                                                          │
-│ Cất tạm       │ Nội dung bản ghi           │                                                                          │
-│ tai-khoan-gh… │ ☐ Sửa bản ghi cuối  [Ghi…] │                                                                          │
-└───────────────┴────────────────────────────┴──────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ ◆ File  Edit  View  Repository  Actions  Tools  Help                                                        ─ □ ✕    │
+│ [ cua-hang-game ✕ ][ web ][ New tab ] + ⌄                                                                            │
+│ Commit 3   Pull 2  Push 1  Fetch   Branch  Merge   Stash   Discard  Tag       Remote  Terminal  Explorer  Settings   │
+├──────────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────┤
+│ WORKSPACE            │ [Pending files, sorted by file status ⌄]                                        [Search     ] │
+│    File Status       ├────────────────────────────────────────────────┬──────────────────────────────────────────────┤
+│    History           │ Staged files (1 file)  [Unstage All][Selected] │ ✎ app/src/main.ts                        …   │
+│    Search            │ ✎ app/src/main.ts                          [−] │ Hunk 1 : Lines 10-14       [Unstage hunk]    │
+│ [Search          ]   │                                                │   10 10  │ const a = 5                       │
+│ ⌄ BRANCHES           │                                                │ ▌ 11    −│ const b = 2                       │
+│    ○ fix-ui          ├────────────────────────────────────────────────┤ ▌    11 +│ const b = 3                       │
+│      main            │ Unstaged files (2 files)  [Stage All][Selected]│                                              │
+│ › TAGS               │ ✎ thư mục/ghi chú.md                       [+] │                                              │
+│ › REMOTES            │ ? app/src/[id].ts                          [+] │                                              │
+│ › STASHES            ├────────────────────────────────────────────────┴──────────────────────────────────────────────┤
+│                      │ Tên <email>                                                                                   │
+│                      │ Nội dung bản ghi                                                                              │
+│ tài khoản            │ ☐ Push changes immediately to origin/fix-ui   ☐ Amend latest commit                  [Commit] │
+└──────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## 6. Tài khoản
@@ -110,6 +123,7 @@ Token do Git Credential Manager giữ trong kho mật khẩu Windows. App không
 app/src/      React + TypeScript + Vite + Tailwind + shadcn
   App.tsx       trạng thái, làm mới, chạy từng thao tác
   actions.ts    các thao tác Git, menu và hộp xác nhận của chúng
+  Start.tsx     New tab: danh sách repo trên máy
   text.ts       toàn bộ chữ của app ở hai thứ tiếng, lời giải thích cho lỗi hay gặp
   Rearrange.tsx hộp rebase interactive
   graph.ts      xếp làn, màu theo nhánh
@@ -129,8 +143,12 @@ src-tauri/src/  Rust
 - Giao diện chỉ gọi được các hành động có tên (`commit`, `push`…), không gửi được lệnh Git tùy ý.
 - Tên nhánh, tên remote, URL bắt đầu bằng `-` bị từ chối; đường dẫn file truyền qua stdin, không ghép vào dòng lệnh.
 - Diff và nội dung commit luôn hiện dạng chữ thuần, không dựng thành HTML.
-- **Repo cài bẫy:** `.git/config` và hook của người khác (repo tải dạng ZIP) có thể chạy chương trình ngay ở `git status`. Mọi lệnh đụng tới repo nhận kiểu `Trusted` (`lib.rs`), kiểu này xem lại repo ngay trước khi lệnh chạy, vì chuyển nhánh hay pull cũng làm cấu hình đổi (`include`, `includeIf`, hook nằm trong repo). Việc xem chỉ dùng `git config`, `git rev-parse`, `git ls-files`, `git hash-object --no-filters` là những lệnh không chạy gì theo cấu hình. Có gì đáng ngờ thì lệnh báo `UNTRUSTED` và giao diện hiện màn hình hỏi. App nhớ đúng danh sách người dùng đã thấy, kể cả mã nội dung của hook, khác đi là hỏi lại. Các lệnh của một đợt làm mới dùng chung một lần xem, thêm khoảng 80 ms. Không chọn cách tự tắt các cài đặt đó vì sẽ hỏng repo dùng hook hay LFS thật.
-- Đáng ngờ gồm: cài đặt chứa lệnh, chương trình hoặc file cấu hình khác; đổi hướng địa chỉ (`insteadOf`, `proxy`); đường dẫn sang máy khác (Windows gửi thông tin đăng nhập tới đó); remote là thư mục đi kèm repo (gửi lên thì Git chạy hook của thư mục đó); `core.worktree` trỏ ra ngoài; và mọi thứ đó trong submodule. `uploadpack.packObjectsHook` không tính, vì Git bỏ qua khóa này trong cấu hình của repo.
+- **Repo cài bẫy:** `.git/config` và hook của người khác (repo tải dạng ZIP) có thể chạy chương trình ngay ở `git status`. Mọi lệnh đụng tới repo nhận kiểu `Trusted` (`lib.rs`), kiểu này xem lại repo ngay trước khi lệnh chạy, vì chuyển nhánh hay pull cũng làm cấu hình đổi (`include`, `includeIf`, hook nằm trong repo). Việc xem chỉ dùng `git config`, `git rev-parse`, `git ls-files`, `git hash-object --no-filters` là những lệnh không chạy gì theo cấu hình. Các lệnh đó chạy với `GIT_NO_LAZY_FETCH=1`, không thì repo thiếu file làm `git ls-files` tự đi lấy về bằng `core.sshCommand` ghi trong repo. Có gì đáng ngờ thì lệnh báo `UNTRUSTED` và giao diện hiện màn hình hỏi. App nhớ những dòng người dùng đã thấy, kể cả mã nội dung của hook; có dòng nào mới là hỏi lại, bớt dòng thì thôi. Chỉ lưu mã SHA-256 của từng dòng, vì trong đó có thể có token. Các lệnh của một đợt làm mới dùng chung một lần xem, thêm khoảng 80 ms. Không chọn cách tự tắt các cài đặt đó vì sẽ hỏng repo dùng hook hay LFS thật.
+- Đáng ngờ gồm: cài đặt chứa lệnh, chương trình hoặc file cấu hình khác; đổi hướng địa chỉ (`insteadOf`, `proxy`); đường dẫn sang máy khác (Windows gửi thông tin đăng nhập tới đó); remote là thư mục đi kèm repo (gửi lên thì Git chạy hook của thư mục đó); `core.worktree` trỏ ra ngoài; tắt `core.protectNTFS`; và mọi thứ đó trong submodule. Ngoài cấu hình còn có: rebase, cherry-pick dở dang có dòng `exec` hoặc `strategy` là đường dẫn; `.git/index` chứa tên mà Git không bao giờ tự ghi (`.git/config`, `../x`, `//máy/x`); `.git/remotes` và `.git/branches` đời cũ. `uploadpack.packObjectsHook` không tính, vì Git bỏ qua khóa này trong cấu hình của repo.
+- **Hỏi hai bước khi repo dẫn sang nơi khác:** `include`, `core.worktree`, `commondir`, `objects/info/alternates` trỏ sang máy khác thì lệnh Git nào cũng đụng tới, kể cả `git rev-parse`. Nên `trust.rs` tự tìm `.git` và tự đọc những chỗ đó trước (file cấu hình thì nhờ `git config --file` đứng ngoài repo). Người dùng tin rồi mới chạy Git trong repo để xem phần còn lại. Repo lồng bên trong mà `.git` dẫn sang máy khác thì từ chối ngay lúc thêm, vì xem từng thư mục ở mọi lệnh thì quá chậm.
+- **Không đụng tới submodule:** mọi lệnh chạy với `submodule.recurse=false`, Fetch và Pull có `--no-recurse-submodules`. Submodule chưa mở, hoặc chỉ có ở nhánh sắp chuyển tới, thì không xem trước được. Riêng Push giữ `push.recurseSubmodules=check` của người dùng, vì đó là lời nhắc chứ không chạy gì. `git switch` luôn có `-q`, không thì chuyển xong Git chạy `git status` trong submodule của nhánh mới trước khi app kịp xem.
+- Lệnh không gắn với repo nào chạy từ thư mục Windows, vì app có thể được mở từ trong một repo cài bẫy.
+- Ký tự đảo chiều chữ (U+202A–202E, U+2066–2069) hiện thành mã trong diff, hộp xác nhận và màn hình hỏi, để code không hiện ra khác với thứ sẽ chạy.
 - **Chưa chặn được:** file mà hook gọi tới (Husky, npm) bị đổi, và hook trong repo bị thay ngay trong lệnh pull rồi chạy ở chính lệnh đó.
 - Cửa sổ lệnh: PowerShell gọi bằng đường dẫn đầy đủ vì `start` tìm trong repo trước; Windows Terminal nhận repo qua thư mục đang đứng vì nó hiểu `;` trong tham số là lệnh mới.
 - URL có mật khẩu hoặc token bị từ chối khi clone, vì Git lưu nguyên vào `.git/config`.
@@ -143,21 +161,21 @@ src-tauri/src/  Rust
 ## 8. Hành vi cần đúng
 
 - **Diff:** file nhị phân chỉ báo "file nhị phân"; diff quá 5.000 dòng thì cắt và báo rõ.
-- **Lịch sử:** tải 500 commit mỗi lần. Diff của commit merge so với cha thứ nhất.
+- **Lịch sử:** tải 500 commit mỗi lần, chỉ vẽ những dòng đang thấy. Search tìm trong toàn bộ lịch sử, kể cả phần chưa tải. Diff của commit merge so với cha thứ nhất.
 - **Pull:** theo cấu hình Git trên máy (hiện là merge).
-- **Push:** nhánh chưa có upstream thì tạo cùng tên trên remote. Bị từ chối thì báo cần pull trước.
+- **Push:** chỉ gửi nhánh đang đứng, tới đúng nơi Git đã gắn cho nó; chưa có upstream thì tạo cùng tên trên remote. Nơi đó là một nhánh khác tên (tách nhánh bằng `git checkout -b feat origin/main`) thì hỏi trước. Bị từ chối thì báo cần pull trước.
 - **Amend:** cảnh báo nếu commit cuối đã được push. Commit cuối đổi (chuyển nhánh, pull…) hoặc có thao tác đang dở thì tự tắt, chỉ giữ nội dung người dùng tự gõ.
 - **Stash:** đặt được tên; có ô chọn gồm cả file chưa được Git theo dõi, mặc định bật.
 - **Từng đoạn:** nếu file đã đổi so với lúc hiện diff thì báo và không làm gì. Không có nút theo đoạn cho file mới, file đổi tên, file nhị phân, file xung đột, và đoạn bị cắt không hiện hết.
 - **Từng dòng:** bấm, kéo hoặc Shift+bấm trên các dòng thay đổi của một đoạn thì nút của đoạn đó chỉ làm với các dòng này. Chỗ nào có nút theo đoạn thì chọn được dòng.
 - **Rebase interactive:** từ commit được bấm tới đầu nhánh. Không làm khi có commit merge ở giữa, khi còn thay đổi chưa commit, hoặc khi nhánh đã đổi từ lúc mở hộp. Có commit đã push thì báo trước là phải force push. Gặp xung đột thì xử lý như rebase thường, hủy thì về như cũ.
 - **Xóa nhánh:** hộp xác nhận ghi số commit chỉ có trên nhánh đó, tức là sẽ mất.
-- **Force push:** dùng `--force-with-lease --force-if-includes`, nên không ghi đè được commit của người khác mà bạn chưa gộp.
+- **Force push:** dùng `--force-with-lease --force-if-includes`, nên không ghi đè được commit của người khác mà bạn chưa gộp. Hai bên khác tên thì Git không làm được phần sau, chỉ còn chặn commit chưa lấy về. Hộp xác nhận liệt kê các commit sẽ mất, hỏi thẳng Git chứ không dựa vào phần lịch sử đang hiện.
 - **Cherry-pick, revert một commit merge:** tính theo cha thứ nhất, giống phần diff.
-- **Hỏi xác nhận, có ghi tên file/nhánh, trước khi:** bỏ thay đổi, reset hard, xóa stash, xóa nhánh/tag, rebase, force push, hủy thao tác đang dở. File chưa được Git theo dõi khi bỏ sẽ bị xóa hẳn, hộp thoại nói rõ điều đó.
+- **Hỏi xác nhận, có ghi tên file/nhánh, trước khi:** bỏ thay đổi, reset hard, xóa stash, xóa nhánh/tag, rebase, force push, hủy thao tác đang dở. File chưa được Git theo dõi khi bỏ sẽ bị xóa hẳn, hộp thoại nói rõ điều đó. Không bỏ thay đổi trong repo lồng bên trong hoặc trong thư mục nối (junction) sang chỗ khác.
 - **Đang làm dở:** hiện thanh báo nói rõ bước tiếp theo. Merge: xử lý hết xung đột thì commit để kết thúc. Rebase, cherry-pick, revert: bấm Tiếp tục, app dùng lại nội dung commit cũ. Stash pop bị xung đột thì chỉ hiện file xung đột, stash vẫn còn.
 - **Lỗi:** lỗi hay gặp thì giải thích bằng tiếng đang dùng, nguyên văn của Git nằm ngay bên dưới; lỗi khác hiện thẳng nguyên văn. Riêng lỗi do sai tài khoản thì nói rõ là không có quyền và có nút đổi tài khoản. Dừng vì xung đột thì thanh báo thay cho câu của Git.
-- **Thao tác mạng:** có nút Hủy.
+- **Thao tác mạng:** có nút Hủy. Clone bị hủy hoặc hỏng thì dọn thư mục do chính nó tạo ra.
 - **Không tìm thấy Git:** hiện màn hình báo cần cài Git.
 - **Repo chưa có commit nào:** mở được và commit lần đầu được.
 
@@ -165,6 +183,7 @@ src-tauri/src/  Rust
 
 - Rust: test với Git thật trên repo tạm; chạy lại với biến môi trường `GIT_DEFAULT_HASH=sha256` để thử trên repo SHA-256; dùng bare repo trên đĩa làm remote để thử push, pull, push bị từ chối, merge xung đột, stash.
 - TypeScript: test thuật toán xếp nhánh, màu nhánh, đọc diff, và các luồng chính trên giao diện với Git giả. Có test chặn chữ của thứ tiếng này lẫn vào thứ tiếng kia.
+- Bảo mật: `tests/trust.rs` dựng từng kiểu repo cài bẫy với chương trình vô hại rồi kiểm là nó không chạy, và máy khác (địa chỉ 192.0.2.1 dành cho ví dụ) không bị gọi tới.
 - App thật: script bấm chuột qua các luồng trên repo mẫu và bản clone, sáng và tối.
 - Tài khoản: kiểm tay trên 4 repo thật, chỉ dùng thao tác đọc (fetch, ls-remote).
 

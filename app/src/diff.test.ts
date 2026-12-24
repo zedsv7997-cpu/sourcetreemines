@@ -13,13 +13,13 @@ test('phân loại dòng, ẩn phần đầu của Git', () => {
 
 test('số dòng và tên từng đoạn', () => {
   const { hunks } = parseDiff(HEAD + '@@ -3,2 +3,3 @@ function f() {\n a\n+b\n c\n@@ -20 +21 @@\n-d\n+e\n')
-  expect(hunks.map(h => [h.title, h.context])).toEqual([['Dòng 3–5', 'function f() {'], ['Dòng 21', '']])
+  expect(hunks.map(h => h.title)).toEqual(['Hunk 1 : Lines 3-5', 'Hunk 2 : Lines 21-21'])
   expect(hunks.flatMap(h => h.lines.map(l => [l.old, l.now]))).toEqual([[3, 3], [undefined, 4], [4, 5], [20, undefined], [undefined, 21]])
 })
 
 test('file bị xóa ghi số dòng bản cũ', () => {
   const { hunks } = parseDiff('diff --git a/x b/x\ndeleted file mode 100644\n@@ -1,2 +0,0 @@\n-a\n-b\n')
-  expect(hunks[0].title).toBe('Dòng 1–2')
+  expect(hunks[0].title).toBe('Hunk 1 : Lines 1-2')
   expect(hunks[0].lines.map(gutters(hunks))).toEqual(['1 −', '2 −'])
 })
 
@@ -47,7 +47,7 @@ test('diff xung đột có hai cột dấu', () => {
   const text = 'diff --cc x\n@@@ -1,4 -1,3 +1,6 @@@\n++<<<<<<< HEAD\n +của main\n++=======\n+ của nhánh\n  chung\n -bỏ\n'
   expect(kinds(text)).toEqual(['add', 'add', 'add', 'add', 'ctx', 'del'])
   expect(numbers(text).map(n => n[1])).toEqual([1, 2, 3, 4, 5, undefined])
-  expect(parseDiff(text).hunks[0].title).toBe('Dòng 1–6')
+  expect(parseDiff(text).hunks[0].title).toBe('Hunk 1 : Lines 1-6')
 })
 
 test('hai file trong một diff', () => {

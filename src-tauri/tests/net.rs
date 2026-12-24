@@ -102,6 +102,11 @@ fn clone_bad_input_refused() {
     let run = Running::default();
     assert!(ops::clone("--upload-pack=x", dir.path(), None, &run).is_err());
     assert!(ops::clone("https://github.com/a/..", dir.path(), None, &run).is_err());
+    // Thư mục tên .git thì cả thư mục chứa nó thành một repo, với cài đặt do người khác viết.
+    for name in [".GIT", ".git.", ".Git "] {
+        let error = ops::clone(&format!("C:/khong-co/{name}/"), dir.path(), None, &run).unwrap_err();
+        assert!(error.starts_with("NO_REPO_NAME"), "{error}");
+    }
     assert!(ops::clone("https://github.com/a/b", dir.path(), Some("x y"), &run).is_err());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
@@ -156,6 +161,10 @@ fn account_needed_only_for_github_https() {
     assert!(!account_of("git@github.com:a/b.git").needed);
     assert!(!account_of("https://bitbucket.org/a/b.git").needed);
     assert!(!account_of("https://github.com.evil.example/a/b").needed);
+    // Git dừng tên máy chủ ở các dấu này nên kết nối tới "evil".
+    for end in ["#", "?", "\\"] {
+        assert!(!account_of(&format!("https://evil{end}@github.com/a/b")).needed, "{end}");
+    }
     assert!(!account(&Repo::new().path, &[]).unwrap().needed);
 }
 
@@ -170,6 +179,10 @@ fn github_only_when_every_remote_is_there() {
         "https://github.com.evil.example/a/b",
         "git@github.cong-ty.vn:a/b.git",
         "C:/github.com/b.git",
+        "https://evil#@github.com/a/b",
+        "https://evil?@github.com/a/b",
+        "https://evil\\@github.com/a/b",
+        "ssh://github.com#@evil/a/b",
     ] {
         assert!(!account_of(url).github, "{url}");
     }
@@ -207,6 +220,7 @@ fn repos_roundtrip() {
     assert_eq!(repos::load(&file).unwrap(), repos::Repos::default());
     let list = repos::Repos {
         repos: vec!["C:/dự án".into()],
+        closed: vec!["C:/dự án".into()],
         last: Some("C:/dự án".into()),
         accounts: vec!["ten-toi".into()],
         trusted: [("C:/a".into(), vec!["x = y".into()])].into(),
@@ -215,14 +229,35 @@ fn repos_roundtrip() {
     assert_eq!(repos::load(&file).unwrap(), list);
 }
 
-/// Danh sách do bản cũ ghi chưa có tài khoản.
+#[test]
+fn closed_tab_stays_listed_until_removed() {
+    let mut list = repos::Repos::default();
+    list.open("C:/a");
+    list.open("C:/b");
+    list.trusted.insert("C:/b".into(), vec!["x = y".into()]);
+    list.close("C:/b");
+    list.close("C:/b");
+    assert_eq!((list.repos.len(), &list.closed, &list.last), (2, &vec!["C:/b".to_string()], &None));
+    assert!(list.trusted.contains_key("C:/b"));
+
+    list.open("C:/b");
+    assert_eq!((list.repos.len(), list.closed.len(), list.last.as_deref()), (2, 0, Some("C:/b")));
+    list.close("C:/a");
+    assert_eq!(list.last.as_deref(), Some("C:/b"));
+
+    list.remove("C:/a");
+    list.remove("C:/b");
+    assert_eq!(list, repos::Repos::default());
+}
+
+/// Danh sách do bản cũ ghi chưa có tài khoản và tab đã đóng.
 #[test]
 fn repos_from_older_version() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("repos.json");
     fs::write(&file, r#"{"repos":["C:/a"],"last":"C:/a"}"#).unwrap();
     let list = repos::load(&file).unwrap();
-    assert_eq!((list.repos, list.accounts), (vec!["C:/a".to_string()], vec![]));
+    assert_eq!((list.repos, list.accounts, list.closed), (vec!["C:/a".to_string()], vec![], vec![]));
 }
 
 #[test]
@@ -324,4 +359,147 @@ fn first_push_of_a_branch_named_like_a_tag() {
     ops::push(&r.path, false, &Running::default()).unwrap();
     assert!(r.git(&["ls-remote", "origin", "refs/heads/main"]).starts_with(&id));
     assert_eq!(status(&r.path).unwrap().upstream.as_deref(), Some("origin/main"));
+}
+
+/// Upstream mang tên khác tên nhánh trên máy: gửi đúng vào nhánh đó, như Sourcetree.
+#[test]
+fn push_goes_to_the_upstream_whatever_its_name() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main:khác/tên"]);
+    let id = r.commit("a.txt", "2", "hai");
+    ops::push(&r.path, false, &run).unwrap();
+    assert_eq!(r.git(&["ls-remote", "--heads", "origin"]), format!("{id}\trefs/heads/khác/tên"));
+    ops::commit(&r.path, "hai, sửa lại", true).unwrap();
+    ops::push(&r.path, true, &run).unwrap();
+    assert_eq!(status(&r.path).unwrap().ahead, 0);
+}
+
+/// `push.default` của người dùng có thể bảo Git gửi mọi nhánh trùng tên; gửi đè kiểu đó là đè cả nhánh khác.
+#[test]
+fn push_sends_only_the_current_branch() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    let one = r.commit("a.txt", "1", "một");
+    r.git(&["branch", "phụ"]);
+    r.git(&["push", "-q", "-u", "origin", "main", "phụ"]);
+    r.git(&["config", "push.default", "matching"]);
+    r.git(&["switch", "-q", "phụ"]);
+    r.commit("p.txt", "1", "chưa muốn gửi");
+    r.git(&["switch", "-q", "main"]);
+    for force in [false, true] {
+        let id = r.commit("a.txt", &format!("{force}"), "của main");
+        ops::push(&r.path, force, &run).unwrap();
+        let heads = r.git(&["ls-remote", "--heads", "origin"]);
+        assert_eq!(heads, format!("{id}\trefs/heads/main\n{one}\trefs/heads/phụ"), "force={force}");
+    }
+}
+
+/// Hộp xác nhận gửi đè dựa vào danh sách này, nên phải đủ dù History đang lọc hay chưa tải hết.
+#[test]
+fn replaced_lists_what_a_force_push_drops() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    r.commit("a.txt", "2", "hai");
+    r.commit("a.txt", "3", "ba");
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    let lost = || {
+        let (name, list) = ops::replaced(&r.path).unwrap();
+        (name, list.into_iter().map(|c| c.subject).collect::<Vec<_>>())
+    };
+    assert_eq!(lost(), ("origin/main".into(), vec![]));
+    r.git(&["reset", "-q", "--hard", "HEAD~2"]);
+    r.commit("b.txt", "1", "của tôi");
+    assert_eq!(lost(), ("origin/main".into(), vec!["ba".into(), "hai".into()]));
+    r.git(&["branch", "--unset-upstream"]);
+    assert_eq!(lost().1.len(), 2);
+}
+
+/// Lấy về từ kho gốc nhưng gửi lên bản chép của mình (remote.pushDefault).
+#[test]
+fn push_follows_the_push_remote() {
+    let r = Repo::with_remote();
+    let run = Running::default();
+    r.commit("a.txt", "1", "một");
+    r.git(&["push", "-q", "-u", "origin", "main"]);
+    let mine = r.path.parent().unwrap().join("mine.git");
+    r.git(&["init", "-q", "--bare", mine.to_str().unwrap()]);
+    r.git(&["remote", "add", "mine", mine.to_str().unwrap()]);
+    r.git(&["config", "remote.pushDefault", "mine"]);
+    r.git(&["switch", "-q", "-c", "sửa", "--track", "origin/main"]);
+    let id = r.commit("a.txt", "2", "hai");
+    // Chưa từng gửi lên đó thì chưa có gì để thay.
+    let (name, lost) = ops::replaced(&r.path).unwrap();
+    assert_eq!((name.as_str(), lost.len()), ("mine/sửa", 0));
+    ops::push(&r.path, false, &run).unwrap();
+    assert_eq!(r.git(&["ls-remote", "--heads", "mine"]), format!("{id}\trefs/heads/sửa"));
+    assert!(!r.git(&["ls-remote", "--heads", "origin"]).contains(&id));
+    assert_eq!(ops::replaced(&r.path).unwrap().0, "mine/sửa");
+}
+
+/// Nhánh theo dõi một nhánh khác ngay trên máy thì chưa có chỗ trên remote.
+#[test]
+fn push_of_a_branch_that_tracks_a_local_one() {
+    let r = Repo::with_remote();
+    r.commit("a.txt", "1", "một");
+    r.git(&["switch", "-q", "-c", "nhánh-con", "--track", "main"]);
+    let id = r.commit("a.txt", "2", "hai");
+    ops::push(&r.path, false, &Running::default()).unwrap();
+    assert_eq!(r.git(&["ls-remote", "--heads", "origin"]), format!("{id}\trefs/heads/nhánh-con"));
+}
+
+/// Dừng giữa chừng thì Git bị giết ngang, không tự dọn được: để lại thư mục dở thì lần sau không sao chép lại được.
+#[test]
+fn cancelled_clone_leaves_nothing_behind() {
+    let source = Repo::new();
+    for i in 0..2000 {
+        source.write(&format!("d{}/f{i}.txt", i % 40), &format!("{i}\n").repeat(40));
+    }
+    source.git(&["add", "-A"]);
+    source.git(&["commit", "-q", "-m", "nhiều"]);
+    let dir = tempfile::tempdir().unwrap();
+    let run = Running::default();
+    let url = format!("file:///{}", source.path.to_str().unwrap().replace('\\', "/"));
+    let result = std::thread::scope(|s| {
+        let clone = s.spawn(|| ops::clone(&url, dir.path(), None, &run));
+        while !dir.path().join("w/.git/config").exists() && !clone.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        run.cancel();
+        clone.join().unwrap()
+    });
+    assert_eq!(result, Err("CANCELLED".into()));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    ops::clone(&url, dir.path(), None, &run).unwrap();
+    // Thư mục có sẵn của người dùng thì không đụng tới.
+    assert!(ops::clone(&url, dir.path(), None, &run).unwrap_err().contains("already exists"));
+    assert!(dir.path().join("w/d0/f0.txt").exists());
+}
+
+/// Đóng nhanh hai tab là hai lệnh chạy cùng lúc trên một file.
+#[test]
+fn list_changes_made_at_the_same_time_all_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("repos.json");
+    std::thread::scope(|s| {
+        for i in 0..16 {
+            let file = &file;
+            s.spawn(move || repos::update(file, |list| list.open(&format!("C:/{i}"))).unwrap());
+        }
+    });
+    assert_eq!(repos::load(&file).unwrap().repos.len(), 16);
+}
+
+/// Người dùng bật lời nhắc này cho cả máy: không gửi khi submodule còn commit chưa có ở đâu ngoài máy này.
+#[test]
+fn push_keeps_the_submodule_reminder_of_the_user() {
+    let r = Repo::with_submodule();
+    r.git(&["commit", "-q", "-a", "-m", "submodule mới"]);
+    let bare = r.path.parent().unwrap().join("r.git");
+    r.git(&["init", "-q", "--bare", bare.to_str().unwrap()]);
+    r.git(&["remote", "add", "origin", bare.to_str().unwrap()]);
+    r.git(&["config", "push.recurseSubmodules", "check"]);
+    let error = ops::push(&r.path, false, &Running::default()).unwrap_err();
+    assert!(error.contains("submodule paths contain changes"), "{error}");
 }

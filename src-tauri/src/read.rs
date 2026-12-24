@@ -14,7 +14,8 @@ const DIFF_BYTES: usize = 5 * 1024 * 1024;
 const DIFF_LINES: usize = 5000;
 const LINE_CHARS: usize = 2000;
 /// Cấu hình diff riêng của người dùng (bỏ tiền tố, đổi số dòng ngữ cảnh…) sẽ làm `git apply` không đọc được.
-const DIFF: [&str; 6] = ["--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--src-prefix=a/", "--dst-prefix=b/"];
+const DIFF: [&str; 7] =
+    ["--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FileChange {
@@ -24,6 +25,8 @@ pub struct FileChange {
     pub worktree: char,
     pub untracked: bool,
     pub conflict: bool,
+    /// Là một kho khác nằm trong kho này: submodule, hoặc thư mục chưa được theo dõi có .git riêng.
+    pub nested: bool,
 }
 
 #[derive(Serialize, Default, Debug)]
@@ -55,7 +58,9 @@ pub struct Commit {
     pub id: String,
     pub parents: Vec<String>,
     pub author: String,
-    pub date: String,
+    pub email: String,
+    /// Số giây từ 1970. Ngày Git không đọc được thì là 0.
+    pub date: u32,
     pub refs: Vec<RefLabel>,
     pub subject: String,
     pub body: String,
@@ -79,7 +84,7 @@ pub struct Tag {
 pub struct Stash {
     pub index: usize,
     pub id: String,
-    pub date: String,
+    pub date: u32,
     pub message: String,
 }
 
@@ -130,6 +135,7 @@ pub fn status(repo: &Path) -> Result<Status, String> {
         let xy = |i| rest.chars().nth(i).filter(|c| *c != '.').unwrap_or(' ');
         // Số cột đứng trước đường dẫn khác nhau theo loại dòng.
         let path = |cols: usize| rest.splitn(cols, ' ').last().unwrap_or_default().to_string();
+        let nested = rest.split(' ').nth(1).is_some_and(|sub| sub.starts_with('S'));
         match kind {
             "#" => {
                 let (key, val) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -152,6 +158,7 @@ pub fn status(repo: &Path) -> Result<Status, String> {
                 worktree: xy(1),
                 untracked: false,
                 conflict: false,
+                nested,
             }),
             "2" => {
                 let orig = records.next().map(String::from);
@@ -162,6 +169,7 @@ pub fn status(repo: &Path) -> Result<Status, String> {
                     worktree: xy(1),
                     untracked: false,
                     conflict: false,
+                    nested,
                 });
             }
             "u" => s.files.push(FileChange {
@@ -171,6 +179,7 @@ pub fn status(repo: &Path) -> Result<Status, String> {
                 worktree: xy(1),
                 untracked: false,
                 conflict: true,
+                nested,
             }),
             "?" => s.files.push(FileChange {
                 path: rest.into(),
@@ -179,6 +188,7 @@ pub fn status(repo: &Path) -> Result<Status, String> {
                 worktree: '?',
                 untracked: true,
                 conflict: false,
+                nested: rest.ends_with('/'),
             }),
             _ => {}
         }
@@ -232,26 +242,77 @@ fn label(full: &str) -> Option<RefLabel> {
     Some(RefLabel { name: name.into(), kind })
 }
 
-/// `count` commit mới nhất.
-pub fn log(repo: &Path, count: usize) -> Result<Vec<Commit>, String> {
-    let max = format!("--max-count={count}");
-    let format = "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%D%x1f%s%x1f%b";
-    // Nhánh chưa có commit nào thì chưa có HEAD, lúc đó bỏ qua nó.
-    let from = ["--ignore-missing", "--branches", "--remotes", "--tags", "HEAD", "--"];
-    let out = read(repo).args(["log", "-z", "--topo-order", "--decorate=full", &max, format]).args(from).ok()?;
-    let commit = |rec: &str| {
-        let mut f = rec.splitn(7, '\x1f').map(String::from);
-        Some(Commit {
-            id: f.next()?,
-            parents: f.next()?.split_whitespace().map(String::from).collect(),
-            author: f.next()?,
-            date: f.next()?,
-            refs: f.next()?.split(", ").filter_map(label).collect(),
-            subject: f.next()?,
-            body: f.next()?.trim_end().to_string(),
-        })
+/// Phần lịch sử cần xem: mọi nhánh hay chỉ nhánh đang đứng, có kèm nhánh trên remote không, xếp theo ngày hay theo nhánh.
+#[derive(Deserialize, Clone, Copy)]
+pub struct LogView {
+    pub all: bool,
+    pub remotes: bool,
+    pub date: bool,
+}
+
+impl LogView {
+    pub const ALL: LogView = LogView { all: true, remotes: true, date: true };
+}
+
+/// Các trường cách nhau bằng NUL, vì mọi ký tự khác người gửi commit đều đặt được trong tên mình và lấn sang trường sau.
+const COMMIT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%D%x00%s%x00%b";
+
+/// Những commit mà `git log` liệt kê với các tham số này và được `keep` chọn, theo các trường của `COMMIT`.
+fn commits(repo: &Path, args: &[&str], keep: impl Fn(&[&str]) -> bool) -> Result<Vec<Commit>, String> {
+    let out = read(repo).args(["log", "-z", "--decorate=full", COMMIT]).args(args).ok()?;
+    let fields: Vec<_> = out.split('\0').collect();
+    let commit = |f: &[&str; 8]| Commit {
+        id: f[0].into(),
+        parents: f[1].split_whitespace().map(String::from).collect(),
+        author: f[2].into(),
+        email: f[3].into(),
+        date: f[4].parse().unwrap_or(0),
+        refs: f[5].split(", ").filter_map(label).collect(),
+        subject: f[6].into(),
+        body: f[7].trim_end().into(),
     };
-    Ok(out.split('\0').filter_map(commit).collect())
+    Ok(fields.as_chunks().0.iter().filter(|f| keep(*f)).map(commit).collect())
+}
+
+fn view_args(view: LogView) -> Vec<&'static str> {
+    // Nhánh chưa có commit nào thì chưa có HEAD, lúc đó bỏ qua nó.
+    let mut args = vec![if view.date { "--date-order" } else { "--topo-order" }, "--ignore-missing"];
+    if view.all {
+        args.extend(["--branches", "--tags"]);
+        args.extend(view.remotes.then_some("--remotes"));
+    }
+    args.extend(["HEAD", "--"]);
+    args
+}
+
+/// `count` commit mới nhất.
+pub fn log(repo: &Path, count: usize, view: LogView) -> Result<Vec<Commit>, String> {
+    let max = format!("--max-count={count}");
+    commits(repo, &[&[max.as_str()], &view_args(view)[..]].concat(), |_| true)
+}
+
+/// Tìm trong cả lịch sử chứ không chỉ phần đã tải: theo nội dung, người viết hoặc đầu mã commit. Lấy `count` kết quả mới nhất.
+pub fn search(repo: &Path, view: LogView, text: &str, count: usize) -> Result<Vec<Commit>, String> {
+    let text = text.to_lowercase();
+    let keep = |f: &[&str]| f[0].starts_with(&text) || [2, 3, 6, 7].iter().any(|i| f[*i].to_lowercase().contains(&text));
+    let mut found = commits(repo, &view_args(view), keep)?;
+    found.truncate(count);
+    Ok(found)
+}
+
+/// Commit có trên nhánh remote này mà nhánh đang đứng không có: gửi đè là chúng bị thay.
+pub fn replaced(repo: &Path, name: &str) -> Result<Vec<Commit>, String> {
+    // Chưa từng gửi lên thì chưa có nhánh đó, và chẳng có gì bị thay.
+    commits(repo, &["--ignore-missing", &format!("refs/remotes/{name}"), "--not", "HEAD", "--"], |_| true)
+}
+
+/// Tên và email mà commit tới sẽ mang, để hiện trên ô ghi commit. Chưa đặt thì rỗng.
+pub fn identity(repo: &Path) -> String {
+    let get = |key: &str| read(repo).args(["config", "--get", key]).ok().unwrap_or_default().trim().to_string();
+    match (get("user.name"), get("user.email")) {
+        (name, email) if email.is_empty() => name,
+        (name, email) => format!("{name} <{email}>").trim_start().into(),
+    }
 }
 
 pub fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
@@ -283,10 +344,10 @@ pub fn only_on(repo: &Path, name: &str, remote: bool) -> Result<usize, String> {
 
 pub fn stashes(repo: &Path) -> Result<Vec<Stash>, String> {
     // `git stash list` mở thêm một tiến trình `git log` đúng như dưới đây. Viết [h] để chưa có stash nào cũng không lỗi.
-    let out = read(repo).args(["log", "-g", "-z", "--format=%H%x1f%aI%x1f%gs", "--glob=refs/stas[h]", "--"]).ok()?;
+    let out = read(repo).args(["log", "-g", "-z", "--format=%H%x1f%at%x1f%gs", "--glob=refs/stas[h]", "--"]).ok()?;
     let stash = |(index, rec): (usize, &str)| {
         let mut f = rec.splitn(3, '\x1f').map(String::from);
-        Some(Stash { index, id: f.next()?, date: f.next()?, message: f.next()? })
+        Some(Stash { index, id: f.next()?, date: f.next()?.parse().unwrap_or(0), message: f.next()? })
     };
     Ok(out.split('\0').filter(|r| !r.is_empty()).enumerate().filter_map(stash).collect())
 }
@@ -368,7 +429,7 @@ pub fn diff_file(repo: &Path, file: &FileChange, staged: bool) -> Result<DiffTex
         Some(orig) if staged => clip(cmd.args(["-M", "--cached", "--", orig, path]), false),
         _ => {
             let code = if staged { file.index } else { file.worktree };
-            clip(tracked_diff(repo, path, staged), code == 'M' && !file.conflict)
+            clip(tracked_diff(repo, path, staged), code == 'M' && !file.conflict && !file.nested)
         }
     }
 }

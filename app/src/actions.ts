@@ -1,3 +1,4 @@
+import { toast } from 'sonner'
 import { api, type Branch, type Commit, type FileChange, type HunkOp, type Stash, type StashOp, type Step, type Tag } from './api'
 import type { Ask, Data, Run } from './App'
 import type { Confirm } from './Dialogs'
@@ -82,14 +83,15 @@ export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void
       ...data.tags.filter(tag => tag.id === c.id).map(tag => ({ label: tag.name, items: tagMenu(tag) })),
     ]
     const id = c.id.slice(0, 7)
+    const undo = { label: t.revert, run: () => { run(t.jobs.revert(id), () => api.revert(repo, c.id)) } }
+    const copy = { label: t.cherryPick(here!), run: () => { run(t.jobs.cherryPick(id, here!), () => api.cherryPick(repo, c.id)) } }
+    // Tìm ra một bản ghi chưa tải thì chưa biết nó có trên nhánh này không: để cả hai như Sourcetree.
+    const own = commits.includes(c) ? reach(commits, status.oid).has(c.id) ? [undo, rearrange(c)] : [copy] : [undo, copy]
     return [
       ...refs, ...(refs.length ? ['-' as const] : []), ...createAt(c.id, title(c)),
+      { label: t.copyId, run: () => { navigator.clipboard.writeText(c.id).then(() => toast.success(t.copiedId), fail) } },
       ...(here ? [
-        '-' as const,
-        ...(reach(commits, status.oid).has(c.id)
-          ? [{ label: t.revert, run: () => { run(t.jobs.revert(id), () => api.revert(repo, c.id)) } }, rearrange(c)]
-          : [{ label: t.cherryPick(here), run: () => { run(t.jobs.cherryPick(id, here), () => api.cherryPick(repo, c.id)) } }]),
-        '-' as const,
+        '-' as const, ...own, '-' as const,
         { label: t.resetHere(here), danger: true, run: () => ask({ kind: 'reset', commit: c, branch: here }) },
       ] : []),
     ]
@@ -121,7 +123,7 @@ export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void
     if (op !== 'discard') go()
     else confirm({
       title: t.discardPartTitle(n), note: t.discardPartHelp, action: t.discardRun,
-      items: n ? lines.map(i => `${h.lines[i].mark} ${h.lines[i].text}`) : [`${path}, ${h.title.toLowerCase()}`],
+      items: n ? lines.map(i => `${h.lines[i].mark} ${h.lines[i].text}`) : [`${path}, ${h.title}`],
     }, go)
   }
 
@@ -137,16 +139,32 @@ export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void
     }, go)
   }
 
-  /** Nhánh trên remote sẽ bị ghi đè. Chưa gắn upstream thì push vào nhánh cùng tên. */
-  const target = data.branches.find(b => b.remote && (status.upstream ? b.name === status.upstream : lineName(b.name, true) === here))
-  const forcePush = target && here && (() => {
-    const mine = reach(commits, status.oid)
-    const theirs = reach(commits, target.id)
-    const lost = commits.filter(c => theirs.has(c.id) && !mine.has(c.id))
-    confirm({
-      title: t.forceTitle(here), items: lost.map(title), note: t.forceHelp(lost.length, target.name), action: t.forceRun, safe: !lost.length,
-    }, () => online(t.jobs.forcePush(here), () => api.push(repo, true)))
-  })
+  /** Tách nhánh ở terminal bằng `git checkout -b feat origin/main` thì nhánh mới gắn với origin/main: Push là vào thẳng đó. */
+  const push = async () => {
+    const go = () => { online(t.jobs.push(here), () => api.push(repo, false)) }
+    if (!here || !status.upstream || lineName(status.upstream, true) === here) return go()
+    try {
+      const [name] = await api.replaced(repo)
+      if (lineName(name, true) === here) return go()
+      confirm({ title: t.pushTitle(here, name), note: t.pushHelp(here, name), action: t.push, safe: true }, go)
+    } catch (e) {
+      fail(e)
+    }
+  }
 
-  return { checkout, branchMenu, tagMenu, commitMenu, stashOp, stashMenu, discard, hunk, resume, forcePush }
+  /** Nhánh trên remote sẽ bị ghi đè. Chưa gắn upstream thì push vào nhánh cùng tên. */
+  const target = data.branches.some(b => b.remote && (status.upstream ? b.name === status.upstream : lineName(b.name, true) === here))
+  const forcePush = target && here ? async () => {
+    try {
+      // Hỏi Git chứ không dò trong phần lịch sử đang hiện: phần đó có thể đang lọc hoặc chưa tải hết.
+      const [name, lost] = await api.replaced(repo)
+      confirm({
+        title: t.forceTitle(here), items: lost.map(title), note: t.forceHelp(lost.length, name), action: t.forceRun, safe: !lost.length,
+      }, () => online(t.jobs.forcePush(here), () => api.push(repo, true)))
+    } catch (e) {
+      fail(e)
+    }
+  } : undefined
+
+  return { checkout, branchMenu, tagMenu, commitMenu, stashOp, stashMenu, discard, hunk, resume, push, forcePush }
 }

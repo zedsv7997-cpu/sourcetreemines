@@ -3,7 +3,7 @@ import { t } from './text'
 export type LineKind = 'add' | 'del' | 'ctx' | 'note'
 /** `old`, `now` là số dòng ở bản cũ và bản mới. Diff xung đột có hai cột dấu và chỉ có số dòng bản mới. */
 export interface DiffLine { kind: LineKind; mark: string; text: string; old?: number; now?: number }
-export interface Hunk { title: string; context: string; lines: DiffLine[] }
+export interface Hunk { title: string; lines: DiffLine[] }
 /** `note` nói thay cho nội dung khi không có đoạn nào để hiện. */
 export interface Diff { hunks: Hunk[]; note: string }
 
@@ -12,7 +12,7 @@ export function parseDiff(text: string): Diff {
   const hunks: Hunk[] = []
   let marks = 0, old = 0, now = 0
   for (const line of text.replace(/\n$/, '').split('\n')) {
-    const at = /^(@@+) (.+?) @@+(.*)$/.exec(line)
+    const at = /^(@@+) (.+?) @@+/.exec(line)
     if (at) {
       marks = at[1].length - 1
       const ranges = at[2].split(' ').map(r => r.slice(1).split(',').map(Number))
@@ -20,7 +20,7 @@ export function parseDiff(text: string): Diff {
       now = ranges.at(-1)![0]
       // Bản mới không còn dòng nào thì nói theo số dòng bản cũ.
       const [start, count = 1] = ranges.at(-1)![1] === 0 ? ranges[0] : ranges.at(-1)!
-      hunks.push({ title: t.lines(start, start + count - 1), context: at[3].trim(), lines: [] })
+      hunks.push({ title: t.hunk(hunks.length + 1, start, start + count - 1), lines: [] })
     } else if (!marks || line.startsWith('diff --')) {
       marks = 0
       head.push(line)

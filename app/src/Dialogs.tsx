@@ -14,7 +14,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { api, GITLAB, type AddedAccount, type Commit, type ResetMode } from './api'
 import { known, t } from './text'
 import { cn } from '@/lib/utils'
-import { ErrorBody, rawError } from './ui'
+import { ErrorBody, plain, rawError } from './ui'
 
 /** `note` nói trước điều gì sẽ xảy ra. */
 export function Modal({ title, note, wide, onClose, onSubmit, children }: {
@@ -31,6 +31,30 @@ export function Modal({ title, note, wide, onClose, onSubmit, children }: {
         {children}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Bảng Hướng dẫn: tên từng nút và cách dùng. */
+export function GuideDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal wide title={t.guideTitle} onClose={onClose} onSubmit={onClose}>
+      <div className="max-h-[65vh] overflow-y-auto rounded-md border select-text" tabIndex={0}>
+        <table className="w-full text-left">
+          {t.guide.map(([part, rows]) => (
+            <tbody key={part}>
+              <tr><th colSpan={2} scope="rowgroup" className="border-b bg-surface-2 px-3 py-1.5 font-semibold text-muted-foreground">{part}</th></tr>
+              {rows.map(([name, how]) => (
+                <tr key={name} className="border-b align-top">
+                  <th scope="row" className="w-56 px-3 py-1.5 font-semibold">{name}</th>
+                  <td className="px-3 py-1.5 text-muted-foreground">{how}</td>
+                </tr>
+              ))}
+            </tbody>
+          ))}
+        </table>
+      </div>
+      <DialogFooter><Button type="submit">{t.closeWindow}</Button></DialogFooter>
+    </Modal>
   )
 }
 
@@ -214,11 +238,16 @@ export function CloneDialog({ onDone, onClose }: { onDone: (path: string) => voi
 }
 
 export function BranchDialog({ from, onRun, onClose }: { from: string; onRun: (name: string) => void; onClose: () => void }) {
-  const [name, setName] = useState('')
+  const [text, setText] = useState('')
+  // Tên nhánh không được có dấu cách: đổi thành gạch như Sourcetree, và cho thấy tên sẽ tạo.
+  const name = text.trim().replace(/\s+/g, '-')
   return (
-    <Modal title={t.branchTitle} note={t.branchFrom(from)} onClose={onClose} onSubmit={() => { if (name.trim()) onRun(name.trim()) }}>
-      <Field><FieldLabel htmlFor="name">{t.branchName}</FieldLabel><Input id="name" value={name} onChange={e => setName(e.target.value)} /></Field>
-      <DialogFooter><Close onClose={onClose} /><Button type="submit" disabled={!name.trim()}>{t.branchTitle}</Button></DialogFooter>
+    <Modal title={t.branchTitle} note={t.branchFrom(from)} onClose={onClose} onSubmit={() => { if (name) onRun(name) }}>
+      <Field>
+        <FieldLabel htmlFor="name">{t.branchName}</FieldLabel><Input id="name" value={text} onChange={e => setText(e.target.value)} />
+        {name !== text.trim() && <FieldDescription>{name}</FieldDescription>}
+      </Field>
+      <DialogFooter><Close onClose={onClose} /><Button type="submit" disabled={!name}>{t.branchRun}</Button></DialogFooter>
     </Modal>
   )
 }
@@ -237,7 +266,7 @@ export function TagDialog({ from, remote, onRun, onClose }: {
       <Field><FieldLabel htmlFor="name">{t.tagName}</FieldLabel><Input id="name" value={name} placeholder="v1.0.0" onChange={e => setName(e.target.value)} /></Field>
       <Field><FieldLabel htmlFor="message">{t.tagNote}</FieldLabel><Input id="message" value={message} onChange={e => setMessage(e.target.value)} /></Field>
       {remote && <Check checked={push} onChange={setPush}>{t.tagPush}</Check>}
-      <DialogFooter><Close onClose={onClose} /><Button type="submit" disabled={!name.trim()}>{t.tagTitle}</Button></DialogFooter>
+      <DialogFooter><Close onClose={onClose} /><Button type="submit" disabled={!name.trim()}>{t.tagRun}</Button></DialogFooter>
     </Modal>
   )
 }
@@ -287,7 +316,7 @@ export function ConfirmDialog({ confirm: c, onClose }: { confirm: Confirm; onClo
           <AlertDialogTitle className="font-semibold">{c.title}</AlertDialogTitle>
           <AlertDialogDescription className={c.safe ? '' : 'text-del'}>{c.note}</AlertDialogDescription>
         </AlertDialogHeader>
-        {!!c.items?.length && <ul className="max-h-60 overflow-y-auto rounded-md bg-muted px-3 py-2 break-all">{c.items.map((i, n) => <li key={n}>{i}</li>)}</ul>}
+        {!!c.items?.length && <ul className="max-h-60 overflow-y-auto rounded-md bg-muted px-3 py-2 break-all">{c.items.map((i, n) => <li key={n}>{plain(i)}</li>)}</ul>}
         <AlertDialogFooter>
           <AlertDialogCancel ref={cancel}>{t.cancel}</AlertDialogCancel>
           <Button variant={c.safe ? 'default' : 'destructive'} onClick={c.run}>{c.action}</Button>

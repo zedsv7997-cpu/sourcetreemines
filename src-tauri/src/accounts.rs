@@ -57,9 +57,15 @@ fn config(repo: &Path) -> Result<Vec<(String, String)>, String> {
     Ok(out.split('\0').filter_map(|rec| rec.split_once('\n')).map(|(key, url)| (key.into(), url.into())).collect())
 }
 
+/// Phần tài-khoản@máy-chủ của địa chỉ. Có dấu mà Git coi là hết tên máy chủ thì bỏ trống: Git sẽ nối tới "evil" trong
+/// https://evil#@github.com.
+fn authority(rest: &str) -> &str {
+    rest.split('/').next().filter(|a| !a.contains(['#', '?', '\\'])).unwrap_or_default()
+}
+
 /// URL trỏ tới GitHub, cả dạng https://github.com/… lẫn dạng git@github.com:….
 pub fn on_github(url: &str) -> bool {
-    let host = url.split_once("://").map_or(url, |(_, rest)| rest).split('/').next().unwrap_or_default();
+    let host = authority(url.split_once("://").map_or(url, |(_, rest)| rest));
     let host = host.rsplit('@').next().unwrap_or_default().split(':').next().unwrap_or_default();
     ["github.com", "ssh.github.com"].iter().any(|h| host.eq_ignore_ascii_case(h))
 }
@@ -69,7 +75,7 @@ fn remotes_at(at: &str, urls: &[(String, String)]) -> Vec<(String, Option<String
     let remote = |(key, url): &(String, String)| {
         let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
         let (scheme, rest) = url.split_once("://")?;
-        let host = rest.split('/').next()?;
+        let host = authority(rest);
         let (user, host) = host.rsplit_once('@').map_or((None, host), |(u, h)| (Some(u), h));
         let here = scheme.eq_ignore_ascii_case("https") && host.eq_ignore_ascii_case(at);
         let user = user.map(|u| u.split(':').next().unwrap_or_default().to_string());
@@ -153,11 +159,12 @@ pub fn missing(repo: &Path, added: &[String]) -> Result<Option<&'static str>, St
 }
 
 fn remember(file: &Path, name: &str) -> Result<(), String> {
-    let mut list = repos::load(file)?;
-    if !has(&list.accounts, name) {
-        list.accounts.push(name.into());
-    }
-    repos::save(file, &list)
+    let add = |list: &mut repos::Repos| {
+        if !has(&list.accounts, name) {
+            list.accounts.push(name.into());
+        }
+    };
+    repos::update(file, add).map(drop)
 }
 
 /// Thêm một tài khoản đã đăng nhập sẵn trong Windows. `file` là repos.json.
@@ -170,9 +177,7 @@ pub fn add(file: &Path, name: &str) -> Result<(), String> {
 
 /// Chỉ gỡ khỏi app, Windows vẫn giữ đăng nhập cho các app khác.
 pub fn remove(file: &Path, name: &str) -> Result<(), String> {
-    let mut list = repos::load(file)?;
-    list.accounts.retain(|n| n != name);
-    repos::save(file, &list)
+    repos::update(file, |list| list.accounts.retain(|n| n != name)).map(drop)
 }
 
 /// Đăng nhập trên trình duyệt rồi thêm vào app. Trả về các tên mới; trống nếu Windows đã có sẵn tài khoản đó.

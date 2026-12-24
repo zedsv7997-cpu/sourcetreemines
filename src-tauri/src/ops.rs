@@ -2,13 +2,16 @@
 
 use crate::{
     accounts::{self, no_prompt},
-    git::{CANCELLED, Running, git, git_global},
+    git::{CANCELLED, Cmd, Running, git, git_global},
     patch, read,
+    trust::stray,
 };
 use serde::Deserialize;
 use std::{
     fs,
     path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 type Done = Result<(), String>;
@@ -101,6 +104,12 @@ pub fn unstage(repo: &Path, paths: &[String]) -> Done {
     with_paths(repo, &["reset", "-q"], &all)
 }
 
+/// Đường dẫn đi qua một thư mục nối (junction, symlink) nên file thật nằm ngoài kho.
+fn linked(repo: &Path, path: &str) -> bool {
+    let dirs = Path::new(path).ancestors().skip(1).take_while(|dir| !dir.as_os_str().is_empty());
+    dirs.map(|dir| repo.join(dir)).any(|dir| dir.is_symlink())
+}
+
 /// Kiểm hết danh sách trước, có một file không bỏ được thì không đụng file nào.
 pub fn discard(repo: &Path, paths: &[String]) -> Done {
     let files = read::status(repo)?.files;
@@ -108,9 +117,8 @@ pub fn discard(repo: &Path, paths: &[String]) -> Done {
     let mut untracked = Vec::new();
     for path in paths {
         match files.iter().find(|f| f.path == *path) {
-            Some(f) if f.untracked && path.ends_with('/') => {
-                return Err(format!("NESTED\t{path}"));
-            }
+            Some(f) if f.nested => return Err(format!("NESTED\t{path}")),
+            Some(_) if linked(repo, path) => return Err(format!("LINKED\t{path}")),
             Some(f) if f.untracked => untracked.push(repo.join(path)),
             Some(f) if !f.conflict && f.worktree != ' ' => tracked.push(path.clone()),
             _ => return Err(format!("CANT_DISCARD\t{path}")),
@@ -147,20 +155,25 @@ pub fn commit(repo: &Path, message: &str, amend: bool) -> Done {
     cmd.stdin(message.as_bytes().to_vec()).ok().map(drop)
 }
 
+/// Không có -q thì chuyển xong Git chạy `git status` trong từng submodule của nhánh mới, trước khi kịp xem cài đặt của chúng.
+fn switch<'a>(repo: &Path) -> Cmd<'a> {
+    git(repo).args(["switch", "-q"])
+}
+
 pub fn create_branch(repo: &Path, name: &str, start: &str) -> Done {
     check_name(name)?;
     read::check_id(start)?;
-    git(repo).args(["switch", "--no-track", "-c", name, start]).ok().map(drop)
+    switch(repo).args(["--no-track", "-c", name, start]).ok().map(drop)
 }
 
 pub fn checkout(repo: &Path, name: &str, remote: bool) -> Done {
     check_name(name)?;
     if !remote {
-        return git(repo).args(["switch", name]).ok().map(drop);
+        return switch(repo).args([name]).ok().map(drop);
     }
     let local = name.split_once('/').map_or(name, |(_, branch)| branch);
     let exists = read::branches(repo)?.iter().any(|b| !b.remote && b.name == local);
-    if exists { checkout(repo, local, false) } else { git(repo).args(["switch", "--track", name]).ok().map(drop) }
+    if exists { checkout(repo, local, false) } else { switch(repo).args(["--track", name]).ok().map(drop) }
 }
 
 pub fn merge(repo: &Path, branch: &str) -> Done {
@@ -169,6 +182,18 @@ pub fn merge(repo: &Path, branch: &str) -> Done {
 
 pub fn rebase(repo: &Path, onto: &str) -> Done {
     git(repo).args(["rebase", &branch_ref(repo, onto)?]).ok().map(drop)
+}
+
+/// Lệnh app chèn vào danh sách rebase để đặt lại nội dung của commit thứ `i` trong danh sách.
+fn rename(i: impl std::fmt::Display) -> String {
+    let file = format!("$(git rev-parse --git-path rebase-merge/message-{i})");
+    format!("git commit -q --amend --no-verify --allow-empty --cleanup=whitespace -F \"{file}\"")
+}
+
+/// Đúng là lệnh app tự chèn, nên không phải thứ đáng hỏi khi repo đang rebase dở (trust.rs).
+pub fn renames(command: &str) -> bool {
+    let i: String = command.chars().filter(char::is_ascii_digit).collect();
+    command == rename(i)
 }
 
 /// Rebase interactive các commit mới nhất của nhánh đang đứng. `todo` xếp từ cũ tới mới và phải đủ mặt các commit đó.
@@ -195,8 +220,7 @@ pub fn rearrange(repo: &Path, todo: &[Todo]) -> Done {
             list += &format!("{action} {}\n", t.id);
             if let Some(message) = &t.message {
                 fs::write(format!("{dir}/message-{i}"), message)?;
-                list += "exec git commit -q --amend --no-verify --allow-empty --cleanup=whitespace ";
-                list += &format!("-F \"$(git rev-parse --git-path rebase-merge/message-{i})\"\n");
+                list += &format!("exec {}\n", rename(i));
             }
         }
         fs::write(format!("{dir}/git-rebase-todo"), list)
@@ -289,11 +313,11 @@ pub fn stash_op(repo: &Path, index: usize, id: &str, op: StashOp) -> Done {
 
 pub fn fetch(repo: &Path, r: &Running) -> Done {
     remotes(repo)?;
-    no_prompt(repo).args(["fetch", "--all"]).running(r).ok().map(drop)
+    no_prompt(repo).args(["fetch", "--all", "--no-recurse-submodules"]).running(r).ok().map(drop)
 }
 
 pub fn pull(repo: &Path, r: &Running) -> Done {
-    no_prompt(repo).args(["pull", "--no-edit"]).running(r).ok().map(drop)
+    no_prompt(repo).args(["pull", "--no-edit", "--no-recurse-submodules"]).running(r).ok().map(drop)
 }
 
 /// Tên remote do .git/config đặt, mà `git fetch --all` cũng ghép thẳng vào dòng lệnh của nó.
@@ -309,23 +333,62 @@ fn default_remote(repo: &Path) -> Result<String, String> {
     if names.is_empty() { Err("NO_REMOTE".into()) } else { Ok(names.swap_remove(i)) }
 }
 
+/// Nơi nhánh này gửi lên: remote, ref ở đó, và đã gắn với nơi đó chưa. Chưa gắn thì là nhánh cùng tên ở remote mặc định.
+fn destination(repo: &Path, branch: &str) -> Result<(String, String, bool), String> {
+    let same = format!("refs/heads/{branch}");
+    let format = "--format=%(push:remotename)%00%(push:remoteref)%00%(upstream:remotename)%00%(upstream:remoteref)";
+    let out = git(repo).read_only().args(["for-each-ref", format, &same]).ok()?;
+    let mut fields = out.trim_end().split('\0');
+    let [remote, to, from, upstream] = [(); 4].map(|()| fields.next().unwrap_or_default());
+    // "." là theo dõi một nhánh khác ngay trên máy.
+    if remote.is_empty() || remote == "." {
+        return Ok((default_remote(repo)?, same, false));
+    }
+    // Gửi lên một remote khác với nơi lấy về (remote.pushDefault) thì giữ tên nhánh trên máy.
+    let to = if !to.is_empty() {
+        to
+    } else if remote == from && !upstream.is_empty() {
+        upstream
+    } else {
+        &same
+    };
+    Ok((remote.into(), to.into(), true))
+}
+
+/// `git` tắt submodule.recurse, mà Git coi như tắt luôn push.recurseSubmodules, tức là mất lời nhắc submodule chưa được gửi
+/// lên của người dùng. Nên gọi thẳng; repo tự bật hai cài đặt này thì đã bị hỏi (trust.rs).
+fn push_from<'a>(repo: &Path) -> Cmd<'a> {
+    git_global().args(accounts::NO_PROMPT).args(["-C"]).args([repo]).args(["push"])
+}
+
 pub fn push(repo: &Path, force: bool, r: &Running) -> Done {
-    let status = read::status(repo)?;
-    let branch = status.branch.ok_or("DETACHED")?;
-    let mut args = vec!["push".to_string()];
+    let branch = read::status(repo)?.branch.ok_or("DETACHED")?;
+    let (remote, to, known) = destination(repo, &branch)?;
+    let from = format!("refs/heads/{branch}");
+    let mut args = Vec::new();
     if force {
-        // Chỉ ghi đè những commit mà nhánh này đã từng có, không đụng commit người khác vừa đẩy lên.
-        args.extend(["--force-with-lease".into(), "--force-if-includes".into()]);
+        // Không đụng commit người khác vừa gửi lên mà máy này chưa từng lấy về.
+        args.push("--force-with-lease");
+        // Chặn cả commit đã lấy về nhưng chưa gộp. Hai bên khác tên thì Git không kiểm được, lúc đó chỉ dựa vào hộp hỏi lại.
+        args.extend((to == from).then_some("--force-if-includes"));
     }
-    if status.upstream.is_none() {
-        args.extend(["-u".into(), "--".into(), default_remote(repo)?, format!("refs/heads/{branch}")]);
-    }
-    no_prompt(repo).args(args).running(r).ok().map(drop)
+    args.extend((!known).then_some("-u"));
+    // Ghi rõ cả hai đầu, không thì `push.default` của người dùng có thể gửi luôn những nhánh khác.
+    push_from(repo).args(args).args(["--", &remote, &format!("{from}:{to}")]).running(r).ok().map(drop)
+}
+
+/// Nhánh trên remote mà gửi đè sẽ đụng tới, và những commit sẽ bị thay ở đó.
+pub fn replaced(repo: &Path) -> Result<(String, Vec<read::Commit>), String> {
+    let branch = read::status(repo)?.branch.ok_or("DETACHED")?;
+    let (remote, to, _) = destination(repo, &branch)?;
+    let name = format!("{remote}/{}", to.strip_prefix("refs/heads/").unwrap_or(&to));
+    let lost = read::replaced(repo, &name)?;
+    Ok((name, lost))
 }
 
 pub fn push_tag(repo: &Path, name: &str, r: &Running) -> Done {
     check_name(name)?;
-    no_prompt(repo).args(["push", "--", &default_remote(repo)?, &format!("refs/tags/{name}")]).running(r).ok().map(drop)
+    push_from(repo).args(["--", &default_remote(repo)?, &format!("refs/tags/{name}")]).running(r).ok().map(drop)
 }
 
 /// `name` có cả tên remote, ví dụ "origin/fix-ui".
@@ -333,7 +396,7 @@ pub fn delete_remote_branch(repo: &Path, name: &str, r: &Running) -> Done {
     let remotes = remotes(repo)?;
     let split = remotes.iter().filter_map(|remote| Some((remote, name.strip_prefix(remote.as_str())?.strip_prefix('/')?)));
     let (remote, branch) = split.max_by_key(|(remote, _)| remote.len()).ok_or(format!("UNKNOWN_REMOTE\t{name}"))?;
-    match no_prompt(repo).args(["push", "--delete", "--", remote, &format!("refs/heads/{branch}")]).running(r).ok() {
+    match push_from(repo).args(["--delete", "--", remote, &format!("refs/heads/{branch}")]).running(r).ok() {
         // Người khác đã xóa trước: chỉ còn dọn bản ghi trên máy.
         Err(e) if e != CANCELLED && e.contains("remote ref does not exist") => {
             git(repo).args(["branch", "-dr", name]).ok().map(drop)
@@ -356,6 +419,35 @@ pub fn has_secret(url: &str) -> bool {
     user.contains(':') || user.len() >= 40 || GITLAB_TOKENS.iter().any(|t| user.starts_with(t))
 }
 
+/// Tạo repo mới trong thư mục. Đã là repo rồi thì giữ nguyên.
+pub fn init(path: &Path) -> Done {
+    if path.join(".git").exists() {
+        return Ok(());
+    }
+    git(path).args(["init"]).ok().map(drop)
+}
+
+/// Trang web của một địa chỉ remote. Chỉ nhận https và ssh, chỉ gồm ký tự an toàn vì sẽ đưa cho Windows mở.
+pub fn web_url(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("ssh://"));
+    let (host, path) = match rest {
+        Some(rest) => rest.split_once('/')?,
+        None => url.strip_prefix("git@")?.split_once(':')?,
+    };
+    let host = host.rsplit('@').next()?;
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let safe = |s: &str, extra: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c));
+    (safe(host, ".-") && safe(path, "._~/-")).then(|| format!("https://{host}/{path}"))
+}
+
+/// Trang web của origin, không có origin thì lấy remote đầu tiên.
+pub fn web_page(repo: &Path) -> Result<String, String> {
+    let remote = default_remote(repo)?;
+    let url = git(repo).read_only().args(["config", "--get", &format!("remote.{remote}.url")]).ok()?;
+    web_url(url.trim()).ok_or("NO_WEB".into())
+}
+
 pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Result<PathBuf, String> {
     let url = url.trim();
     check_name(url)?;
@@ -364,15 +456,25 @@ pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Re
     }
     let name = url.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or_default();
     let name = name.strip_suffix(".git").unwrap_or(name);
-    if name.is_empty() || name == "." || name == ".." {
+    if stray(name) {
         return Err(format!("NO_REPO_NAME\t{url}"));
     }
     let dest = parent.join(name);
+    let ours = !dest.exists();
     let mut cmd = git_global().args(accounts::NO_PROMPT).args(["clone"]);
     if let Some(user) = account {
         accounts::check_username(user)?;
         cmd = cmd.args(["-c", &format!("{}={user}", accounts::KEY)]);
     }
-    cmd.args(["--", url]).args([&dest]).running(r).ok()?;
-    Ok(dest)
+    let done = cmd.args(["--", url]).args([&dest]).running(r).ok();
+    if ours && done.is_err() {
+        // Bị dừng ngang thì Git không kịp tự dọn. Tiến trình con vừa bị giết có thể còn giữ file thêm chốc lát.
+        for _ in 0..20 {
+            if !dest.exists() || fs::remove_dir_all(&dest).is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+    done.map(|_| dest)
 }

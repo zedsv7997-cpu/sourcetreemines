@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Commit, RefLabel } from './api'
-import { branchColors, commitColors, edgePath, layout, reach } from './graph'
+import { branchColors, commitColors, edgePath, laneCount, layout, reach } from './graph'
 
 /** "a:b,c" là commit a có cha b và c. */
 const parse = (text: string) => text.split(' ').map(s => {
@@ -81,7 +81,7 @@ test('lịch sử ngẫu nhiên: mọi cha đều nối tới được', () => {
 })
 
 /** "a:b,c" kèm nhãn và tiêu đề. */
-const commit = (text: string, refs: RefLabel[] = [], subject = ''): Commit => ({ ...parse(text)[0], author: '', date: '', body: '', refs, subject })
+const commit = (text: string, refs: RefLabel[] = [], subject = ''): Commit => ({ ...parse(text)[0], author: '', email: '', date: 0, body: '', refs, subject })
 const ref = (name: string, kind: RefLabel['kind'] = 'branch'): RefLabel => ({ name, kind })
 
 test('màu nhánh: main riêng một màu, chưa hết màu thì không trùng', () => {
@@ -141,4 +141,12 @@ test('commit tới được qua mọi cha', () => {
   const commits = ['m:a,b', 'x:a', 'b:r', 'a:r', 'r'].map(t => commit(t))
   expect([...reach(commits, 'm')].sort()).toEqual(['a', 'b', 'm', 'r'])
   expect(reach(commits, null).size).toBe(0)
+})
+
+/** Kho lớn có hàng trăm nghìn cạnh: đưa hết vào Math.max(...) thì tràn ngăn xếp và trắng cả app. */
+test('đếm số làn của lịch sử rất dài', () => {
+  expect(laneCount([])).toBe(1)
+  expect(laneCount(rows(parse('m:a,b b:r a:r r')))).toBe(2)
+  const edges = Array.from({ length: 5 }, (_, i) => ({ from: i, to: i, color: 0 }))
+  expect(laneCount(Array.from({ length: 200_000 }, () => ({ col: 0, color: 0, edges })))).toBe(5)
 })

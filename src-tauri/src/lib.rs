@@ -9,10 +9,11 @@ pub mod trust;
 use accounts::{Account, Added};
 use git::Running;
 use ops::{HunkOp, ResetMode, StashOp, Step, Todo};
-use read::{Branch, Commit, CommitFile, DiffText, FileChange, LastCommit, Stash, Status, Tag};
+use read::{Branch, Commit, CommitFile, DiffText, FileChange, LastCommit, LogView, Stash, Status, Tag};
 use repos::Repos;
 use std::{
     ops::Deref,
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
@@ -57,15 +58,18 @@ fn repos(app: AppHandle) -> Res<Repos> {
 /// Thêm nếu chưa có, và ghi nhớ là repo mở gần nhất. Trả về thư mục gốc của repo.
 #[tauri::command(async)]
 fn open_repo(app: AppHandle, path: PathBuf) -> Res<String> {
-    let root = git::git(&path).read_only().args(["rev-parse", "--show-toplevel"]).ok()?.trim_end().to_string();
-    let file = repos_file(&app)?;
-    let mut list = repos::load(&file)?;
-    if !list.repos.contains(&root) {
-        list.repos.push(root.clone());
-    }
-    list.last = Some(root.clone());
-    repos::save(&file, &list)?;
-    Ok(root)
+    trust::open(&repos_file(&app)?, &path)
+}
+
+#[tauri::command(async)]
+fn create_repo(path: PathBuf) -> Res<()> {
+    ops::init(&path)
+}
+
+/// Đóng tab, repo vẫn còn trong danh sách.
+#[tauri::command(async)]
+fn close_repo(app: AppHandle, path: String) -> Res<()> {
+    repos::update(&repos_file(&app)?, |list| list.close(&path)).map(drop)
 }
 
 /// Repo trong danh sách và không còn gì phải hỏi. Mọi lệnh đụng tới repo phải nhận kiểu này thay cho PathBuf,
@@ -100,13 +104,7 @@ fn trust_repo(app: AppHandle, repo: PathBuf, shown: Vec<String>) -> Res<()> {
 
 #[tauri::command(async)]
 fn remove_repo(app: AppHandle, path: String) -> Res<Repos> {
-    let file = repos_file(&app)?;
-    let mut list = repos::load(&file)?;
-    list.repos.retain(|r| *r != path);
-    list.last = list.last.filter(|l| *l != path);
-    list.trusted.remove(&path);
-    repos::save(&file, &list)?;
-    Ok(list)
+    repos::update(&repos_file(&app)?, |list| list.remove(&path))
 }
 
 // ---- đọc
@@ -117,8 +115,23 @@ fn status(repo: Trusted) -> Res<Status> {
 }
 
 #[tauri::command(async)]
-fn log(repo: Trusted, count: usize) -> Res<Vec<Commit>> {
-    read::log(&repo, count)
+fn log(repo: Trusted, count: usize, view: LogView) -> Res<Vec<Commit>> {
+    read::log(&repo, count, view)
+}
+
+#[tauri::command(async)]
+fn search(repo: Trusted, view: LogView, text: String, count: usize) -> Res<Vec<Commit>> {
+    read::search(&repo, view, &text, count)
+}
+
+#[tauri::command(async)]
+fn replaced(repo: Trusted) -> Res<(String, Vec<Commit>)> {
+    ops::replaced(&repo)
+}
+
+#[tauri::command(async)]
+fn identity(repo: Trusted) -> Res<String> {
+    Ok(read::identity(&repo))
 }
 
 #[tauri::command(async)]
@@ -277,9 +290,15 @@ fn edit_conflict(repo: Trusted, path: String) -> Res<()> {
     Command::new(editor).arg(repo.join(&path)).spawn().map(drop).map_err(|e| e.to_string())
 }
 
+fn explorer(folder: &Path) -> Command {
+    let mut cmd = Command::new("explorer.exe");
+    cmd.raw_arg(format!("\"{}\"", folder.display().to_string().replace('/', "\\")));
+    cmd
+}
+
 #[tauri::command(async)]
 fn open_folder(repo: Trusted) -> Res<()> {
-    Command::new("explorer.exe").arg(&*repo).spawn().map(drop).map_err(|e| e.to_string())
+    explorer(&repo).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 /// `start` tìm chương trình trong thư mục đang đứng trước, nên PowerShell phải gọi bằng đường dẫn đầy đủ.
@@ -295,6 +314,11 @@ fn terminal(repo: &Path, wt: Option<PathBuf>) -> Command {
         cmd.args(["/C", "start", "", &shell, "-NoExit"]);
     }
     cmd
+}
+
+#[tauri::command(async)]
+fn open_remote(repo: Trusted) -> Res<()> {
+    Command::new("explorer.exe").arg(ops::web_page(&repo)?).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -418,11 +442,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             repos,
             open_repo,
+            create_repo,
+            close_repo,
             remove_repo,
             risks,
             trust_repo,
             status,
             log,
+            search,
+            replaced,
+            identity,
             branches,
             tags,
             only_on,
@@ -453,6 +482,7 @@ pub fn run() {
             stash_op,
             edit_conflict,
             open_folder,
+            open_remote,
             open_terminal,
             fetch,
             pull,
@@ -481,6 +511,13 @@ fn window_opens_in_the_page_colour() {
     let Color(r, g, b, _) = DARK;
     let css = include_str!("../../app/src/index.css");
     assert!(css.contains(&format!("--background: light-dark(#ffffff, #{r:02x}{g:02x}{b:02x});")));
+}
+
+/// Gặp dấu / hoặc dấu phẩy ngoài ngoặc kép thì Explorer mở thư mục Documents chứ không báo lỗi.
+#[test]
+fn explorer_gets_a_quoted_windows_path() {
+    let cmd = explorer(Path::new("C:/dự án/a,b"));
+    assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["\"C:\\dự án\\a,b\""]);
 }
 
 /// Repo có thể chứa một powershell.exe giả, và tên thư mục có dấu `;` thì Windows Terminal hiểu là lệnh mới.

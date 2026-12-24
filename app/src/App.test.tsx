@@ -1,6 +1,6 @@
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from './App'
 import { speak } from './text'
 
@@ -8,12 +8,14 @@ type Handler = (args: Record<string, any>) => unknown
 let handlers: Record<string, Handler>
 let calls: { cmd: string; args: Record<string, any> }[]
 
-const file = (path: string, over = {}) => ({ path, orig: null, index: ' ', worktree: 'M', untracked: false, conflict: false, ...over })
+/** 23/12/2026 08:00 giờ Việt Nam. */
+const WHEN = Date.parse('2026-12-23T08:00:00+07:00') / 1000
+const file = (path: string, over = {}) => ({ path, orig: null, index: ' ', worktree: 'M', untracked: false, conflict: false, nested: false, ...over })
 const status = (over = {}) => ({
   branch: 'main', oid: 'aaaa', upstream: null, ahead: 0, behind: 0, files: [], state: null, mergeMsg: null, rebasing: null, step: null, ...over,
 })
 const branch = (name: string, id: string, over = {}) => ({ name, id, remote: false, current: false, ...over })
-const commit = (id: string, parents: string[] = [], over = {}) => ({ id, parents, author: 'Tôi', date: '2026-12-23T08:00:00+07:00', refs: [], subject: `tiêu đề ${id}`, body: '', ...over })
+const commit = (id: string, parents: string[] = [], over = {}) => ({ id, parents, author: 'Tôi', email: 'toi@example.com', date: WHEN, refs: [], subject: `tiêu đề ${id}`, body: '', ...over })
 const called = (cmd: string) => calls.filter(c => c.cmd === cmd)
 const button = (name: string | RegExp) => screen.findByRole<HTMLButtonElement>('button', { name })
 /** Menu chuột phải của một dòng. */
@@ -22,12 +24,24 @@ const menu = async (row: string, ...path: string[]) => {
   for (const item of path) fireEvent.click(await screen.findByRole('menuitem', { name: item }))
 }
 
+/** Chọn một mục trên thanh menu. */
+const bar = async (top: string, item: string) => {
+  fireEvent.click(await screen.findByRole('menuitem', { name: top }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+}
+const settings = async (item: string) => {
+  fireEvent.click(await button('Settings'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+}
+
 beforeEach(() => {
   calls = []
   localStorage.clear()
+  // Lần đầu các nhóm này đóng như Sourcetree; phần lớn test cần thấy bên trong.
+  for (const id of ['tags', 'remote', 'stashes']) localStorage.setItem(`group-${id}`, 'open')
   speak('vi')
   handlers = {
-    repos: () => ({ repos: ['C:/a', 'C:/b'], last: 'C:/a' }),
+    repos: () => ({ repos: ['C:/a', 'C:/b'], closed: [], last: 'C:/a' }),
     open_repo: ({ path }) => path,
     status: () => status(),
     log: () => [], branches: () => [], tags: () => [], stashes: () => [], commit_files: () => [],
@@ -37,7 +51,7 @@ beforeEach(() => {
     list_accounts: () => [{ name: 'toi', signedIn: true }, { name: 'khac', signedIn: true }],
     missing_account: () => null,
     any_signed_in: () => true,
-    risks: () => [],
+    risks: () => [], identity: () => 'toi <toi@example.com>',
   }
   mockWindows('main')
   mockIPC((cmd, args) => {
@@ -58,8 +72,7 @@ test('đổi repo nhanh không hiện dữ liệu cũ', async () => {
     ? new Promise(r => { release = () => r(status({ files: [file('của-a.txt')] })) })
     : status({ files: [file('của-b.txt')] })
   render(<App />)
-  fireEvent.click(await button('a'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'b' }))
+  fireEvent.click(await button('b'))
   await screen.findAllByText('của-b.txt')
   release()
   await new Promise(r => setTimeout(r, 50))
@@ -72,13 +85,13 @@ test('commit lỗi giữ nội dung, commit được thì xóa', async () => {
   render(<App />)
   const box = await screen.findByLabelText<HTMLTextAreaElement>('Nội dung bản ghi')
   fireEvent.change(box, { target: { value: 'sửa x' } })
-  fireEvent.click(await button('Ghi vào main'))
+  fireEvent.click(await button('Commit to main'))
   await screen.findByText('lint hỏng')
   screen.getByText('Không ghi vào main được')
   expect(box.value).toBe('sửa x')
   handlers.commit = () => null
-  await waitFor(async () => expect((await button('Ghi vào main')).matches(':disabled')).toBe(false))
-  fireEvent.click(await button('Ghi vào main'))
+  await waitFor(async () => expect((await button('Commit to main')).matches(':disabled')).toBe(false))
+  fireEvent.click(await button('Commit to main'))
   await waitFor(() => expect(box.value).toBe(''))
   expect(called('commit')[1].args).toEqual({ repo: 'C:/a', message: 'sửa x', amend: false })
   expect(screen.queryByText('lint hỏng')).toBeNull()
@@ -88,9 +101,9 @@ test('push khi chưa có tài khoản mở hộp chọn, chọn xong mới push'
   handlers.account = () => ({ needed: true, username: null, github: true })
   handlers.missing_account = () => called('set_account').length ? null : 'github'
   render(<App />)
-  fireEvent.click(await button('Gửi lên GitHub'))
+  fireEvent.click(await button('Push'))
   fireEvent.click(await screen.findByText('khac'))
-  fireEvent.click(await button('Dùng tài khoản này'))
+  fireEvent.click(await button('Use this account'))
   await waitFor(() => expect(called('push').length).toBe(1))
   expect(called('set_account')[0].args).toEqual({ repo: 'C:/a', username: 'khac' })
   expect(called('push')[0].args).toEqual({ repo: 'C:/a', force: false })
@@ -102,10 +115,10 @@ test('chọn nhầm tài khoản: báo lỗi trong hộp, không push', async ()
   handlers.missing_account = () => 'github'
   handlers.set_account = () => { throw 'remote: Repository not found.' }
   render(<App />)
-  fireEvent.click(await button('Gửi lên GitHub'))
-  expect((await button('Dùng tài khoản này')).disabled).toBe(true)
+  fireEvent.click(await button('Push'))
+  expect((await button('Use this account')).disabled).toBe(true)
   fireEvent.click(await screen.findByText('khac'))
-  fireEvent.click(await button('Dùng tài khoản này'))
+  fireEvent.click(await button('Use this account'))
   const alert = await within(screen.getByRole('dialog')).findByRole('alert')
   expect(alert.textContent).toContain('khac không có quyền vào kho này')
   expect(alert.textContent).toContain('remote: Repository not found.')
@@ -131,7 +144,7 @@ const noneYet = (...windows: string[]) => {
 test('mới cài thì chưa có tài khoản nào, không tự lấy tài khoản của Windows', async () => {
   noneYet('cua-windows')
   render(<App />)
-  fireEvent.click(await button('Chọn tài khoản'))
+  fireEvent.click(await button('Choose account'))
   await screen.findByText(/Chưa có tài khoản nào/)
   expect(screen.queryByText('cua-windows')).toBeNull()
   expect(called('windows_accounts')).toEqual([])
@@ -142,10 +155,10 @@ test('đăng nhập tài khoản mới xong thì chọn sẵn nó, rồi gửi l
   const add = noneYet()
   handlers.login = () => { add('moi'); return ['moi'] }
   render(<App />)
-  fireEvent.click(await button('Gửi lên GitHub'))
-  fireEvent.click(await button('Đăng nhập GitHub…'))
-  await waitFor(async () => expect((await button('Dùng tài khoản này')).disabled).toBe(false))
-  fireEvent.click(await button('Dùng tài khoản này'))
+  fireEvent.click(await button('Push'))
+  fireEvent.click(await button('Sign in to GitHub…'))
+  await waitFor(async () => expect((await button('Use this account')).disabled).toBe(false))
+  fireEvent.click(await button('Use this account'))
   await waitFor(() => expect(called('push').length).toBe(1))
   expect(called('set_account')[0].args).toEqual({ repo: 'C:/a', username: 'moi' })
 })
@@ -154,29 +167,29 @@ test('đăng nhập trúng tài khoản Windows đã có thì mời chọn nó, 
   noneYet('co-san')
   handlers.login = () => []
   render(<App />)
-  fireEvent.click(await button('Chọn tài khoản'))
-  fireEvent.click(await button('Đăng nhập GitHub…'))
-  await button('Thêm co-san')
+  fireEvent.click(await button('Choose account'))
+  fireEvent.click(await button('Sign in to GitHub…'))
+  await button('Add co-san')
   expect(called('add_account')).toEqual([])
 })
 
 test('chỉ thêm tài khoản của Windows khi bấm thêm', async () => {
   noneYet('mot', 'hai')
   render(<App />)
-  fireEvent.click(await button('Chọn tài khoản'))
-  fireEvent.click(await button('Lấy từ Windows…'))
-  fireEvent.click(await button('Thêm hai'))
+  fireEvent.click(await button('Choose account'))
+  fireEvent.click(await button('Take from Windows…'))
+  fireEvent.click(await button('Add hai'))
   await screen.findByRole('radio', { name: 'hai' })
   expect(called('add_account').map(c => c.args)).toEqual([{ name: 'hai' }])
-  await button('Thêm mot')
-  expect(screen.queryByRole('button', { name: 'Thêm hai' })).toBeNull()
+  await button('Add mot')
+  expect(screen.queryByRole('button', { name: 'Add hai' })).toBeNull()
 })
 
 test('gỡ tài khoản khỏi danh sách', async () => {
   noneYet()('mot')
   render(<App />)
-  fireEvent.click(await button('Chọn tài khoản'))
-  fireEvent.click(await button('Gỡ mot khỏi danh sách'))
+  fireEvent.click(await button('Choose account'))
+  fireEvent.click(await button('Remove mot from the list'))
   await screen.findByText(/Chưa có tài khoản nào/)
   expect(called('remove_account')[0].args).toEqual({ name: 'mot' })
 })
@@ -187,21 +200,21 @@ test('gửi lên khi tài khoản hết đăng nhập: không gọi Git, đăng 
   handlers.list_accounts = () => [{ name: 'toi', signedIn }]
   handlers.login = () => { signedIn = true; return ['toi'] }
   render(<App />)
-  fireEvent.click(await button('Gửi lên GitHub'))
+  fireEvent.click(await button('Push'))
   await screen.findByText('Tài khoản toi không còn đăng nhập trên máy này. Hãy đăng nhập lại hoặc chọn tài khoản khác.')
   expect(called('push')).toEqual([])
-  expect((await button('Dùng tài khoản này')).disabled).toBe(true)
-  fireEvent.click(await button('Đăng nhập GitHub…'))
-  await waitFor(async () => expect((await button('Dùng tài khoản này')).disabled).toBe(false))
-  fireEvent.click(await button('Dùng tài khoản này'))
+  expect((await button('Use this account')).disabled).toBe(true)
+  fireEvent.click(await button('Sign in to GitHub…'))
+  await waitFor(async () => expect((await button('Use this account')).disabled).toBe(false))
+  fireEvent.click(await button('Use this account'))
   await waitFor(() => expect(called('push').length).toBe(1))
 })
 
 test('tài khoản còn đăng nhập thì gửi lên luôn, bao nhiêu lần cũng không hỏi', async () => {
   render(<App />)
   for (const times of [1, 2, 3]) {
-    await waitFor(async () => expect((await button('Gửi lên GitHub')).matches(':disabled')).toBe(false))
-    fireEvent.click(await button('Gửi lên GitHub'))
+    await waitFor(async () => expect((await button('Push')).matches(':disabled')).toBe(false))
+    fireEvent.click(await button('Push'))
     await waitFor(() => expect(called('push').length).toBe(times))
   }
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -211,23 +224,23 @@ test('tài khoản còn đăng nhập thì gửi lên luôn, bao nhiêu lần c�
 test('lỗi do sai tài khoản có nút đổi tài khoản', async () => {
   handlers.push = () => { throw 'error: 403' }
   render(<App />)
-  fireEvent.click(await button('Gửi lên GitHub'))
-  fireEvent.click(await button('Đổi tài khoản'))
+  fireEvent.click(await button('Push'))
+  fireEvent.click(await button('Switch account'))
   await screen.findByText('khac')
 })
 
 test('bỏ thay đổi phải xác nhận, nút an toàn được chọn sẵn', async () => {
   handlers.status = () => status({ files: [file('sửa.txt'), file('mới.txt', { worktree: '?', untracked: true })] })
   render(<App />)
-  fireEvent.click((await screen.findAllByText('Bỏ thay đổi…'))[0])
+  await bar('Actions', 'Discard…')
   const box = within(await screen.findByRole('alertdialog'))
   box.getByText('mới.txt (xóa hẳn tệp)')
-  await waitFor(() => expect(document.activeElement?.textContent).toBe('Đóng'))
-  fireEvent.click(box.getByText('Đóng'))
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('Cancel'))
+  fireEvent.click(box.getByText('Cancel'))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   expect(called('discard')).toEqual([])
-  fireEvent.click(screen.getAllByText('Bỏ thay đổi…')[0])
-  fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Bỏ thay đổi'))
+  await bar('Actions', 'Discard…')
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Discard'))
   await waitFor(() => expect(called('discard')[0].args.paths).toEqual(['sửa.txt', 'mới.txt']))
 })
 
@@ -237,14 +250,14 @@ test('stage và bỏ đúng đoạn được bấm', async () => {
   handlers.status = () => status({ files: [file('x')] })
   handlers.diff_file = () => ({ text: TWO, cut: false, hunks: ['h1', 'h2'] })
   render(<App />)
-  fireEvent.click((await screen.findAllByText('Chọn đoạn'))[1])
+  fireEvent.click((await screen.findAllByText('Stage hunk'))[1])
   await waitFor(() => expect(called('hunk')[0].args).toEqual({ repo: 'C:/a', path: 'x', id: 'h2', lines: null, op: 'stage' }))
-  await waitFor(() => expect(screen.getAllByText('Bỏ đoạn…')[0].matches(':disabled')).toBe(false))
-  fireEvent.click(screen.getAllByText('Bỏ đoạn…')[0])
+  await waitFor(() => expect(screen.getAllByText('Discard hunk…')[0].matches(':disabled')).toBe(false))
+  fireEvent.click(screen.getAllByText('Discard hunk…')[0])
   const box = within(await screen.findByRole('alertdialog'))
   expect(called('hunk').length).toBe(1)
-  box.getByText('x, dòng 1')
-  fireEvent.click(box.getByText('Bỏ thay đổi'))
+  box.getByText('x, Hunk 1 : Lines 1-1')
+  fireEvent.click(box.getByText('Discard'))
   await waitFor(() => expect(called('hunk')[1].args).toMatchObject({ id: 'h1', op: 'discard' }))
 })
 
@@ -253,20 +266,20 @@ test('đoạn không có mã thì không có nút', async () => {
   handlers.diff_file = () => ({ text: TWO, cut: false, hunks: [] })
   render(<App />)
   await screen.findByText('MỘT')
-  expect(screen.queryByText('Chọn đoạn')).toBeNull()
+  expect(screen.queryByText('Stage hunk')).toBeNull()
 })
 
 test('amend commit đã push có cảnh báo', async () => {
   handlers.last_commit = () => ({ message: 'cũ', pushed: true })
   render(<App />)
-  fireEvent.click(await screen.findByRole('checkbox', { name: 'Sửa bản ghi cuối' }))
-  await screen.findByText('Bản ghi này đã có trên GitHub. Sửa xong thì phải gửi đè.')
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Amend latest commit' }))
+  await screen.findByText('Bản ghi này đã có trên GitHub. Sửa xong thì phải gửi đè (Force push).')
   expect(screen.getByLabelText<HTMLTextAreaElement>('Nội dung bản ghi').value).toBe('cũ')
 })
 
 test('commit cuối đã khác, hoặc đang merge dở, thì thôi amend; chỉ giữ nội dung tự gõ', async () => {
   const files = [file('x.txt', { index: 'M', worktree: ' ' })]
-  const amend = () => screen.findByRole('checkbox', { name: 'Sửa bản ghi cuối' })
+  const amend = () => screen.findByRole('checkbox', { name: 'Amend latest commit' })
   const box = () => screen.findByLabelText<HTMLTextAreaElement>('Nội dung bản ghi')
   const other = { branch: 'b', oid: 'bbbb' }
   for (const [now, typed, left] of [[other, '', ''], [other, 'đang gõ', 'đang gõ'], [{ state: 'merge', mergeMsg: "Merge branch 'b'" }, '', "Merge branch 'b'"]] as const) {
@@ -286,7 +299,7 @@ test('commit cuối đã khác, hoặc đang merge dở, thì thôi amend; chỉ
       await waitFor(async () => expect((await box()).value).toBe('cuối ở b'))
       fireEvent.click(await amend())
     }
-    fireEvent.click(await button(/^Ghi vào/))
+    fireEvent.click(await button(/^Commit to/))
     await waitFor(() => expect(called('commit').at(-1)?.args).toEqual({ repo: 'C:/a', message: left || 'cuối ở b', amend: false }))
     cleanup()
     calls = []
@@ -298,9 +311,9 @@ test('đang merge dở: điền sẵn nội dung, còn xung đột thì chưa co
   render(<App />)
   const box = await screen.findByLabelText<HTMLTextAreaElement>('Nội dung bản ghi')
   expect(box.value).toBe("Merge branch 'b'")
-  expect((await button('Ghi vào main')).disabled).toBe(true)
-  fireEvent.click(await button('Hủy gộp…'))
-  fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Hủy gộp'))
+  expect((await button('Commit to main')).disabled).toBe(true)
+  fireEvent.click(await button('Abort merge…'))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Abort merge'))
   await waitFor(() => expect(called('resume')[0].args).toEqual({ repo: 'C:/a', step: 'abort' }))
 })
 
@@ -310,11 +323,11 @@ test('đang rebase dở: không có ô commit, hết xung đột mới tiếp t�
   render(<App />)
   await screen.findByText(/Đang viết lại nhánh feat dở \(bước 1\/3\)/)
   expect(screen.queryByLabelText('Nội dung bản ghi')).toBeNull()
-  expect((await button('Tiếp tục')).disabled).toBe(true)
+  expect((await button('Continue')).disabled).toBe(true)
   conflict = false
-  fireEvent.click((await screen.findAllByText('Đã xử lý'))[0])
-  await waitFor(async () => expect((await button('Tiếp tục')).matches(':disabled')).toBe(false))
-  fireEvent.click(await button('Tiếp tục'))
+  fireEvent.click((await screen.findAllByText('Mark resolved'))[0])
+  await waitFor(async () => expect((await button('Continue')).matches(':disabled')).toBe(false))
+  fireEvent.click(await button('Continue'))
   await waitFor(() => expect(called('resume')[0].args.step).toBe('continue'))
 })
 
@@ -325,8 +338,8 @@ test('merge gặp xung đột thì về phần Thay đổi, không hiện lỗi 
   handlers.log = () => [commit('bbbb', ['aaaa']), commit('aaaa')]
   handlers.merge = () => { state = 'merge'; throw 'CONFLICT (content): Merge conflict in x.txt' }
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
-  await menu('feat', 'Gộp vào main')
+  fireEvent.click(await screen.findByText('History'))
+  await menu('feat', 'Merge into main')
   await screen.findByText(/Còn 1 tệp xung đột/)
   expect(screen.queryByRole('alert')).toBeNull()
 })
@@ -338,12 +351,12 @@ test('cherry-pick commit đã có sẵn thì chỉ cách bỏ qua, không hiện
   handlers.log = () => [commit('bbbb', ['aaaa']), commit('aaaa')]
   handlers.cherry_pick = () => { state = 'cherry-pick'; throw 'The previous cherry-pick is now empty' }
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
-  await menu('tiêu đề bbbb', 'Chép vào main')
+  fireEvent.click(await screen.findByText('History'))
+  await menu('tiêu đề bbbb', 'Cherry-pick onto main')
   await screen.findByText(/không còn thay đổi nào để thêm/)
   expect(screen.queryByRole('alert')).toBeNull()
-  await waitFor(async () => expect((await button('Bỏ qua bản ghi này')).matches(':disabled')).toBe(false))
-  fireEvent.click(await button('Bỏ qua bản ghi này'))
+  await waitFor(async () => expect((await button('Skip this commit')).matches(':disabled')).toBe(false))
+  fireEvent.click(await button('Skip this commit'))
   await waitFor(() => expect(called('resume')[0].args.step).toBe('skip'))
 })
 
@@ -354,17 +367,17 @@ test('cherry-pick commit đã có sẵn khi còn file chưa theo dõi: vẫn ch�
   handlers.log = () => [commit('bbbb', ['aaaa']), commit('aaaa')]
   handlers.cherry_pick = () => { state = 'cherry-pick'; throw 'The previous cherry-pick is now empty' }
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
-  await menu('tiêu đề bbbb', 'Chép vào main')
+  fireEvent.click(await screen.findByText('History'))
+  await menu('tiêu đề bbbb', 'Cherry-pick onto main')
   await screen.findByText(/không còn thay đổi nào để thêm/)
   expect(screen.queryByRole('alert')).toBeNull()
-  expect((await button('Tiếp tục')).disabled).toBe(true)
-  await waitFor(async () => expect((await button('Hủy chép…')).matches(':disabled')).toBe(false))
-  fireEvent.click(await button('Hủy chép…'))
+  expect((await button('Continue')).disabled).toBe(true)
+  await waitFor(async () => expect((await button('Abort cherry-pick…')).matches(':disabled')).toBe(false))
+  fireEvent.click(await button('Abort cherry-pick…'))
   const box = within(await screen.findByRole('alertdialog'))
   expect(box.queryByText('ghi chú.txt')).toBeNull()
-  fireEvent.click(box.getByText('Đóng'))
-  fireEvent.click(await button('Bỏ qua bản ghi này'))
+  fireEvent.click(box.getByText('Cancel'))
+  fireEvent.click(await button('Skip this commit'))
   await waitFor(() => expect(called('resume')[0].args.step).toBe('skip'))
 })
 
@@ -372,7 +385,7 @@ test('đang dở mà không có file nào: việc khác hỏng vẫn phải báo
   handlers.status = () => status({ branch: null, state: 'rebase', rebasing: 'feat', step: [1, 2] })
   handlers.push = () => { throw 'DETACHED' }
   render(<App />)
-  fireEvent.click(await button('Gửi lên GitHub'))
+  fireEvent.click(await button('Push'))
   expect((await screen.findByRole('alert')).textContent).toContain('Bạn không ở nhánh nào.')
 })
 
@@ -382,8 +395,8 @@ test('merge dừng vì hook thì vẫn phải thấy câu báo của hook', asyn
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
   handlers.merge = () => { state = 'merge'; throw 'lint hỏng' }
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
-  await menu('feat', 'Gộp vào main')
+  fireEvent.click(await screen.findByText('History'))
+  await menu('feat', 'Merge into main')
   await screen.findByText('lint hỏng')
   await screen.findByText(/Đang gộp dở/)
 })
@@ -392,36 +405,59 @@ test('xóa nhánh báo số commit sẽ mất', async () => {
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb'), branch('origin/feat', 'bbbb', { remote: true })]
   handlers.only_on = () => 2
   render(<App />)
-  await menu('feat', 'Xóa nhánh…')
+  await menu('feat', 'Delete branch…')
   const box = within(await screen.findByRole('alertdialog'))
   box.getByText('2 bản ghi chỉ có trên nhánh này và sẽ mất.')
-  fireEvent.click(box.getByText('Xóa nhánh'))
+  fireEvent.click(box.getByText('Delete branch'))
   await waitFor(() => expect(called('delete_branch')[0].args).toEqual({ repo: 'C:/a', name: 'feat' }))
-  await menu('origin/feat', 'Xóa nhánh trên GitHub…')
-  fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Xóa nhánh'))
+  await menu('origin/feat', 'Delete branch on the remote…')
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Delete branch'))
   await waitFor(() => expect(called('delete_remote_branch')[0].args.name).toBe('origin/feat'))
 })
 
 test('force push liệt kê đúng commit bị thay', async () => {
   handlers.status = () => status({ oid: 'n2', upstream: 'origin/main', ahead: 1, behind: 2 })
   handlers.branches = () => [branch('main', 'n2', { current: true }), branch('origin/main', 'o2', { remote: true })]
-  handlers.log = () => [commit('n2', ['r']), commit('o2', ['o1']), commit('o1', ['r']), commit('r')]
+  // Lịch sử đang hiện không có hai bản ghi kia, ví dụ vì đang lọc: vẫn phải báo chúng sẽ bị thay.
+  handlers.log = () => [commit('n2', ['r']), commit('r')]
+  handlers.replaced = () => ['origin/main', [commit('o2', ['o1']), commit('o1', ['r'])]]
   render(<App />)
-  fireEvent.click(await button('Cách gửi khác'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Gửi đè…' }))
+  await bar('Repository', 'Force push…')
   const box = within(await screen.findByRole('alertdialog'))
   expect(box.getAllByRole('listitem').map(l => l.textContent)).toEqual(['o2 tiêu đề o2', 'o1 tiêu đề o1'])
-  fireEvent.click(box.getByText('Gửi đè'))
+  box.getByText(/^2 bản ghi dưới đây trên origin\/main sẽ bị thay/)
+  fireEvent.click(box.getByText('Force push'))
   await waitFor(() => expect(called('push')[0].args).toEqual({ repo: 'C:/a', force: true }))
+})
+
+/** Nhánh tách bằng `git checkout -b feat origin/main` thì gắn luôn với origin/main. */
+test('nhánh gắn với một nhánh khác tên trên remote: hỏi rồi mới gửi thẳng vào đó', async () => {
+  handlers.status = () => status({ branch: 'feat', upstream: 'origin/main', ahead: 1 })
+  handlers.replaced = () => ['origin/main', []]
+  render(<App />)
+  await bar('Repository', 'Push')
+  const box = within(await screen.findByRole('alertdialog'))
+  box.getByText('Gửi feat lên origin/main?')
+  expect(called('push')).toEqual([])
+  fireEvent.click(box.getByText('Push'))
+  await waitFor(() => expect(called('push').map(c => c.args)).toEqual([{ repo: 'C:/a', force: false }]))
+})
+
+test('lấy về từ một nhánh nhưng gửi lên nhánh cùng tên ở remote khác thì không hỏi', async () => {
+  handlers.status = () => status({ branch: 'feat', upstream: 'origin/main', ahead: 1 })
+  handlers.replaced = () => ['ban-sao/feat', []]
+  render(<App />)
+  await bar('Repository', 'Push')
+  await waitFor(() => expect(called('push').map(c => c.args)).toEqual([{ repo: 'C:/a', force: false }]))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
 test('nhánh chưa gắn upstream nhưng đã có trên remote vẫn force push được', async () => {
   handlers.status = () => status({ branch: 'feat', oid: 'n1' })
   handlers.branches = () => [branch('feat', 'n1', { current: true }), branch('origin/feat', 'o1', { remote: true }), branch('origin/main', 'r', { remote: true })]
-  handlers.log = () => [commit('n1', ['r']), commit('o1', ['r']), commit('r')]
+  handlers.replaced = () => ['origin/feat', [commit('o1', ['r'])]]
   render(<App />)
-  fireEvent.click(await button('Cách gửi khác'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Gửi đè…' }))
+  await bar('Repository', 'Force push…')
   const box = within(await screen.findByRole('alertdialog'))
   expect(box.getAllByRole('listitem').map(l => l.textContent)).toEqual(['o1 tiêu đề o1'])
   box.getByText(/origin\/feat/)
@@ -437,13 +473,13 @@ test('bấm nhánh cũ thì tải thêm lịch sử tới khi thấy commit củ
 }, 20000)
 
 test('bấm stash thì xem được file bên trong, kể cả file chưa theo dõi', async () => {
-  handlers.stashes = () => [{ index: 0, id: 's0', date: '2026-12-23T08:00:00+07:00', message: 'cất tạm' }]
+  handlers.stashes = () => [{ index: 0, id: 's0', date: WHEN, message: 'cất tạm' }]
   handlers.stash_files = () => [{ status: 'M', path: 'a.txt', orig: null, id: 's0' }, { status: '?', path: 'mới.txt', orig: null, id: 'u0' }]
   render(<App />)
   fireEvent.click(await screen.findByText('cất tạm'))
   fireEvent.click(await screen.findByText('mới.txt'))
   await waitFor(() => expect(called('diff_commit').at(-1)!.args).toEqual({ repo: 'C:/a', file: { status: '?', path: 'mới.txt', orig: null, id: 'u0' } }))
-  fireEvent.click(await button('Lấy ra và xóa'))
+  fireEvent.click(await button('Pop'))
   await waitFor(() => expect(called('stash_op')[0].args).toEqual({ repo: 'C:/a', index: 0, id: 's0', op: 'pop' }))
 })
 
@@ -451,21 +487,21 @@ test('commit trên nhánh khác thì cherry-pick, trên nhánh này thì revert'
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
   handlers.log = () => [commit('bbbb', ['aaaa']), commit('aaaa')]
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
-  await menu('tiêu đề bbbb', 'Chép vào main')
+  fireEvent.click(await screen.findByText('History'))
+  await menu('tiêu đề bbbb', 'Cherry-pick onto main')
   await waitFor(() => expect(called('cherry_pick')[0].args.id).toBe('bbbb'))
   fireEvent.contextMenu(await screen.findByText('tiêu đề aaaa', { selector: 'span' }))
-  await screen.findByRole('menuitem', { name: 'Hoàn tác bản ghi này' })
-  expect(screen.queryByText('Chép vào main')).toBeNull()
+  await screen.findByRole('menuitem', { name: 'Revert this commit' })
+  expect(screen.queryByText('Cherry-pick onto main')).toBeNull()
 })
 
 test('tạo tag rồi push luôn nếu được chọn', async () => {
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('origin/main', 'aaaa', { remote: true })]
   render(<App />)
-  await menu('origin/main', 'Tạo thẻ tại đây…')
+  await menu('origin/main', 'Create tag here…')
   fireEvent.change(await screen.findByLabelText('Tên thẻ'), { target: { value: 'v1' } })
   fireEvent.click(screen.getByText('Gửi thẻ này lên GitHub luôn'))
-  fireEvent.click(await button('Tạo thẻ'))
+  fireEvent.click(await button('Create tag'))
   await waitFor(() => expect(called('push_tag')[0].args).toEqual({ repo: 'C:/a', name: 'v1' }))
   expect(called('create_tag')[0].args).toEqual({ repo: 'C:/a', name: 'v1', id: 'aaaa', message: '' })
   await screen.findByText('Đã gửi thẻ v1 lên GitHub')
@@ -475,21 +511,20 @@ test('nút lấy và gửi nói rõ là GitHub, repo ở nơi khác thì ghi má
   handlers.account = ({ repo }) => ({ needed: false, username: null, github: repo === 'C:/a' })
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('origin/main', 'aaaa', { remote: true })]
   render(<App />)
-  fireEvent.click(await button('Lấy từ GitHub'))
+  fireEvent.click(await button('Pull'))
   await screen.findByText('Đã lấy từ GitHub về')
-  fireEvent.click(await button('Gửi lên GitHub'))
+  fireEvent.click(await button('Push'))
   await screen.findByText('Đã gửi main lên GitHub')
-  screen.getByText('Trên GitHub')
-  fireEvent.click(await button('a'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'b' }))
-  await button('Lấy từ máy chủ')
-  await button('Gửi lên máy chủ')
-  screen.getByText('Trên máy chủ')
+  screen.getByText('Remotes')
+  fireEvent.click(await button('b'))
+  await button('Pull')
+  await button('Push')
+  screen.getByText('Remotes')
 })
 
 test('làm mới khi cửa sổ được chọn lại', async () => {
   render(<App />)
-  await button('Gửi lên GitHub')
+  await button('Push')
   const before = called('status').length
   fireEvent.focus(window)
   await waitFor(() => expect(called('status').length).toBe(before + 1))
@@ -499,7 +534,7 @@ test('không có Git thì hiện hướng dẫn, vẫn đóng được cửa s�
   handlers.status = () => { throw 'GIT_NOT_FOUND' }
   render(<App />)
   await screen.findByText('Không tìm thấy Git trên máy')
-  await button('Đóng')
+  await button('Close')
 })
 
 test('đổi sang tiếng Anh: cả app đổi theo, nội dung đang gõ vẫn còn', async () => {
@@ -507,8 +542,7 @@ test('đổi sang tiếng Anh: cả app đổi theo, nội dung đang gõ vẫn 
   handlers.diff_file = () => ({ text: TWO.replace(/[^\x20-\x7e\n]/g, '?'), cut: true, hunks: ['h1', 'h2'] })
   render(<App />)
   fireEvent.change(await screen.findByLabelText('Nội dung bản ghi'), { target: { value: 'typing' } })
-  fireEvent.click(await button('a'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Ngôn ngữ' }))
+  await settings('Language')
   expect((await screen.findByRole('menuitemcheckbox', { name: 'Tiếng Việt' })).getAttribute('aria-checked')).toBe('true')
   fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'English' }))
   await button('Commit to main')
@@ -523,21 +557,20 @@ test('đổi sang tiếng Anh: cả app đổi theo, nội dung đang gõ vẫn 
 test('không ở nhánh nào: giao diện tiếng Việt không lộ chữ HEAD, (no branch) của Git', async () => {
   handlers.status = () => status({ branch: null, oid: 'aaaa1111bbbb' })
   handlers.log = () => [commit('aaaa1111bbbb', [], { refs: [{ name: 'HEAD', kind: 'head' }] })]
-  handlers.stashes = () => [{ index: 0, id: 's0', date: '2026-12-23T08:00:00+07:00', message: 'WIP on (no branch): aaaa111 tiêu đề' }]
+  handlers.stashes = () => [{ index: 0, id: 's0', date: WHEN, message: 'WIP on (no branch): aaaa111 tiêu đề' }]
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
-  await screen.findByText('Đang đứng ở đây')
+  fireEvent.click(await screen.findByText('History'))
+  await screen.findAllByText('Đang đứng ở đây')
   screen.getByText('Chưa đặt tên')
-  fireEvent.click(await button('Nhánh mới'))
+  fireEvent.click(await button('Branch'))
   await screen.findByText(/^Bắt đầu từ aaaa111\./)
   expect(document.body.innerHTML).not.toMatch(/HEAD|no branch/)
 })
 
 test('hộp chọn thư mục của Windows có tiêu đề tiếng Việt', async () => {
   render(<App />)
-  for (const [item, then] of [['Thêm kho có sẵn…'], ['Sao chép kho về máy…', 'Chọn…']]) {
-    fireEvent.click(await button('a'))
-    fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+  for (const [item, then] of [['Add existing repo…'], ['Clone repo…', 'Browse…']]) {
+    await bar('File', item)
     if (then) fireEvent.click(await button(then))
   }
   await waitFor(() => expect(called('plugin:dialog|open').map(c => c.args.options.title)).toEqual(['Chọn thư mục kho', 'Đặt trong thư mục']))
@@ -548,39 +581,187 @@ test('kho đã mất thư mục vẫn mở tới được để gỡ khỏi danh
     if ((path ?? repo) === 'C:/b') throw "fatal: cannot change to 'C:/b': No such file or directory"
     return path ?? status()
   }
-  Object.assign(handlers, { open_repo: gone, status: gone, remove_repo: () => ({ repos: ['C:/a'], last: null }) })
+  Object.assign(handlers, { open_repo: gone, status: gone, remove_repo: () => ({ repos: ['C:/a'], closed: [], last: null }) })
   render(<App />)
-  fireEvent.click(await button('a'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'b' }))
+  fireEvent.click(await button('b'))
   await screen.findByText('Không mở được b')
   expect((await screen.findByRole('alert')).textContent).toContain('Thư mục này không còn nữa')
-  fireEvent.click(await button('b'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: /^Gỡ b khỏi danh sách/ }))
+  fireEvent.contextMenu(await button('b'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^Remove b from the list/ }))
   await button('a')
   expect(called('remove_repo')[0].args).toEqual({ path: 'C:/b' })
+})
+
+const tab = (name: string) => screen.queryByRole('button', { name })
+const addMenu = async () => fireEvent.click(await button('Repositories'))
+
+test('đóng tab đang mở: chuyển sang tab khác, kho vẫn ở danh sách để mở lại', async () => {
+  handlers.status = ({ repo }) => status({ files: [file(repo === 'C:/a' ? 'của-a.txt' : 'của-b.txt')] })
+  render(<App />)
+  await screen.findAllByText('của-a.txt')
+  fireEvent.click(await button('Close tab a'))
+  await screen.findAllByText('của-b.txt')
+  expect(tab('a')).toBeNull()
+  expect(called('close_repo').map(c => c.args)).toEqual([{ path: 'C:/a' }])
+  // Ghi nhớ tab vừa chuyển sang, để lần sau mở app thì vẫn ở đó.
+  expect(called('open_repo').map(c => c.args)).toEqual([{ path: 'C:/b' }])
+  expect(called('remove_repo')).toEqual([])
+  await addMenu()
+  expect(screen.queryByRole('menuitem', { name: 'b' })).toBeNull()
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'a' }))
+  await screen.findAllByText('của-a.txt')
+  expect(tab('a')).not.toBeNull()
+})
+
+test('đóng tab khác bằng nút X hoặc chuột giữa thì kho đang mở giữ nguyên', async () => {
+  handlers.repos = () => ({ repos: ['C:/a', 'C:/b', 'C:/c'], closed: [], last: 'C:/a' })
+  render(<App />)
+  await button('Push')
+  const before = called('status').length
+  fireEvent.click(await button('Close tab b'))
+  fireEvent(await button('c'), new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+  await waitFor(() => expect(tab('c')).toBeNull())
+  expect(tab('b')).toBeNull()
+  expect(called('close_repo').map(c => c.args.path)).toEqual(['C:/b', 'C:/c'])
+  expect(called('status').length).toBe(before)
+})
+
+test('Ctrl+W đóng tab đang mở, nhưng không đóng khi có hộp thoại', async () => {
+  render(<App />)
+  fireEvent.click(await button('Branch'))
+  await screen.findByRole('dialog')
+  fireEvent.keyDown(window, { key: 'w', ctrlKey: true })
+  expect(called('close_repo')).toEqual([])
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.keyDown(window, { key: 'w', ctrlKey: true })
+  await waitFor(() => expect(tab('a')).toBeNull())
+  expect(called('close_repo').map(c => c.args.path)).toEqual(['C:/a'])
+})
+
+test('đóng hết tab thì hiện danh sách kho để mở lại, không bảo thêm kho đầu tiên', async () => {
+  handlers.repos = () => ({ repos: ['C:/a', 'C:/b'], closed: ['C:/b'], last: 'C:/a' })
+  render(<App />)
+  await button('Push')
+  expect(tab('b')).toBeNull()
+  fireEvent.click(await button('Close tab a'))
+  await screen.findByRole('heading', { name: 'Local repositories' })
+  expect(screen.queryByText('Thêm kho đầu tiên')).toBeNull()
+  fireEvent.doubleClick(await screen.findByRole('option', { name: /C:.b/ }))
+  await button('Push')
+  expect(tab('b')).not.toBeNull()
+  expect(tab('a')).toBeNull()
+})
+
+test('mở app khi mọi tab đã đóng thì không tự mở kho nào', async () => {
+  handlers.repos = () => ({ repos: ['C:/a'], closed: ['C:/a'], last: null })
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Local repositories' })
+  expect(called('log')).toEqual([])
+})
+
+test('chuột phải vào tab khác để gỡ kho đó, kho đang mở giữ nguyên', async () => {
+  handlers.remove_repo = () => ({ repos: ['C:/a'], closed: [], last: 'C:/a' })
+  render(<App />)
+  await button('Push')
+  const before = called('status').length
+  fireEvent.contextMenu(await button('b'))
+  await screen.findByRole('menuitem', { name: 'Close tab b' })
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^Remove b from the list/ }))
+  await waitFor(() => expect(tab('b')).toBeNull())
+  expect(called('remove_repo').map(c => c.args)).toEqual([{ path: 'C:/b' }])
+  expect(called('status').length).toBe(before)
+})
+
+test('chuột phải vào kho đã đóng ở danh sách để gỡ hẳn', async () => {
+  handlers.repos = () => ({ repos: ['C:/a', 'C:/b'], closed: ['C:/b'], last: 'C:/a' })
+  handlers.remove_repo = () => ({ repos: ['C:/a'], closed: [], last: 'C:/a' })
+  render(<App />)
+  await addMenu()
+  fireEvent.contextMenu(await screen.findByRole('menuitem', { name: 'b' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /^Remove b from the list/ }))
+  await waitFor(() => expect(called('remove_repo').map(c => c.args)).toEqual([{ path: 'C:/b' }]))
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  await addMenu()
+  await screen.findByRole('menuitem', { name: 'Clone repo…' })
+  expect(screen.queryByRole('menuitem', { name: 'b' })).toBeNull()
+  expect(within(screen.getByRole('menu')).queryByRole('separator')).toBeNull()
+  expect(tab('a')).not.toBeNull()
 })
 
 test('hết commit cũ thì không còn nút tải thêm', async () => {
   handlers.log = () => Array.from({ length: 500 }, (_, i) => commit(`id${i}`, i < 499 ? [`id${i + 1}`] : []))
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
-  fireEvent.click(await button('Tải thêm bản ghi cũ hơn'))
-  await waitFor(() => expect(screen.queryByText('Tải thêm bản ghi cũ hơn')).toBeNull())
+  fireEvent.click(await screen.findByText('History'))
+  fireEvent.click(await button('Load older commits'))
+  await waitFor(() => expect(screen.queryByText('Load older commits')).toBeNull())
 }, 20000)
+
+const FEAT = { name: 'feat', id: 'bbbb', remote: false, current: false }
+
+test('tiếng Việt: nút và cột trái đặt tên như Sourcetree, câu báo vẫn là tiếng Việt', async () => {
+  handlers.branches = () => [branch('main', 'aaaa', { current: true }), FEAT, branch('origin/main', 'aaaa', { remote: true })]
+  handlers.tags = () => [{ name: 'v1', id: 'aaaa' }]
+  handlers.stashes = () => [{ index: 0, id: 's0', date: WHEN, message: 'On main: x' }]
+  render(<App />)
+  const bar = within(await screen.findByRole('banner')), side = within(await screen.findByRole('navigation'))
+  for (const name of ['Commit', 'Pull', 'Push', 'Fetch', 'Branch', 'Merge', 'Stash', 'Discard', 'Tag', 'Remote', 'Terminal', 'Explorer', 'Settings']) bar.getByRole('button', { name })
+  expect(side.getAllByRole('tab').map(e => e.textContent)).toEqual(['File Status', 'History', 'Search'])
+  for (const name of ['Branches', 'Remotes', 'Tags', 'Stashes']) side.getByText(name)
+  screen.getByText('Staged files')
+  screen.getByText('Unstaged files')
+  expect(screen.getAllByText('(0 files)').length).toBe(2)
+  screen.getByText('Không có thay đổi nào')
+})
+
+test('nút có chữ thì không còn chú thích khi rê chuột', async () => {
+  handlers.status = () => status({ files: [file('x.txt'), file('y.txt', { index: 'M', worktree: ' ' })] })
+  handlers.branches = () => [branch('main', 'aaaa', { current: true }), FEAT]
+  handlers.diff_file = () => ({ text: TWO, cut: false, hunks: ['h1', 'h2'] })
+  handlers.stashes = () => [{ index: 0, id: 's0', date: WHEN, message: 'On main: x' }]
+  handlers.stash_files = () => []
+  render(<App />)
+  await screen.findAllByText('Unstage hunk')
+  // Chỉ còn đường dẫn, tên đầy đủ khi bị cắt, và tên của nút chỉ có hình.
+  const hints = () => [...document.querySelectorAll('button[title], label[title]')].filter(e => e.textContent).map(e => e.getAttribute('title'))
+  expect(hints()).toEqual(['C:/a', 'C:/b', 'main', 'feat', expect.stringMatching(/^x\nCất lúc /)])
+  fireEvent.click(await screen.findByText('x', { selector: 'span' }))
+  await button('Apply')
+  expect(hints()).toEqual(['C:/a', 'C:/b', 'main', 'feat', expect.stringMatching(/^x\nCất lúc /)])
+})
+
+test('bảng Hướng dẫn giải thích mọi nút trên thanh công cụ, đọc xong thì đóng được', async () => {
+  render(<App />)
+  await button('Push')
+  await bar('Help', 'Hướng dẫn')
+  const guide = within(await screen.findByRole('dialog', { name: 'Hướng dẫn sử dụng' }))
+  const rows = new Map(guide.getAllByRole('row').map(r => [r.querySelector('th')!.textContent, r.querySelector('td')?.textContent]))
+  for (const name of ['Commit', 'Pull', 'Push', 'Fetch', 'Branch', 'Merge', 'Stash', 'Discard', 'Tag', 'Remote', 'Terminal', 'Explorer', 'Settings']) expect([name, rows.get(name)]).toEqual([name, expect.stringMatching(/[À-ỹ]/)])
+  fireEvent.click(guide.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+test('chưa có kho nào vẫn mở được bảng Hướng dẫn', async () => {
+  handlers.repos = () => ({ repos: [], closed: [], last: null })
+  render(<App />)
+  await screen.findByText('Thêm kho đầu tiên')
+  await bar('Help', 'Hướng dẫn')
+  await screen.findByRole('dialog', { name: 'Hướng dẫn sử dụng' })
+})
 
 test('phần Thay đổi và Lịch sử, tài khoản, nhánh đang đứng ở đúng chỗ của chúng', async () => {
   handlers.status = () => status({ files: [file('x.txt'), file('y.txt')] })
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
   render(<App />)
   const bar = within(await screen.findByRole('banner')), side = within(await screen.findByRole('navigation'))
-  expect(side.getAllByRole('tab').map(e => [e.textContent, e.getAttribute('aria-selected')])).toEqual([['Thay đổi2', 'true'], ['Lịch sử', 'false']])
-  expect(bar.getByTitle('Nhánh đang đứng').textContent).toBe('main')
+  expect(side.getAllByRole('tab').map(e => [e.textContent, e.getAttribute('aria-selected')])).toEqual([['File Status', 'true'], ['History', 'false'], ['Search', 'false']])
+  expect(side.getByRole('button', { name: 'main' }).closest('[aria-current]')!.getAttribute('aria-current')).toBe('location')
   expect(bar.queryByRole('tab')).toBeNull()
   fireEvent.click(side.getByRole('button', { name: 'toi' }))
   await screen.findByText('Kho này dùng tài khoản GitHub nào?')
 })
 
-test('chỉ vạch trên cùng theo màu của nhánh đang đứng, nút chính thì không', async () => {
+test('vòng tròn của nhánh đang đứng theo màu nhánh, nút chính thì không', async () => {
   const root = document.documentElement.style
   handlers.branches = () => [branch('main', 'aaaa'), branch('feat', 'bbbb', { current: true })]
   handlers.status = () => status({ branch: 'feat' })
@@ -592,28 +773,27 @@ test('chỉ vạch trên cùng theo màu của nhánh đang đứng, nút chính
   expect(root.getPropertyValue('--primary')).toBe('')
 })
 
-test('mỗi tệp ghi rõ bằng chữ là mới, sửa hay xóa', async () => {
+test('mỗi tệp có biểu tượng cho biết là mới, sửa hay xóa', async () => {
   handlers.status = () => status({ files: [
     file('a', { index: 'A', worktree: ' ' }), file('r', { index: 'R', worktree: ' ', orig: 'cũ' }), file('m'), file('d', { worktree: 'D' }), file('u', { worktree: '?', untracked: true }),
     file('c', { index: 'U', worktree: 'U', conflict: true }),
   ] })
   render(<App />)
   const rows = await screen.findAllByRole('option')
-  expect(rows.map(r => r.lastElementChild!.textContent)).toEqual(['Xung đột', 'Mới', 'Đổi tên', 'Sửa', 'Xóa', 'Mới'])
-  expect(rows.at(-1)!.lastElementChild!.getAttribute('title')).toBe('Chưa được theo dõi')
+  expect(rows.map(r => within(r).getByRole('img').getAttribute('aria-label')).sort()).toEqual(['Chưa được theo dõi', 'Thêm mới', 'Xung đột', 'Đã sửa', 'Đã xóa', 'Đổi tên'])
 })
 
-test('nhánh trên máy chủ ở cùng chỗ với nhánh trên máy thì chung một nhãn', async () => {
+test('mỗi nhánh một nhãn, nhiều quá thì gom lại sau dấu …', async () => {
   const ref = (name: string, kind: string) => ({ name, kind })
   handlers.log = () => [
     commit('bbbb', ['aaaa'], { refs: [ref('main', 'head'), ref('v1', 'tag'), ref('origin/main', 'remote'), ref('feat', 'branch')] }),
     commit('aaaa', [], { refs: [ref('origin/feat', 'remote')] }),
   ]
   render(<App />)
-  fireEvent.click(await screen.findByRole('tab', { name: 'Lịch sử' }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
   const labels = async (row: string) => [...(await screen.findByText(row, { selector: 'span' })).closest('[role=option]')!.querySelectorAll('[style*="--c"]')].map(e => [e.textContent, e.getAttribute('title')])
-  expect(await labels('tiêu đề bbbb')).toEqual([['main', 'main\norigin/main'], ['v1', 'v1']])
-  expect(screen.getByText('+1').title).toBe('feat')
+  expect(await labels('tiêu đề bbbb')).toEqual([['main', 'main'], ['v1', 'v1']])
+  expect(screen.getByText('…').title).toBe('origin/main\nfeat')
   expect(await labels('tiêu đề aaaa')).toEqual([['origin/feat', 'origin/feat']])
 })
 
@@ -623,14 +803,14 @@ test('F5 làm mới, chuột phải không ra menu của trình duyệt', async 
   const before = called('status').length
   fireEvent.keyDown(box, { key: 'F5' })
   await waitFor(() => expect(called('status').length).toBe(before + 1))
-  expect(fireEvent.contextMenu(screen.getByText('Lịch sử'))).toBe(false)
+  expect(fireEvent.contextMenu(screen.getByText('History'))).toBe(false)
   expect(screen.queryByRole('menu')).toBeNull()
   expect(fireEvent.contextMenu(box)).toBe(false)
-  await screen.findByRole('menuitem', { name: 'Dán' })
+  await screen.findByRole('menuitem', { name: 'Paste' })
 })
 
 test('repo lồng trong repo thì nói rõ, không hỏi Git diff', async () => {
-  handlers.status = () => status({ files: [file('con/', { worktree: '?', untracked: true })] })
+  handlers.status = () => status({ files: [file('con/', { worktree: '?', untracked: true, nested: true })] })
   render(<App />)
   await screen.findByText('Thư mục này là một kho khác nằm trong kho này.')
   expect(called('diff_file')).toEqual([])
@@ -639,11 +819,11 @@ test('repo lồng trong repo thì nói rõ, không hỏi Git diff', async () => 
 test('lỗi hay gặp có lời giải thích, vẫn xem được nguyên văn của Git', async () => {
   handlers.push = () => { throw ' ! [rejected]        main -> main (fetch first)\nerror: failed to push some refs' }
   render(<App />)
-  fireEvent.click(await button('Gửi lên GitHub'))
+  fireEvent.click(await button('Push'))
   const alert = await screen.findByRole('alert')
-  expect(alert.textContent).toContain('Bấm Lấy từ GitHub trước rồi gửi lại.')
+  expect(alert.textContent).toContain('Bấm Pull trước rồi Push lại.')
   expect(alert.textContent).toContain('[rejected]')
-  expect(within(alert).queryByText('Đổi tài khoản')).toBeNull()
+  expect(within(alert).queryByText('Switch account')).toBeNull()
 })
 
 const LINES = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n giữ\n-cũ một\n-cũ hai\n+mới một\n+mới hai\n+mới ba\n@@ -20 +21 @@\n-xa\n+gần\n'
@@ -662,35 +842,35 @@ test('chọn từng dòng trong một đoạn', async () => {
   render(<App />)
   await screen.findByText('cũ một')
   drag('cũ một', 1)
-  await button('Chọn 1 dòng')
+  await button('Stage 1 line')
   drag('cũ một', 4, 3)
-  await button('Chọn 3 dòng')
-  expect(screen.getAllByText('Chọn đoạn').length).toBe(1)
+  await button('Stage 3 lines')
+  expect(screen.getAllByText('Stage hunk').length).toBe(1)
   // Bấm lại dòng đang chọn thì bỏ nó; kéo quá mép dưới thì lấy tới dòng cuối của đoạn.
   drag('cũ một', 3)
-  await button('Chọn 2 dòng')
+  await button('Stage 2 lines')
   drag('cũ một', 5, 99)
-  fireEvent.click(await button('Chọn 3 dòng'))
+  fireEvent.click(await button('Stage 3 lines'))
   await waitFor(() => expect(called('hunk')[0].args).toEqual({ repo: 'C:/a', path: 'x', id: 'h1', lines: [1, 4, 5], op: 'stage' }))
 
   // Bấm dòng không đổi là bỏ chọn hết; Shift+bấm lấy từ dòng bấm trước.
   drag('cũ một', 0)
-  await waitFor(() => expect(screen.getAllByText('Chọn đoạn').length).toBe(2))
+  await waitFor(() => expect(screen.getAllByText('Stage hunk').length).toBe(2))
   drag('cũ một', 1)
   drag('cũ một', 3, 3, true)
-  await button('Chọn 3 dòng')
+  await button('Stage 3 lines')
   // Chọn ở đoạn khác thì đoạn này thôi.
   drag('xa', 0)
-  await button('Chọn 1 dòng')
-  await waitFor(() => expect(screen.getByText('Bỏ 1 dòng…').matches(':disabled')).toBe(false))
-  fireEvent.click(screen.getByText('Bỏ 1 dòng…'))
+  await button('Stage 1 line')
+  await waitFor(() => expect(screen.getByText('Discard 1 line…').matches(':disabled')).toBe(false))
+  fireEvent.click(screen.getByText('Discard 1 line…'))
   const box = within(await screen.findByRole('alertdialog'))
   expect(box.getAllByRole('listitem').map(l => l.textContent)).toEqual(['- xa'])
-  fireEvent.click(box.getByText('Bỏ thay đổi'))
+  fireEvent.click(box.getByText('Discard'))
   await waitFor(() => expect(called('hunk')[1].args).toMatchObject({ id: 'h2', lines: [0], op: 'discard' }))
   // Git giả nên đoạn này vẫn còn nguyên: dòng vẫn đang chọn, Esc thì bỏ.
   fireEvent.keyDown(screen.getByText('xa'), { key: 'Escape' })
-  await waitFor(() => expect(screen.getAllByText('Chọn đoạn').length).toBe(2))
+  await waitFor(() => expect(screen.getAllByText('Stage hunk').length).toBe(2))
 })
 
 const chain = () => {
@@ -703,29 +883,29 @@ const rows = () => within(screen.getByRole('dialog')).getAllByRole('option')
 test('rebase interactive: gộp, bỏ, đổi chỗ, sửa nội dung', async () => {
   chain()
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
-  await menu('tiêu đề c1', 'Sắp xếp lại từ đây…')
+  fireEvent.click(await screen.findByText('History'))
+  await menu('tiêu đề c1', 'Interactive rebase from here…')
   const dialog = within(await screen.findByRole('dialog'))
-  const run = dialog.getByRole<HTMLButtonElement>('button', { name: 'Viết lại nhánh' })
+  const run = dialog.getByRole<HTMLButtonElement>('button', { name: 'Rebase' })
   const message = () => dialog.getByLabelText<HTMLTextAreaElement>('Nội dung bản ghi')
-  expect(rows().map(r => r.textContent)).toEqual(['tiêu đề c3', 'tiêu đề c2', 'tiêu đề c1'].map((s, n) => `${s}c${3 - n}Gộp xuốngBỏ`))
+  expect(rows().map(r => r.textContent)).toEqual(['tiêu đề c3', 'tiêu đề c2', 'tiêu đề c1'].map((s, n) => `${s}c${3 - n}SquashDrop`))
   expect(run.disabled).toBe(true)
   const toggle = (row: number, name: string) => within(rows()[row]).getByRole<HTMLButtonElement>('button', { name })
-  expect(toggle(2, 'Gộp xuống').disabled).toBe(true)
+  expect(toggle(2, 'Squash').disabled).toBe(true)
 
   // Gộp c2 vào c1: nội dung nối lại, sửa được; commit đã gửi lên thì báo trước.
   expect(message().value).toBe('tiêu đề c1')
   fireEvent.change(message(), { target: { value: 'c1 sửa' } })
   dialog.getByText(/phải gửi đè/)
-  fireEvent.click(toggle(1, 'Gộp xuống'))
+  fireEvent.click(toggle(1, 'Squash'))
   expect(message().value).toBe('c1 sửa\n\ntiêu đề c2\n\nthân c2')
   fireEvent.change(message(), { target: { value: 'c1 và c2' } })
   expect(rows()[2].textContent).toContain('c1 và c2')
-  fireEvent.click(toggle(0, 'Bỏ'))
+  fireEvent.click(toggle(0, 'Drop'))
   dialog.getByText('Bản ghi này sẽ bị bỏ cùng với các thay đổi trong đó.')
   // c3 xuống dưới c2.
   fireEvent.keyDown(dialog.getByRole('listbox'), { key: 'ArrowDown', altKey: true })
-  expect(rows().map(r => r.textContent!.match(/c\d(?=Gộp)/)![0])).toEqual(['c2', 'c3', 'c1'])
+  expect(rows().map(r => r.textContent!.match(/c\d(?=Squash)/)![0])).toEqual(['c2', 'c3', 'c1'])
   fireEvent.click(run)
   await waitFor(() => expect(called('rearrange')[0].args).toEqual({
     repo: 'C:/a',
@@ -736,10 +916,10 @@ test('rebase interactive: gộp, bỏ, đổi chỗ, sửa nội dung', async ()
 test('rebase interactive: chỉ sửa phần chưa gửi lên thì không nhắc gửi đè', async () => {
   chain()
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
-  await menu('tiêu đề c1', 'Sắp xếp lại từ đây…')
+  fireEvent.click(await screen.findByText('History'))
+  await menu('tiêu đề c1', 'Interactive rebase from here…')
   const dialog = within(await screen.findByRole('dialog'))
-  const run = dialog.getByRole<HTMLButtonElement>('button', { name: 'Viết lại nhánh' })
+  const run = dialog.getByRole<HTMLButtonElement>('button', { name: 'Rebase' })
   fireEvent.click(rows()[1])
   const message = dialog.getByLabelText('Nội dung bản ghi')
   fireEvent.change(message, { target: { value: ' ' } })
@@ -747,7 +927,7 @@ test('rebase interactive: chỉ sửa phần chưa gửi lên thì không nhắc
   fireEvent.change(message, { target: { value: 'c2 mới' } })
   expect(run.disabled).toBe(false)
   expect(dialog.queryByText(/phải gửi đè/)).toBeNull()
-  for (const row of rows()) fireEvent.click(within(row).getByRole('button', { name: 'Bỏ' }))
+  for (const row of rows()) fireEvent.click(within(row).getByRole('button', { name: 'Drop' }))
   expect(run.disabled).toBe(true)
 })
 
@@ -756,68 +936,126 @@ test('rebase interactive: vướng commit merge thì không mở, còn thay đ�
   handlers.log = () => [commit('c3', ['c2']), commit('c2', ['c1', 'x']), commit('c1'), commit('x')]
   handlers.status = () => status({ oid: 'c3', files: [file('a.txt')] })
   render(<App />)
-  fireEvent.click(await screen.findByText('Lịch sử'))
+  fireEvent.click(await screen.findByText('History'))
   fireEvent.contextMenu(await screen.findByText('tiêu đề c1', { selector: 'span' }))
-  expect((await screen.findByRole('menuitem', { name: 'Sắp xếp lại (vướng một bản ghi gộp)' })).getAttribute('aria-disabled')).toBe('true')
+  expect((await screen.findByRole('menuitem', { name: 'Interactive rebase (blocked by a merge commit)' })).getAttribute('aria-disabled')).toBe('true')
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
-  await menu('tiêu đề c3', 'Sắp xếp lại từ đây…')
+  await menu('tiêu đề c3', 'Interactive rebase from here…')
   expect((await screen.findByRole('alert')).textContent).toContain('Còn thay đổi chưa ghi.')
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-test('nút Thao tác ở Lịch sử, chuyển nhánh nhanh và đổi ngôn ngữ ở thanh bên đều dùng được không cần chuột phải', async () => {
+test('nút cuối dòng ở Lịch sử, chuyển nhánh nhanh và đổi ngôn ngữ ở thanh bên đều dùng được không cần chuột phải', async () => {
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
   handlers.log = () => [commit('bbbb', ['aaaa']), commit('aaaa', [], { refs: [{ name: 'main', kind: 'head' }] })]
   render(<App />)
   // Chuyển nhánh nhanh ngay từ thanh bên.
-  fireEvent.click(await button('Chuyển sang feat'))
+  fireEvent.click(await button('Checkout feat'))
   await waitFor(() => expect(called('checkout')[0].args).toEqual({ repo: 'C:/a', name: 'feat', remote: false }))
-  // Ở Lịch sử, bấm nút Thao tác trong phần chi tiết bản ghi để mở menu mà không cần chuột phải.
-  fireEvent.click(await screen.findByRole('tab', { name: 'Lịch sử' }))
-  fireEvent.click(await button('Thao tác'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Đưa main về đây…' }))
+  // Ở Lịch sử, nút ở cuối dòng mở cùng một menu với chuột phải.
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
+  fireEvent.click(await button('Actions for tiêu đề aaaa'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Reset main to here…' }))
   await screen.findByText(/xóa hết mọi thay đổi sau đó/)
-  fireEvent.click(await button('Đóng'))
-  // Đổi ngôn ngữ nhanh ở đáy thanh bên.
-  fireEvent.click(await button('Ngôn ngữ'))
+  fireEvent.click(await button('Cancel'))
+  await settings('Language')
   fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'English' }))
-  await button('Actions')
+  await waitFor(() => expect(document.documentElement.lang).toBe('en'))
 })
 
-test('khung khác biệt hiện mẹo chọn từng dòng và nút bỏ chọn dòng đang chọn', async () => {
+test('đang chọn dòng thì có nút bỏ chọn', async () => {
   handlers.status = () => status({ files: [file('x')] })
   handlers.diff_file = () => ({ text: LINES, cut: false, hunks: ['h1', 'h2'] })
   render(<App />)
-  await screen.findByText(/Mẹo: bấm hoặc kéo trên cột số dòng/)
+  await screen.findAllByText('Stage hunk')
   drag('cũ một', 1)
-  await screen.findByText('Đang chọn 1 dòng')
-  fireEvent.click(await button('Bỏ chọn'))
-  await waitFor(() => expect(screen.queryByText('Đang chọn 1 dòng')).toBeNull())
+  await button('Stage 1 line')
+  fireEvent.click(await button('Clear selection'))
+  await waitFor(() => expect(screen.queryByText('Stage 1 line')).toBeNull())
 })
 
-test('đổi nhanh giao diện Sáng / Tối ngay trên thanh trên cùng', async () => {
+test('đổi giao diện Sáng / Tối trong Settings', async () => {
   render(<App />)
-  fireEvent.click(await button('Giao diện'))
-  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Tối' }))
+  await settings('Appearance')
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Dark' }))
   expect(document.documentElement.dataset.theme).toBe('dark')
   expect(localStorage.getItem('theme')).toBe('dark')
-  fireEvent.click(await button('Giao diện'))
-  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Sáng' }))
+  await settings('Appearance')
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Light' }))
   expect(document.documentElement.dataset.theme).toBe('light')
   expect(localStorage.getItem('theme')).toBe('light')
+})
+
+test('tab giữ nguyên chỗ khi chuyển kho, đóng thì sang tab ngay bên phải', async () => {
+  handlers.repos = () => ({ repos: ['C:/a', 'C:/b', 'C:/c'], closed: [], last: 'C:/b' })
+  render(<App />)
+  await button('Push')
+  const names = () => screen.getAllByRole('button', { name: /^Close tab/ }).map(e => e.getAttribute('aria-label'))
+  expect(names()).toEqual(['Close tab a', 'Close tab b', 'Close tab c'])
+  fireEvent.click(await button('Close tab b'))
+  await waitFor(() => expect(called('status').at(-1)!.args.repo).toBe('C:/c'))
+  fireEvent.click(await button('Close tab c'))
+  await waitFor(() => expect(called('status').at(-1)!.args.repo).toBe('C:/a'))
+})
+
+test('thanh menu làm được việc như thanh công cụ', async () => {
+  render(<App />)
+  await button('Push')
+  await bar('Repository', 'Push')
+  await waitFor(() => expect(called('push').length).toBe(1))
+  await screen.findByText('Đã gửi main lên GitHub')
+  await bar('View', 'History')
+  await waitFor(() => expect(screen.getByRole('tab', { name: 'History' }).getAttribute('aria-selected')).toBe('true'))
+  await bar('Help', 'Hướng dẫn')
+  await screen.findByRole('dialog', { name: 'Hướng dẫn sử dụng' })
+})
+
+test('chưa có kho nào thì menu Repository bị mờ', async () => {
+  handlers.repos = () => ({ repos: [], closed: [], last: null })
+  render(<App />)
+  await screen.findByText('Thêm kho đầu tiên')
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Repository' }))
+  expect((await screen.findByRole('menuitem', { name: 'Pull' })).getAttribute('aria-disabled')).toBe('true')
+})
+
+test('Discard trên thanh công cụ hỏi lại, chỉ gồm tệp chưa stage', async () => {
+  handlers.status = () => status({ files: [file('x.txt'), file('y.txt', { index: 'M', worktree: ' ' })] })
+  render(<App />)
+  fireEvent.click(await within(await screen.findByRole('banner')).findByRole('button', { name: 'Discard' }))
+  const box = within(await screen.findByRole('alertdialog'))
+  box.getByText('x.txt')
+  expect(box.queryByText('y.txt')).toBeNull()
+  fireEvent.click(box.getByRole('button', { name: 'Discard' }))
+  await waitFor(() => expect(called('discard').map(c => c.args)).toEqual([{ repo: 'C:/a', paths: ['x.txt'] }]))
+})
+
+test('dấu + và − ở cuối dòng để stage và bỏ stage', async () => {
+  handlers.status = () => status({ files: [file('x.txt'), file('y.txt', { index: 'M', worktree: ' ' })] })
+  render(<App />)
+  fireEvent.click(await button('Stage x.txt'))
+  await waitFor(() => expect(called('stage').map(c => c.args)).toEqual([{ repo: 'C:/a', paths: ['x.txt'] }]))
+  await waitFor(async () => expect((await button('Unstage y.txt')).matches(':disabled')).toBe(false))
+  fireEvent.click(await button('Unstage y.txt'))
+  await waitFor(() => expect(called('unstage').map(c => c.args)).toEqual([{ repo: 'C:/a', paths: ['y.txt'] }]))
+})
+
+test('không ở nhánh nào thì cột trái nói rõ', async () => {
+  handlers.status = () => status({ branch: null })
+  render(<App />)
+  within(await screen.findByRole('navigation')).getByText('Không ở nhánh nào')
 })
 
 test('thanh công cụ Sourcetree có đủ nút Gộp, Thư mục, Cửa sổ lệnh và nút Ghi đặt con trỏ vào ô nhập', async () => {
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
   render(<App />)
-  fireEvent.click(await button('Gộp'))
+  fireEvent.click(await button('Merge'))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'feat' }))
   await waitFor(() => expect(called('merge')[0].args).toEqual({ repo: 'C:/a', branch: 'feat' }))
-  fireEvent.click(await button('Thư mục'))
+  fireEvent.click(await button('Explorer'))
   await waitFor(() => expect(called('open_folder')[0].args).toEqual({ repo: 'C:/a' }))
-  fireEvent.click(await button('Cửa sổ lệnh'))
+  fireEvent.click(await button('Terminal'))
   await waitFor(() => expect(called('open_terminal')[0].args).toEqual({ repo: 'C:/a' }))
-  fireEvent.click(await button('Ghi'))
+  fireEvent.click(await button('Commit'))
   expect(document.activeElement).toBe(screen.getByLabelText('Nội dung bản ghi'))
 })
 
@@ -842,44 +1080,61 @@ test('kho có cài đặt chạy chương trình: liệt kê ra và chưa mở k
   fireEvent.focus(window)
   await new Promise(r => setTimeout(r, 50))
   screen.getByText(TRAP[0])
-  expect(screen.queryByRole('button', { name: 'Gửi lên GitHub' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Push' })).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+/** Ký tự đảo chiều chữ (U+202E…) làm dòng hiện ra khác với thứ sẽ chạy. */
+test('ký tự đảo chiều chữ hiện thành mã, ở phần khác biệt lẫn chỗ hỏi tin kho', async () => {
+  handlers.status = () => status({ files: [file('x\u202egpj.exe')] })
+  handlers.diff_file = () => ({ text: TWO.replace('MỘT', 'if (a\u202e // b\u2066)'), cut: false, hunks: ['h1', 'h2'] })
+  render(<App />)
+  await screen.findByText('if (a[U+202E] // b[U+2066])')
+  fireEvent.click(await button('Discard'))
+  within(await screen.findByRole('alertdialog')).getByText('x[U+202E]gpj.exe')
+
+  cleanup()
+  untrusted('C:/a', ['core.pager = \u202eexe.clac'])
+  render(<App />)
+  await screen.findByText('core.pager = [U+202E]exe.clac')
+  fireEvent.click(await button('I trust this repo'))
+  await waitFor(() => expect(called('trust_repo')[0].args.shown).toEqual(['core.pager = \u202eexe.clac']))
 })
 
 test('tin kho thì mở ra, và chỉ tin đúng những gì đã hiện', async () => {
   untrusted('C:/a', TRAP)
   render(<App />)
-  fireEvent.click(await button('Tôi tin kho này'))
-  await button('Gửi lên GitHub')
+  fireEvent.click(await button('I trust this repo'))
+  await button('Push')
   expect(called('trust_repo').map(c => c.args)).toEqual([{ repo: 'C:/a', shown: TRAP }])
   expect(screen.queryByText(TRAP[0])).toBeNull()
 })
 
 test('không tin kho thì gỡ khỏi danh sách, chuyển sang kho khác', async () => {
   untrusted('C:/a', TRAP)
-  handlers.remove_repo = () => ({ repos: ['C:/b'], last: null })
+  handlers.remove_repo = () => ({ repos: ['C:/b'], closed: [], last: null })
   render(<App />)
-  fireEvent.click(await button('Gỡ khỏi danh sách'))
-  await button('Gửi lên GitHub')
+  fireEvent.click(await button('Remove from the list'))
+  await button('Push')
   expect(called('remove_repo')[0].args).toEqual({ path: 'C:/a' })
   expect(screen.queryByText(TRAP[0])).toBeNull()
 })
 
 test('kho đang mở mà cài đặt đổi: che kho lại và hỏi ngay ở lần làm mới kế tiếp', async () => {
   render(<App />)
-  await button('Gửi lên GitHub')
+  await button('Push')
   expect(called('risks')).toEqual([])
   untrusted('C:/a', TRAP)
   fireEvent.focus(window)
   await screen.findByText(TRAP[0])
-  expect(screen.queryByRole('button', { name: 'Gửi lên GitHub' })).toBeNull()
-  fireEvent.click(await button('Tôi tin kho này'))
-  await button('Gửi lên GitHub')
+  expect(screen.queryByRole('button', { name: 'Push' })).toBeNull()
+  fireEvent.click(await button('I trust this repo'))
+  await button('Push')
 })
 
 test('cài đặt đổi rồi mới bấm gửi lên: không gửi, nói rõ lý do và hỏi', async () => {
   render(<App />)
-  const push = await button('Gửi lên GitHub')
+  const push = await button('Push')
   untrusted('C:/a', TRAP)
   fireEvent.click(push)
   await screen.findByText(TRAP[0])
@@ -888,7 +1143,7 @@ test('cài đặt đổi rồi mới bấm gửi lên: không gửi, nói rõ l�
 
 /** Bấm một mục trong menu của nút + trên thanh tab. */
 const plus = async (item: string) => {
-  fireEvent.click(await button('Thêm kho có sẵn…'))
+  fireEvent.click(await button('Repositories'))
   fireEvent.click(await screen.findByRole('menuitem', { name: item }))
 }
 const picked = () => calls.filter(c => c.cmd === 'plugin:dialog|open')
@@ -898,10 +1153,10 @@ test('thêm tab khi chưa có tài khoản: phải đăng nhập trước, xong 
   handlers.login = () => { add('moi'); return ['moi'] }
   handlers['plugin:dialog|open'] = () => 'C:/c'
   render(<App />)
-  await plus('Thêm kho có sẵn…')
+  await plus('Add existing repo…')
   await screen.findByText('Đăng nhập trước khi thêm kho')
   expect(picked()).toEqual([])
-  fireEvent.click(await button('Đăng nhập GitHub…'))
+  fireEvent.click(await button('Sign in to GitHub…'))
   await waitFor(() => expect(called('open_repo').map(c => c.args)).toEqual([{ path: 'C:/c' }]))
   expect(screen.queryByRole('dialog')).toBeNull()
 })
@@ -909,10 +1164,10 @@ test('thêm tab khi chưa có tài khoản: phải đăng nhập trước, xong 
 test('đóng hộp đăng nhập thì không thêm được tab, kể cả bằng cách sao chép về', async () => {
   noneYet()
   render(<App />)
-  for (const item of ['Thêm kho có sẵn…', 'Sao chép kho về máy…']) {
+  for (const item of ['Add existing repo…', 'Clone repo…']) {
     await plus(item)
     const box = within(await screen.findByRole('dialog', { name: 'Đăng nhập trước khi thêm kho' }))
-    fireEvent.click(box.getByRole('button', { name: 'Đóng' }))
+    fireEvent.click(box.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   }
   expect(picked()).toEqual([])
@@ -921,9 +1176,9 @@ test('đóng hộp đăng nhập thì không thêm được tab, kể cả bằn
 
 test('màn hình mở app lần đầu cũng phải đăng nhập trước', async () => {
   noneYet()
-  handlers.repos = () => ({ repos: [], last: null })
+  handlers.repos = () => ({ repos: [], closed: [], last: null })
   render(<App />)
-  fireEvent.click(await screen.findByText('Thêm kho có sẵn…'))
+  fireEvent.click(await button('Add'))
   await screen.findByRole('dialog', { name: 'Đăng nhập trước khi thêm kho' })
   expect(picked()).toEqual([])
 })
@@ -931,9 +1186,9 @@ test('màn hình mở app lần đầu cũng phải đăng nhập trước', asy
 test('đã có tài khoản thì thêm tab không bị hỏi', async () => {
   handlers['plugin:dialog|open'] = () => 'C:/c'
   render(<App />)
-  await plus('Thêm kho có sẵn…')
+  await plus('Add existing repo…')
   await waitFor(() => expect(called('open_repo').length).toBe(1))
-  await plus('Sao chép kho về máy…')
+  await plus('Clone repo…')
   await screen.findByRole('dialog', { name: 'Sao chép kho về máy' })
 })
 
@@ -942,8 +1197,8 @@ test('đăng nhập GitLab cũng đủ để thêm tab', async () => {
   handlers.login_gitlab = () => null
   handlers['plugin:dialog|open'] = () => 'C:/c'
   render(<App />)
-  await plus('Thêm kho có sẵn…')
-  fireEvent.click(await button('Đăng nhập GitLab…'))
+  await plus('Add existing repo…')
+  fireEvent.click(await button('Sign in to GitLab…'))
   await waitFor(() => expect(called('open_repo').length).toBe(1))
   expect(called('login')).toEqual([])
 })
@@ -952,8 +1207,8 @@ test('đăng nhập GitLab hỏng thì báo lỗi và vẫn chặn', async () =>
   noneYet()
   handlers.login_gitlab = () => { throw 'LOGIN_FAILED\tuser cancelled' }
   render(<App />)
-  await plus('Thêm kho có sẵn…')
-  fireEvent.click(await button('Đăng nhập GitLab…'))
+  await plus('Add existing repo…')
+  fireEvent.click(await button('Sign in to GitLab…'))
   expect((await screen.findByRole('alert')).textContent).toContain('Chưa đăng nhập được GitLab')
   expect(picked()).toEqual([])
 })
@@ -964,11 +1219,11 @@ test('kho GitLab: gửi lên thì đòi tài khoản GitLab, đăng nhập xong 
   handlers.missing_account = () => signedIn ? null : 'gitlab'
   handlers.login_gitlab = () => { signedIn = true; return null }
   render(<App />)
-  fireEvent.click(await button('Gửi lên máy chủ'))
+  fireEvent.click(await button('Push'))
   const box = within(await screen.findByRole('dialog', { name: 'Kho này cần tài khoản GitLab' }))
-  expect(box.queryByRole('button', { name: 'Đăng nhập GitHub…' })).toBeNull()
+  expect(box.queryByRole('button', { name: 'Sign in to GitHub…' })).toBeNull()
   expect(called('push')).toEqual([])
-  fireEvent.click(box.getByRole('button', { name: 'Đăng nhập GitLab…' }))
+  fireEvent.click(box.getByRole('button', { name: 'Sign in to GitLab…' }))
   await waitFor(() => expect(called('push').length).toBe(1))
   await button('GitLab')
 })
@@ -977,8 +1232,308 @@ test('kho GitHub không chọn được tài khoản GitLab nhưng vẫn gỡ đ
   handlers.list_accounts = () => [{ name: 'toi', signedIn: true }, { name: 'gitlab.com', signedIn: true }]
   render(<App />)
   fireEvent.click(await button('toi'))
-  await button('Gỡ GitLab khỏi danh sách')
+  await button('Remove GitLab from the list')
   expect(screen.getAllByRole('radio').length).toBe(1)
-  fireEvent.click(await button('Gỡ GitLab khỏi danh sách'))
+  fireEvent.click(await button('Remove GitLab from the list'))
   await waitFor(() => expect(called('remove_account')[0].args).toEqual({ name: 'gitlab.com' }))
+})
+
+const fresh = () => { handlers.repos = () => ({ repos: [], closed: [], last: null }) }
+
+test('vừa mở app mà chưa có kho: thấy New tab và Local repositories như Sourcetree', async () => {
+  fresh()
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Local repositories' })
+  const top = within(screen.getByRole('banner'))
+  for (const name of ['New tab', 'Clone', 'Add', 'Create']) top.getByRole('button', { name })
+  expect(top.getAllByRole('menuitem').map(e => e.textContent)).toEqual(['File', 'Edit', 'View', 'Repository', 'Actions', 'Tools', 'Help'])
+  expect(top.queryByRole('button', { name: 'Push' })).toBeNull()
+  screen.getByText('Thêm kho đầu tiên')
+})
+
+test('danh sách kho ghi nhánh và số tệp thay đổi, bấm một lần chỉ chọn, bấm đúp mới mở', async () => {
+  handlers.repos = () => ({ repos: ['C:/a', 'C:/b'], closed: ['C:/a', 'C:/b'], last: null })
+  handlers.status = ({ repo }) => status({ branch: repo === 'C:/a' ? 'fix' : 'dev', files: repo === 'C:/a' ? [file('x'), file('y')] : [] })
+  render(<App />)
+  const row = async (path: string) => screen.findByRole('option', { name: new RegExp(path.replace('/', '.')) })
+  await screen.findByText('fix')
+  expect((await row('C:/a')).textContent).toBe('a2fixC:\\a')
+  expect((await row('C:/b')).textContent).toBe('bdevC:\\b')
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Open in Terminal' }).disabled).toBe(true)
+  fireEvent.click(await row('C:/b'))
+  expect(called('open_repo')).toEqual([])
+  fireEvent.click(await button('Open in Terminal'))
+  await waitFor(() => expect(called('open_terminal').map(c => c.args)).toEqual([{ repo: 'C:/b' }]))
+  fireEvent.change(screen.getByLabelText('Search'), { target: { value: '/A' } })
+  expect(screen.getAllByRole('option').length).toBe(1)
+  fireEvent.doubleClick(await row('C:/a'))
+  await button('Push')
+  expect(called('open_repo').map(c => c.args)).toEqual([{ path: 'C:/a' }])
+  expect(screen.queryByRole('button', { name: 'New tab' })).toBeNull()
+})
+
+test('nút + mở New tab, đóng nó thì về lại kho', async () => {
+  render(<App />)
+  await button('Push')
+  fireEvent.click(await button('Open a new tab'))
+  await screen.findByRole('heading', { name: 'Local repositories' })
+  expect(tab('a')).not.toBeNull()
+  fireEvent.click(await button('b'))
+  await button('Push')
+  expect(called('status').at(-1)!.args.repo).toBe('C:/b')
+  // Sang kho khác thì New tab vẫn còn đó.
+  fireEvent.click(await button('New tab'))
+  await screen.findByRole('heading', { name: 'Local repositories' })
+  fireEvent.keyDown(window, { key: 'w', ctrlKey: true })
+  await button('Push')
+  expect(screen.queryByRole('button', { name: 'New tab' })).toBeNull()
+  expect(called('close_repo')).toEqual([])
+})
+
+test('Create: chọn thư mục, tạo kho rồi mở', async () => {
+  fresh()
+  handlers['plugin:dialog|open'] = () => 'C:/moi'
+  render(<App />)
+  fireEvent.click(await button('Create'))
+  await waitFor(() => expect(called('open_repo').map(c => c.args)).toEqual([{ path: 'C:/moi' }]))
+  expect(called('create_repo').map(c => c.args)).toEqual([{ path: 'C:/moi' }])
+  expect(called('plugin:dialog|open')[0].args.options.title).toBe('Chọn thư mục để tạo kho mới')
+})
+
+test('dòng Uncommitted changes ở History: chọn thì xem và stage được tệp', async () => {
+  handlers.status = () => status({ files: [file('x.txt')] })
+  handlers.log = () => [commit('aaaa', [], { refs: [{ name: 'main', kind: 'head' }] })]
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
+  const list = within(await screen.findByRole('listbox', { name: 'Lịch sử bản ghi' }))
+  expect(list.getAllByRole('option').map(o => o.getAttribute('aria-selected'))).toEqual(['false', 'true'])
+  fireEvent.click(list.getByText('Uncommitted changes'))
+  fireEvent.click(await button('Stage x.txt'))
+  await waitFor(() => expect(called('stage').map(c => c.args)).toEqual([{ repo: 'C:/a', paths: ['x.txt'] }]))
+  expect(screen.queryByLabelText('Nội dung bản ghi')).toBeNull()
+})
+
+test('không có thay đổi thì không có dòng Uncommitted changes', async () => {
+  handlers.log = () => [commit('aaaa')]
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
+  await screen.findByText('tiêu đề aaaa', { selector: 'span' })
+  expect(screen.queryByText('Uncommitted changes')).toBeNull()
+})
+
+test('History lọc theo nhánh, nhánh trên remote và thứ tự; bấm nhánh ngoài phần đang lọc thì thôi lọc', async () => {
+  handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
+  handlers.log = ({ view }) => [...(view.all ? [commit('bbbb', ['aaaa'])] : []), commit('aaaa')]
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
+  const last = () => called('log').at(-1)!.args.view
+  expect(last()).toEqual({ all: true, remotes: true, date: true })
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Show Remote Branches' }))
+  await waitFor(() => expect(last()).toEqual({ all: true, remotes: false, date: true }))
+  fireEvent.click(await button('Date Order'))
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Ancestor Order' }))
+  await waitFor(() => expect(last()).toEqual({ all: true, remotes: false, date: false }))
+  fireEvent.click(await button('All Branches'))
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Current Branch' }))
+  await waitFor(() => expect(screen.queryByText('tiêu đề bbbb')).toBeNull())
+  fireEvent.click(await button('feat'))
+  await screen.findByText('tiêu đề bbbb', { selector: 'span' })
+  expect(last()).toEqual({ all: true, remotes: true, date: false })
+})
+
+test('mục Search đưa con trỏ vào ô tìm bản ghi', async () => {
+  handlers.log = () => [commit('aaaa'), commit('bbbb')]
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Search' }))
+  const box = await screen.findByLabelText('Tìm bản ghi theo nội dung, tác giả hoặc mã…')
+  expect(document.activeElement).toBe(box)
+})
+
+/** Mở mục Search và gõ chữ cần tìm. */
+const find = async (text: string) => {
+  fireEvent.click(await screen.findByRole('tab', { name: 'Search' }))
+  fireEvent.change(await screen.findByLabelText('Tìm bản ghi theo nội dung, tác giả hoặc mã…'), { target: { value: text } })
+}
+const shownCommits = () => within(screen.getByRole('listbox', { name: 'Lịch sử bản ghi' })).queryAllByRole('option').map(o => o.dataset.id)
+
+test('tìm trong cả lịch sử, thấy được bản ghi chưa tải', async () => {
+  handlers.log = () => [commit('aaaa'), commit('bbbb')]
+  handlers.search = ({ text, count }) => text === 'kim' ? Array.from({ length: Math.min(count, 700) }, (_, i) => commit(`cũ${i}`)) : []
+  render(<App />)
+  await find(' kim ')
+  await waitFor(() => expect(shownCommits()[0]).toBe('cũ0'))
+  expect(called('search').map(c => c.args)).toEqual([{ repo: 'C:/a', view: { all: true, remotes: true, date: true }, text: 'kim', count: 500 }])
+  fireEvent.click(screen.getByText('tiêu đề cũ1', { selector: 'span' }))
+  await waitFor(() => expect(called('commit_files').at(-1)!.args.id).toBe('cũ1'))
+  // Quá nhiều kết quả thì lấy thêm được, hết rồi thì thôi.
+  fireEvent.click(await button('Load older commits'))
+  await waitFor(() => expect(called('search').at(-1)!.args.count).toBe(1000))
+  await waitFor(() => expect(screen.queryByText('Load older commits')).toBeNull())
+  await find('không có')
+  await screen.findByText('Không tìm thấy bản ghi nào khớp.')
+  await find('')
+  await waitFor(() => expect(shownCommits()).toEqual(['aaaa', 'bbbb']))
+})
+
+test('tìm hỏng thì nói rõ, không bảo là không có', async () => {
+  handlers.log = () => [commit('aaaa')]
+  handlers.search = () => { throw 'UNTRUSTED' }
+  render(<App />)
+  await find('kim')
+  await screen.findByText(/^Cài đặt của kho vừa thay đổi/)
+  expect(screen.queryByText('Không tìm thấy bản ghi nào khớp.')).toBeNull()
+})
+
+/** App chưa biết bản ghi đó có nằm trên nhánh đang đứng không nên đưa ra cả hai việc, như Sourcetree. */
+test('bản ghi tìm thấy mà chưa tải: có cả Revert lẫn Cherry-pick', async () => {
+  handlers.branches = () => [branch('main', 'aaaa', { current: true })]
+  handlers.log = () => [commit('aaaa')]
+  handlers.search = () => [commit('xưa')]
+  render(<App />)
+  await find('kim')
+  await menu('tiêu đề xưa', 'Cherry-pick onto main')
+  await waitFor(() => expect(called('cherry_pick')[0].args.id).toBe('xưa'))
+  await menu('tiêu đề xưa', 'Revert this commit')
+  await waitFor(() => expect(called('revert')[0].args.id).toBe('xưa'))
+})
+
+test('lịch sử dài chỉ vẽ phần đang thấy, mũi tên vẫn đi được hết', async () => {
+  handlers.log = () => Array.from({ length: 500 }, (_, i) => commit(`c${i}`, i < 499 ? [`c${i + 1}`] : []))
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
+  const list = await screen.findByRole('listbox', { name: 'Lịch sử bản ghi' })
+  await waitFor(() => expect(shownCommits()[0]).toBe('c0'))
+  expect(shownCommits().length).toBeLessThan(250)
+  fireEvent.keyDown(list, { key: 'ArrowDown' })
+  await waitFor(() => expect(called('commit_files').at(-1)!.args.id).toBe('c1'))
+  Object.defineProperty(list, 'scrollTop', { value: 19 * 400, writable: true })
+  fireEvent.scroll(list)
+  await waitFor(() => expect(shownCommits()).toContain('c410'))
+  expect(shownCommits()).not.toContain('c100')
+  // Hàng nào cũng nằm đúng chỗ của nó dù các hàng trước không được vẽ.
+  const first = shownCommits()[0]!
+  expect(list.querySelector<HTMLElement>(`[data-id=${first}]`)!.parentElement!.style.top).toBe(`${19 * Number(first.slice(1))}px`)
+})
+
+test('cột trái: lần đầu chỉ mở Branches, gõ vào ô lọc thì mở hết và chỉ còn tên khớp', async () => {
+  localStorage.clear()
+  handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb'), branch('origin/feat', 'bbbb', { remote: true })]
+  handlers.tags = () => [{ name: 'v1', id: 'aaaa' }]
+  render(<App />)
+  const side = within(await screen.findByRole('navigation'))
+  side.getByText('main')
+  expect([side.queryByText('v1'), side.queryByText('origin/feat')]).toEqual([null, null])
+  fireEvent.change(side.getByLabelText('Search'), { target: { value: 'FEAT' } })
+  side.getByText('feat')
+  side.getByText('origin/feat')
+  expect([side.queryByText('main'), side.queryByText('v1')]).toEqual([null, null])
+})
+
+test('đánh dấu Push changes immediately thì ghi xong gửi lên luôn', async () => {
+  handlers.status = () => status({ upstream: 'origin/main', files: [file('x', { index: 'M', worktree: ' ' })] })
+  render(<App />)
+  await screen.findByText('toi <toi@example.com>')
+  fireEvent.change(await screen.findByLabelText('Nội dung bản ghi'), { target: { value: 'xong' } })
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Push changes immediately to origin/main' }))
+  fireEvent.click(await button('Commit to main'))
+  await waitFor(() => expect(called('push').map(c => c.args)).toEqual([{ repo: 'C:/a', force: false }]))
+  expect(calls.findIndex(c => c.cmd === 'commit')).toBeLessThan(calls.findIndex(c => c.cmd === 'push'))
+})
+
+test('ghi hỏng thì không gửi lên', async () => {
+  handlers.status = () => status({ upstream: 'origin/main', files: [file('x', { index: 'M', worktree: ' ' })] })
+  handlers.commit = () => { throw 'lint hỏng' }
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Nội dung bản ghi'), { target: { value: 'xong' } })
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'Push changes immediately to origin/main' }))
+  fireEvent.click(await button('Commit to main'))
+  await screen.findByRole('alert')
+  expect(called('push')).toEqual([])
+})
+
+test('File Status: xếp theo trạng thái hoặc đường dẫn, lọc tệp thì Stage All chỉ gồm tệp đang thấy', async () => {
+  handlers.status = () => status({ files: [file('a.txt', { worktree: '?', untracked: true }), file('b.txt'), file('c.md')] })
+  render(<App />)
+  const names = () => screen.getAllByRole('option').map(o => o.textContent)
+  await button('Stage a.txt')
+  expect(names()).toEqual(['b.txt', 'c.md', 'a.txt'])
+  fireEvent.click(await button('Pending files, sorted by file status'))
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Pending files, sorted by path' }))
+  expect(names()).toEqual(['a.txt', 'b.txt', 'c.md'])
+  fireEvent.change(screen.getAllByLabelText('Search').at(-1)!, { target: { value: '.txt' } })
+  expect(names()).toEqual(['a.txt', 'b.txt'])
+  fireEvent.click(await button('Stage All'))
+  await waitFor(() => expect(called('stage').map(c => c.args.paths)).toEqual([['a.txt', 'b.txt']]))
+})
+
+test('Stage Selected, chuột phải vào tệp để bỏ thay đổi, nút Remote mở trang của kho', async () => {
+  handlers.status = () => status({ files: [file('a.txt'), file('b.txt')] })
+  render(<App />)
+  fireEvent.click(await screen.findByRole('option', { name: /b\.txt/ }))
+  fireEvent.click(await button('Stage Selected'))
+  await waitFor(() => expect(called('stage').map(c => c.args.paths)).toEqual([['b.txt']]))
+  await waitFor(async () => expect((await button('Stage b.txt')).matches(':disabled')).toBe(false))
+  await menu('a.txt', 'Discard…')
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByText('Discard'))
+  await waitFor(() => expect(called('discard').map(c => c.args.paths)).toEqual([['a.txt']]))
+  await waitFor(async () => expect((await button('Remote')).matches(':disabled')).toBe(false))
+  fireEvent.click(await button('Remote'))
+  await waitFor(() => expect(called('open_remote').map(c => c.args)).toEqual([{ repo: 'C:/a' }]))
+})
+
+test('chuột phải vào bản ghi để sao chép mã đầy đủ', async () => {
+  const id = 'abcdef0123456789'
+  const copied: string[] = []
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { copied.push(text) } } })
+  handlers.log = () => [commit(id)]
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
+  await menu(`tiêu đề ${id}`, 'Copy commit ID')
+  await screen.findByText('Đã sao chép mã bản ghi')
+  expect(copied).toEqual([id])
+  Reflect.deleteProperty(navigator, 'clipboard')
+})
+
+test('F5 ở New tab đọc lại trạng thái các kho', async () => {
+  handlers.repos = () => ({ repos: ['C:/a'], closed: ['C:/a'], last: null })
+  let name = 'cũ'
+  handlers.status = () => status({ branch: name })
+  render(<App />)
+  await screen.findByText('cũ')
+  name = 'mới'
+  fireEvent.keyDown(document.body, { key: 'F5' })
+  await screen.findByText('mới')
+})
+
+test('tên nhánh có dấu cách thì đổi thành dấu gạch như Sourcetree, và cho thấy trước', async () => {
+  render(<App />)
+  fireEvent.click(await button('Branch'))
+  fireEvent.change(await screen.findByLabelText('Tên nhánh'), { target: { value: ' sửa  lỗi nhỏ ' } })
+  screen.getByText('sửa-lỗi-nhỏ')
+  fireEvent.click(await button('Create branch'))
+  await waitFor(() => expect(called('create_branch')[0].args.name).toBe('sửa-lỗi-nhỏ'))
+})
+
+/** Kho con không bỏ thay đổi từ kho ngoài được; để nó trong danh sách thì cả lần Discard bị từ chối. */
+test('Discard trên thanh công cụ bỏ qua kho con', async () => {
+  handlers.status = () => status({ files: [file('x.txt'), file('phu', { nested: true }), file('lồng/', { worktree: '?', untracked: true, nested: true })] })
+  render(<App />)
+  const discard = async () => within(await screen.findByRole('banner')).findByRole<HTMLButtonElement>('button', { name: 'Discard' })
+  fireEvent.click(await discard())
+  expect(within(await screen.findByRole('alertdialog')).getAllByRole('listitem').map(l => l.textContent)).toEqual(['x.txt'])
+  cleanup()
+  handlers.status = () => status({ files: [file('phu', { nested: true })] })
+  render(<App />)
+  expect((await discard()).disabled).toBe(true)
+})
+
+/** Kho lạ làm hỏng một phần giao diện thì không được trắng cả cửa sổ: vẫn phải chuyển hay đóng được tab. */
+test('một phần không vẽ được thì báo tại chỗ, tab và menu vẫn dùng được', async () => {
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+  handlers.status = ({ repo }) => status({ files: [repo === 'C:/a' ? { ...file('x'), path: null } : file('của-b.txt')] })
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Không hiện được phần này' })
+  fireEvent.click(await button('b'))
+  await screen.findAllByText('của-b.txt')
+  quiet.mockRestore()
 })

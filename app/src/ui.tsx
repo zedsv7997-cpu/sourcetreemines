@@ -1,12 +1,19 @@
-import { useId, useLayoutEffect, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { ArrowRight, ChevronDown, CircleAlert, Copy, FileQuestion, GitBranch, Minus, Pencil, Plus, Search, Tag, X, type LucideIcon } from 'lucide-react'
+import { useId, useLayoutEffect, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { usePanelRef } from 'react-resizable-panels'
+import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
+  DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { cn } from '@/lib/utils'
 import { known, lang, t } from './text'
+
+export const folder = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
+
+/** Ký tự điều khiển chiều chữ làm code hoặc cài đặt hiện ra khác với thứ sẽ chạy, nên hiện mã của nó. */
+export const plain = (text: string) => text.replace(/[\u202a-\u202e\u2066-\u2069]/g, c => `[U+${c.charCodeAt(0).toString(16).toUpperCase()}]`)
 
 export const rawError = (e: unknown) => e instanceof Error ? e.message : String(e)
 
@@ -30,23 +37,14 @@ export function ErrorBody({ error, hint }: { error: string; hint?: string }) {
 
 const time = { day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' } as const
 const dates = { vi: new Intl.DateTimeFormat('vi', { ...time, month: '2-digit' }), en: new Intl.DateTimeFormat('en-GB', { ...time, month: 'short' }) }
-export const formatDate = (iso: string) => dates[lang].format(new Date(iso))
+/** Ngày của Git tính bằng giây. */
+export const formatDate = (at: number) => dates[lang].format(at * 1000)
 
-/** Bộ định dạng tiếng Việt ghi ngày không có năm là 16-12, nên ngày mượn của tiếng Anh để ra 16/12. */
-const short = (weekday: Intl.DateTimeFormat, month: '2-digit' | 'short') => ({
-  weekday, time: new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }),
-  date: new Intl.DateTimeFormat('en-GB', { day: '2-digit', month }), full: new Intl.DateTimeFormat('en-GB', { day: '2-digit', month, year: 'numeric' }),
-})
-const shorts = { vi: short(new Intl.DateTimeFormat('vi', { weekday: 'long' }), '2-digit'), en: short(new Intl.DateTimeFormat('en-GB', { weekday: 'short' }), 'short') }
-const dayNumber = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5
-
-/** Cho danh sách: hôm nay thì ghi giờ, trong tuần thì ghi thứ, cũ hơn thì ghi ngày. */
-export function formatWhen(iso: string, now = new Date()): string {
-  const d = new Date(iso), ago = dayNumber(now) - dayNumber(d)
-  if (ago === 1) return t.yesterday
-  const kind = ago === 0 ? 'time' : ago > 1 && ago < 7 ? 'weekday' : d.getFullYear() === now.getFullYear() ? 'date' : 'full'
-  return shorts[lang][kind].format(d)
-}
+/** Ngày ở History, viết như Sourcetree ở cả hai thứ tiếng: "23 Dec 2026 22:01". */
+const short = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+const long = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeStyle: 'medium' })
+export const gitDate = (at: number) => short.format(at * 1000).replace(',', '')
+export const longDate = (at: number) => long.format(at * 1000).replace(' at ', ' ')
 
 /** Git ghi "On nhánh: tên" hoặc "WIP on nhánh: commit"; chỉ lấy phần người dùng cần. */
 export const stashName = (message: string) =>
@@ -94,7 +92,8 @@ export function List(props: ComponentProps<'div'>) {
   return <div role="listbox" tabIndex={0} onKeyDown={move} {...props} />
 }
 
-export type MenuItem = { label: string; run?: () => void; danger?: boolean; disabled?: boolean; checked?: boolean; items?: MenuItem[] } | '-'
+/** `onMenu`: chuột phải vào chính mục này. */
+export type MenuItem = { label: string; run?: () => void; danger?: boolean; disabled?: boolean; checked?: boolean; items?: MenuItem[]; onMenu?: (e: MouseEvent) => void } | '-'
 export interface MenuState { x: number; y: number; items: MenuItem[] }
 
 export const MenuItems = ({ items }: { items: MenuItem[] }) => items.map((i, n) =>
@@ -105,7 +104,55 @@ export const MenuItems = ({ items }: { items: MenuItem[] }) => items.map((i, n) 
       <DropdownMenuSubContent className="min-w-48"><MenuItems items={i.items} /></DropdownMenuSubContent>
     </DropdownMenuSub>
   ) : i.checked !== undefined ? <DropdownMenuCheckboxItem key={n} checked={i.checked} closeOnClick onClick={i.run}>{i.label}</DropdownMenuCheckboxItem>
-  : <DropdownMenuItem key={n} variant={i.danger ? 'destructive' : 'default'} disabled={i.disabled} onClick={i.run}>{i.label}</DropdownMenuItem>)
+  : <DropdownMenuItem key={n} variant={i.danger ? 'destructive' : 'default'} disabled={i.disabled} onClick={i.run} onContextMenu={i.onMenu}>{i.label}</DropdownMenuItem>)
+
+/** Nút thả xuống trông như ô chọn. */
+export const Drop = ({ label, items }: { label: string; items: MenuItem[] }) => (
+  <DropdownMenu>
+    <DropdownMenuTrigger render={<Button variant="outline" size="sm" className="shrink-0 gap-2" />}>{label}<ChevronDown aria-hidden /></DropdownMenuTrigger>
+    <DropdownMenuContent className="w-auto min-w-32"><MenuItems items={items} /></DropdownMenuContent>
+  </DropdownMenu>
+)
+
+export function SearchBox({ value, onChange, label = t.search, className, ...props }: {
+  value: string; onChange: (value: string) => void; label?: string
+} & Omit<ComponentProps<'input'>, 'value' | 'onChange'>) {
+  return (
+    <div className={cn('flex h-6 items-center gap-2 border border-input bg-background px-1.5 focus-within:border-primary', className)}>
+      <input type="text" value={value} onChange={e => onChange(e.target.value)} placeholder={label} aria-label={label} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint" {...props} />
+      {value ? (
+        <button type="button" onClick={() => onChange('')} aria-label={t.clearSearch} title={t.clearSearch} className="text-faint hover:text-foreground"><X className="size-3.5" aria-hidden /></button>
+      ) : <Search className="size-3.5 shrink-0 text-faint" aria-hidden />}
+    </div>
+  )
+}
+
+/** Nhãn nhánh hoặc thẻ kiểu Sourcetree: ô vuông có hình, rồi tới tên. Màu `--c` do chỗ dùng đặt. */
+export const BranchLabel = ({ name, tag, title = name, style }: { name: string; tag?: boolean; title?: string; style?: CSSProperties }) => (
+  <span className="flex h-4.25 max-w-44 min-w-10 shrink items-center border bg-surface-2 pr-1.5 text-[11.5px] font-normal text-foreground" title={title} style={style}>
+    <span className={cn('grid h-full w-4.25 shrink-0 place-items-center', tag ? 'bg-muted text-muted-foreground' : 'bg-(--c,var(--primary)) text-on-line')}>{tag ? <Tag className="size-2.75" aria-hidden /> : <GitBranch className="size-2.75" aria-hidden />}</span>
+    <span className="truncate pl-1">{name}</span>
+  </span>
+)
+
+/** Vòng tròn đánh dấu nhánh đang đứng. */
+export const Ring = () => <span className="size-2.25 shrink-0 rounded-full border-2 border-(--here)" aria-hidden />
+
+export type Sort = 'status' | 'path'
+const ORDER = 'UAMTDRC?'
+/** Xếp tệp theo trạng thái như Sourcetree, hoặc theo đường dẫn. App nhớ lựa chọn. */
+export function useSort([status, path]: [string, string]) {
+  const [sort, set] = useState<Sort>(() => localStorage.getItem('sort') === 'path' ? 'path' : 'status')
+  const change = (s: Sort) => { localStorage.setItem('sort', s); set(s) }
+  return {
+    sort,
+    menu: <Drop label={sort === 'status' ? status : path} items={[
+      { label: status, checked: sort === 'status', run: () => change('status') }, { label: path, checked: sort === 'path', run: () => change('path') },
+    ]} />,
+    sorted: <T extends { path: string }>(files: T[], code: (f: T) => string) =>
+      [...files].sort((a, b) => (sort === 'status' ? ORDER.indexOf(code(a)) - ORDER.indexOf(code(b)) : 0) || (a.path < b.path ? -1 : 1)),
+  }
+}
 
 /** Menu mở ngay tại con trỏ. */
 export function PointerMenu({ menu, onClose }: { menu: MenuState; onClose: () => void }) {
@@ -125,6 +172,24 @@ export function menuAt(e: MouseEvent, items: MenuItem[]): MenuState {
   return { x: e.clientX, y: e.clientY, items }
 }
 
+/** Ô nhập dùng gần nhất: mở menu Edit thì con trỏ đã rời khỏi ô đó. */
+let field: HTMLInputElement | HTMLTextAreaElement | null = null
+
+export function editMenu(): MenuItem[] {
+  const box = () => field?.isConnected ? field : null
+  const type = (command: string, text?: string) => { box()?.focus(); document.execCommand(command, false, text) }
+  const copy = () => {
+    const b = box()
+    return navigator.clipboard.writeText(b ? b.value.slice(b.selectionStart ?? 0, b.selectionEnd ?? 0) : String(getSelection()))
+  }
+  return [
+    { label: t.cutText, run: () => { if (box()) copy().then(() => type('delete')) } },
+    { label: t.copyText, run: () => { copy() } },
+    { label: t.pasteText, run: () => { navigator.clipboard.readText().then(text => { if (box()) type('insertText', text) }) } },
+    '-', { label: t.selectAll, run: () => { box()?.focus(); box()?.select() } },
+  ]
+}
+
 /** Chuột phải vào ô nhập hoặc chữ đang bôi: cắt, chép, dán. Thay cho menu của trình duyệt, vốn có mục tải lại trang và theo ngôn ngữ Windows. */
 export function TextMenu({ children, ...props }: ComponentProps<'div'>) {
   const [menu, setMenu] = useState<MenuState | null>(null)
@@ -141,11 +206,8 @@ export function TextMenu({ children, ...props }: ComponentProps<'div'>) {
     ])
     if (m.items.length) setMenu(m)
   }
-  return <div {...props} onContextMenu={open}>{children}{menu && <PointerMenu menu={menu} onClose={() => setMenu(null)} />}</div>
+  return <div {...props} onContextMenu={open} onFocus={e => { if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) field = e.target }}>{children}{menu && <PointerMenu menu={menu} onClose={() => setMenu(null)} />}</div>
 }
-
-/** Chấm màu của một nhánh. */
-export const Dot = ({ color }: { color: string }) => <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: color }} />
 
 /** Biểu tượng TreeMine: cây phân nhánh Git với đỉnh tinh thể. */
 export function AppLogo({ className }: { className?: string }) {
@@ -189,19 +251,19 @@ const COLORS: Record<string, string> = {
   U: 'bg-del-soft text-del',
 }
 
-/** Tệp mới, sửa hay xóa dạng nhãn gọn dễ nhìn. */
+const ICONS: Record<string, LucideIcon> = { A: Plus, '?': FileQuestion, M: Pencil, T: Pencil, D: Minus, R: ArrowRight, C: Copy, U: CircleAlert }
+
+/** Tệp mới, sửa hay xóa: biểu tượng đầu dòng như Sourcetree. */
 export function Kind({ code }: { code: string }) {
-  const [word, title] = t.kinds[code] ?? [code, code]
-  return <span title={title} className={cn('shrink-0 rounded-md px-1.5 py-0.25 text-[11px] font-semibold', COLORS[code] ?? 'bg-muted text-muted-foreground')}>{word}</span>
+  const name = t.kinds[code] ?? code, Icon = ICONS[code] ?? Pencil
+  return <span role="img" aria-label={name} title={name} className={cn('grid size-4 shrink-0 place-items-center rounded-sm', COLORS[code] ?? 'bg-muted text-muted-foreground')}><Icon className="size-3" aria-hidden /></span>
 }
 
-/** Tên file trước, thư mục mờ phía sau. */
-export function FilePath({ path, orig, className }: { path: string; orig?: string | null; className?: string }) {
-  const cut = path.lastIndexOf('/', path.length - 2) + 1
-  const folder = orig ? t.fromPath(orig) : path.slice(0, Math.max(0, cut - 1))
+/** Đường dẫn đầy đủ như Sourcetree; tệp đổi tên thì kèm tên cũ. */
+export function FilePath({ path, orig }: { path: string; orig?: string | null }) {
   return (
     <span className="min-w-0 flex-1 truncate" title={orig ? `${orig} → ${path}` : path}>
-      <span className={className}>{path.slice(cut)}</span>{folder && <span className="ml-2.25 text-[12px] text-faint">{folder}</span>}
+      <span>{path}</span>{orig && <span className="ml-2 text-faint">{t.fromPath(orig)}</span>}
     </span>
   )
 }

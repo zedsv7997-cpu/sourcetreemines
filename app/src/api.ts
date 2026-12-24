@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 
-export interface FileChange { path: string; orig: string | null; index: string; worktree: string; untracked: boolean; conflict: boolean }
+/** `nested`: là một kho khác nằm trong kho này. */
+export interface FileChange { path: string; orig: string | null; index: string; worktree: string; untracked: boolean; conflict: boolean; nested: boolean }
 export interface Status {
   branch: string | null; oid: string | null; upstream: string | null; ahead: number; behind: number
   files: FileChange[]; state: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null; mergeMsg: string | null
@@ -8,10 +9,11 @@ export interface Status {
   rebasing: string | null; step: [number, number] | null
 }
 export interface RefLabel { name: string; kind: 'head' | 'branch' | 'remote' | 'tag' }
-export interface Commit { id: string; parents: string[]; author: string; date: string; refs: RefLabel[]; subject: string; body: string }
+/** `date`: số giây từ 1970, ở stash cũng vậy. */
+export interface Commit { id: string; parents: string[]; author: string; email: string; date: number; refs: RefLabel[]; subject: string; body: string }
 export interface Branch { name: string; id: string; remote: boolean; current: boolean }
 export interface Tag { name: string; id: string }
-export interface Stash { index: number; id: string; date: string; message: string }
+export interface Stash { index: number; id: string; date: number; message: string }
 /** `id` là commit chứa thay đổi: file chưa theo dõi trong stash nằm ở commit khác. */
 export interface CommitFile { status: string; path: string; orig: string | null; id: string }
 /** `hunks`: mã từng đoạn, dùng để stage riêng; rỗng nếu không làm theo đoạn được. */
@@ -22,7 +24,8 @@ export interface Account { needed: boolean; username: string | null; github: boo
 export const GITLAB = 'gitlab.com'
 /** Tài khoản đã thêm vào app. `signedIn`: Windows còn giữ đăng nhập của nó. */
 export interface AddedAccount { name: string; signedIn: boolean }
-export interface Repos { repos: string[]; last: string | null }
+/** `closed`: những kho trong `repos` đã đóng tab. */
+export interface Repos { repos: string[]; closed: string[]; last: string | null }
 export type ResetMode = 'soft' | 'mixed' | 'hard'
 export type StashOp = 'apply' | 'pop' | 'drop'
 export type HunkOp = 'stage' | 'unstage' | 'discard'
@@ -30,19 +33,29 @@ export type Step = 'continue' | 'skip' | 'abort'
 /** Một dòng của danh sách rebase. Có `message` thì làm xong dòng này sẽ đặt lại nội dung commit. */
 export interface Todo { id: string; action: 'pick' | 'fixup' | 'drop'; message: string | null }
 
+/** Phần lịch sử cần xem: mọi nhánh hay chỉ nhánh đang đứng, có kèm nhánh trên remote không, xếp theo ngày hay theo nhánh. */
+export interface LogView { all: boolean; remotes: boolean; date: boolean }
+
 /** Số commit tải thêm mỗi lần. */
 export const PAGE = 500
 
 export const api = {
   repos: () => invoke<Repos>('repos'),
   openRepo: (path: string) => invoke<string>('open_repo', { path }),
+  createRepo: (path: string) => invoke<void>('create_repo', { path }),
+  closeRepo: (path: string) => invoke<void>('close_repo', { path }),
   removeRepo: (path: string) => invoke<Repos>('remove_repo', { path }),
   /** Những cài đặt cần hỏi khi một lệnh khác báo lỗi UNTRUSTED. */
   risks: (repo: string) => invoke<string[]>('risks', { repo }),
   trustRepo: (repo: string, shown: string[]) => invoke<void>('trust_repo', { repo, shown }),
 
   status: (repo: string) => invoke<Status>('status', { repo }),
-  log: (repo: string, count: number) => invoke<Commit[]>('log', { repo, count }),
+  log: (repo: string, count: number, view: LogView) => invoke<Commit[]>('log', { repo, count, view }),
+  /** Tìm trong cả lịch sử, lấy `count` kết quả mới nhất. */
+  search: (repo: string, view: LogView, text: string, count: number) => invoke<Commit[]>('search', { repo, view, text, count }),
+  /** Nhánh trên remote mà gửi đè sẽ đụng tới, và những commit sẽ bị thay ở đó. */
+  replaced: (repo: string) => invoke<[string, Commit[]]>('replaced', { repo }),
+  identity: (repo: string) => invoke<string>('identity', { repo }),
   branches: (repo: string) => invoke<Branch[]>('branches', { repo }),
   tags: (repo: string) => invoke<Tag[]>('tags', { repo }),
   onlyOn: (repo: string, name: string, remote: boolean) => invoke<number>('only_on', { repo, name, remote }),
@@ -76,6 +89,7 @@ export const api = {
   stashOp: (repo: string, s: Stash, op: StashOp) => invoke<void>('stash_op', { repo, index: s.index, id: s.id, op }),
   editConflict: (repo: string, path: string) => invoke<void>('edit_conflict', { repo, path }),
   openFolder: (repo: string) => invoke<void>('open_folder', { repo }),
+  openRemote: (repo: string) => invoke<void>('open_remote', { repo }),
   openTerminal: (repo: string) => invoke<void>('open_terminal', { repo }),
 
   fetch: (repo: string) => invoke<void>('fetch', { repo }),

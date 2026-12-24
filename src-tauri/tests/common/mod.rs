@@ -72,6 +72,29 @@ impl Repo {
         self.git(&["rev-parse", "HEAD"])
     }
 
+    /// Ghi thẳng một commit, để có những giá trị mà `git commit` không cho ghi. `author`: "Tên <email> giây +múi giờ".
+    pub fn raw_commit(&self, author: &str, more: &str, message: &str) -> String {
+        let (tree, parent) = (self.git(&["write-tree"]), self.git(&["rev-parse", "HEAD"]));
+        let text =
+            format!("tree {tree}\nparent {parent}\nauthor {author}\ncommitter X <x@y> 1200000000 +0000\n{more}\n{message}\n");
+        let write = git(&self.path).args(["hash-object", "-t", "commit", "-w", "--stdin", "--literally"]);
+        let id = write.stdin(text.into_bytes()).ok().unwrap().trim().to_string();
+        self.git(&["update-ref", "HEAD", &id]);
+        id
+    }
+
+    /// Repo có submodule "phu" đã được thêm commit mới, nên hiện là đã thay đổi.
+    pub fn with_submodule() -> Repo {
+        let (inner, r) = (Repo::new(), Repo::new());
+        inner.commit("a.txt", "1\n", "một");
+        r.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.path.to_str().unwrap(), "phu"]);
+        r.git(&["commit", "-q", "-m", "submodule"]);
+        let sub = Repo { _dir: TempDir::new().unwrap(), path: r.path.join("phu") };
+        sub.setup();
+        sub.commit("a.txt", "2\n", "hai");
+        r
+    }
+
     /// Khác biệt của một file như khi bấm vào nó trong phần Thay đổi. File không còn trong danh sách thì trống.
     pub fn diff(&self, path: &str, staged: bool) -> DiffText {
         let file = status(&self.path).unwrap().files.into_iter().find(|f| f.path == path);

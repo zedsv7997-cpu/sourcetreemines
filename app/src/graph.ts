@@ -109,6 +109,16 @@ export function layout(commits: { id: string; parents: string[] }[], colors: Map
   return rows
 }
 
+/** Số làn của sơ đồ, ít nhất một. */
+export function laneCount(rows: Row[]): number {
+  let most = 0
+  for (const { col, edges } of rows) {
+    most = Math.max(most, col)
+    for (const e of edges) most = Math.max(most, e.to)
+  }
+  return most + 1
+}
+
 /** Đường đi ra thì uốn ngay ở chấm, đường nhập vào thì uốn sát chấm; phần còn lại của hàng chạy thẳng. */
 export function edgePath(e: Edge, row: number, laneWidth: number, rowHeight: number): string {
   const x = (col: number) => laneWidth * (col + 1)

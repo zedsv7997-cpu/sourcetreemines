@@ -1,13 +1,12 @@
-import { Archive, ArrowRightLeft, ChevronRight, Ellipsis, FileDiff, History as HistoryIcon, Tag as TagIcon, UserRound } from 'lucide-react'
+import { ArrowRightLeft, ChevronRight, Cloud, Ellipsis, GitBranch, Monitor, Tag as TagIcon, UserRound } from 'lucide-react'
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
 import type { Account, Branch, Stash, Status, Tag } from './api'
-import { line, lineName } from './graph'
 import { t } from './text'
-import type { View } from './TitleBar'
-import { Dot, formatDate, stashName } from './ui'
+import { StashIcon, type View } from './TitleBar'
+import { formatDate, Ring, SearchBox, stashName } from './ui'
 
 interface Props {
   status: Status
@@ -19,7 +18,6 @@ interface Props {
   /** Bản cất đang xem. */
   stash: string | null
   account: Account
-  colors: Map<string, number>
   /** Nhảy tới commit trong lịch sử. */
   onGoto: (id: string) => void
   onCheckout: (b: Branch) => void
@@ -30,120 +28,98 @@ interface Props {
   onAccount: () => void
 }
 
-/** Nhóm đóng mở được, app nhớ trạng thái. */
-function Group({ id, title, count, children }: { id: string; title: string; count: number; children: ReactNode }) {
-  const key = `closed-${id}`
-  const [open, setOpen] = useState(() => !localStorage.getItem(key))
+const HEADING = 'flex items-center gap-2 text-[13px] text-muted-foreground uppercase [&_svg]:shrink-0'
+/** Tên nhánh, thẻ… thụt vào ngang chữ của tiêu đề nhóm. */
+const INDENT = 'pl-13.5'
+
+/** Nhóm đóng mở được, app nhớ trạng thái. Lần đầu chỉ mở Branches như Sourcetree; đang lọc thì mở hết. */
+function Group({ id, title, icon, filtering, children }: { id: string; title: string; icon: ReactNode; filtering: boolean; children: ReactNode }) {
+  const key = `group-${id}`
+  const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (id === 'branches' ? 'open' : '')) === 'open')
   const change = (open: boolean) => {
     setOpen(open)
-    if (open) localStorage.removeItem(key)
-    else localStorage.setItem(key, '1')
+    localStorage.setItem(key, open ? 'open' : 'closed')
   }
   return (
-    <Collapsible open={open} onOpenChange={change} className="mt-3 first:mt-2">
-      <div className="flex h-6.5 items-center">
-        <CollapsibleTrigger className="group flex h-full flex-1 items-center gap-1.5 rounded-md px-2 text-[11px] font-semibold tracking-wider text-faint uppercase transition-colors hover:text-foreground">
-          <ChevronRight className={cn('size-3 shrink-0 transition-transform', open && 'rotate-90')} aria-hidden />
-          <span className="truncate">{title}</span>
-          <span className="ml-auto rounded-full bg-muted/80 px-1.5 text-[10.5px] font-medium text-muted-foreground tabular-nums">{count}</span>
-        </CollapsibleTrigger>
-      </div>
-      <CollapsibleContent className="mt-0.5 space-y-0.5">{children}</CollapsibleContent>
+    <Collapsible open={open || filtering} onOpenChange={change}>
+      <CollapsibleTrigger className={cn(HEADING, 'h-8.75 w-full gap-1.75 pr-2 pl-2 hover:text-foreground [&_svg]:size-5 [&_svg]:stroke-[1.4]')}>
+        <ChevronRight className={cn('size-4! stroke-2! transition-transform', (open || filtering) && 'rotate-90')} aria-hidden />
+        {icon}<span className="truncate">{title}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent>{children}</CollapsibleContent>
     </Collapsible>
   )
 }
 
-function Item({ icon, label, title, bold, badge, selected, extra, onClick, onDouble, onMenu }: {
-  icon: ReactNode; label: string; title: string; bold?: boolean; badge?: string; selected?: boolean; extra?: ReactNode
+/** Vòng tròn trước nhánh đang đứng. */
+const Here = () => <span className="absolute left-8.5 grid h-full place-items-center"><Ring /></span>
+
+function Item({ label, title, here, selected, extra, onClick, onDouble, onMenu }: {
+  label: string; title: string; here?: boolean; selected?: boolean; extra?: ReactNode
   onClick: () => void; onDouble?: () => void; onMenu: (e: MouseEvent) => void
 }) {
   return (
-    <div className={cn('row group relative h-7.5 rounded-md p-0 text-muted-foreground aria-[current=true]:text-foreground',
-      bold && 'bg-selected font-semibold text-foreground before:absolute before:inset-y-1.5 before:left-0 before:w-0.75 before:rounded-full before:bg-primary')}
-      aria-current={selected} onContextMenu={onMenu}>
-      <button type="button" className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 text-left" title={title} onClick={onClick} onDoubleClick={onDouble}>
-        {icon}
-        <span className="truncate">{label}</span>
-        {badge && <span className="ml-auto shrink-0 rounded-full bg-primary-soft px-1.5 py-0.25 text-[10px] font-semibold text-primary group-hover:opacity-0">{badge}</span>}
-      </button>
-      <div className="pointer-events-none absolute right-0.5 flex items-center gap-0.5 rounded-md bg-sidebar/95 pl-1 opacity-0 backdrop-blur-xs transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+    <div className={cn('row group relative p-0', 'h-6.25', here && 'font-semibold')} aria-current={here ? 'location' : selected} onContextMenu={onMenu}>
+      {here && <Here />}
+      <button type="button" className={cn('flex h-full min-w-0 flex-1 items-center pr-2 text-left', INDENT)} title={title} onClick={onClick} onDoubleClick={onDouble}><span className="truncate">{label}</span></button>
+      <div className="pointer-events-none absolute right-0 flex h-full items-center bg-sidebar opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
         {extra}
-        <Button variant="ghost" size="icon-sm" className="rounded-md hover:bg-muted disabled:opacity-0"
-          aria-label={t.actionsFor(label)} title={t.actionsFor(label)} onClick={onMenu}><Ellipsis /></Button>
+        <Button variant="ghost" size="icon-sm" className="disabled:opacity-0" aria-label={t.actionsFor(label)} title={t.actionsFor(label)} onClick={onMenu}><Ellipsis /></Button>
       </div>
     </div>
   )
 }
 
 export function Sidebar(p: Props) {
+  const { status } = p
+  const [query, setQuery] = useState('')
+  const text = query.trim().toLowerCase(), filtering = !!text
+  const has = (name: string) => name.toLowerCase().includes(text)
   const branch = (b: Branch) => (
-    <Item key={b.name} label={b.name} bold={b.current} badge={b.current ? t.currentBranchTag : undefined}
-      title={`${b.name}\n${t.branchHelp}`} icon={<Dot color={line(p.colors.get(lineName(b.name, b.remote)) ?? 0)} />}
+    <Item key={b.name} label={b.name} here={b.current} title={b.name}
       extra={!b.current && (
-        <Button variant="ghost" size="icon-sm" className="rounded-md hover:bg-muted disabled:opacity-0"
-          aria-label={t.switchTo(b.name)} title={t.switchTo(b.name)} onClick={() => p.onCheckout(b)}>
-          <ArrowRightLeft className="size-3.5" />
+        <Button variant="ghost" size="icon-sm" className="disabled:opacity-0" aria-label={t.switchTo(b.name)} title={t.switchTo(b.name)} onClick={() => p.onCheckout(b)}>
+          <ArrowRightLeft />
         </Button>
       )}
       onClick={() => p.onGoto(b.id)} onDouble={() => p.onCheckout(b)} onMenu={e => p.onBranchMenu(e, b)} />
   )
-  const local = p.branches.filter(b => !b.remote), remote = p.branches.filter(b => b.remote)
-  const small = 'size-3.5 shrink-0 text-faint'
-  const navTab = (v: View, label: string, icon: ReactNode, count = 0) => (
+  const local = p.branches.filter(b => !b.remote && has(b.name)), remote = p.branches.filter(b => b.remote && has(b.name))
+  const navTab = (v: View, label: string) => (
     <button type="button" role="tab" aria-selected={p.view === v} onClick={() => p.onView(v)}
-      className={cn(
-        'relative flex h-8.5 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium transition-colors [&_svg]:size-4',
-        p.view === v
-          ? 'bg-selected font-semibold text-foreground before:absolute before:inset-y-1.75 before:left-0 before:w-0.75 before:rounded-full before:bg-primary'
-          : 'text-muted-foreground hover:bg-hover hover:text-foreground',
-      )}>
-      {icon}
-      <span className="flex-1 truncate">{label}</span>
-      {count > 0 && (
-        <span className={cn('rounded-full px-1.75 py-0.25 text-[11px] leading-4 font-semibold tabular-nums', p.view === v ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')}>
-          {count}
-        </span>
-      )}
-    </button>
+      className={cn('mx-2.5 h-6.25 truncate pl-11 text-left', p.view === v ? 'bg-selected' : 'hover:bg-hover')}>{label}</button>
   )
   return (
     <nav className="flex h-full flex-col bg-sidebar">
-      {/* Khu vực Làm việc (Workspace) chuẩn Sourcetree: Thay đổi & Lịch sử ngay đầu cột trái */}
-      <div className="shrink-0 border-b px-2 py-2.5">
-        <p className="mb-1.5 px-2 text-[10.5px] font-semibold tracking-wider text-faint uppercase">{t.workspace}</p>
-        <div role="tablist" aria-orientation="vertical" className="space-y-0.5">
-          {navTab('changes', t.changes, <FileDiff className={p.view === 'changes' ? 'text-primary' : ''} aria-hidden />, p.status.files.length)}
-          {navTab('history', t.history, <HistoryIcon className={p.view === 'history' ? 'text-primary' : ''} aria-hidden />)}
+      <div className="mx-2.5 shrink-0 border-b pt-1 pb-2">
+        <p className={cn(HEADING, 'h-8.75 pl-5.25')}><Monitor className="size-5 stroke-[1.4]" aria-hidden />{t.workspace}</p>
+        <div role="tablist" aria-orientation="vertical" className="-mx-2.5 flex flex-col">
+          {navTab('changes', t.changes)}
+          {navTab('history', t.history)}
+          {navTab('search', t.search)}
         </div>
       </div>
+      <SearchBox className="mx-2.5 mt-2 shrink-0" value={query} onChange={setQuery} />
 
-      {/* Cây Nhánh, Trên GitHub, Thẻ, Cất tạm */}
-      <div className="min-h-0 flex-1 overflow-y-auto mask-b-from-[calc(100%-0.75rem)] px-2 pb-4">
-        <Group id="branches" title={t.branches} count={local.length}>{local.map(branch)}</Group>
-        {remote.length > 0 && <Group id="remote" title={t.remote} count={remote.length}>{remote.map(branch)}</Group>}
-        {p.tags.length > 0 && (
-          <Group id="tags" title={t.tags} count={p.tags.length}>
-            {p.tags.map(tag => <Item key={tag.name} label={tag.name} title={`${tag.name}\n${t.tagHelp}`} icon={<TagIcon className={small} />}
-              onClick={() => p.onGoto(tag.id)} onMenu={e => p.onTagMenu(e, tag)} />)}
-          </Group>
-        )}
-        {p.stashes.length > 0 && (
-          <Group id="stashes" title={t.stashes} count={p.stashes.length}>
-            {p.stashes.map(s => <Item key={s.id} label={stashName(s.message)} title={`${stashName(s.message)}\n${t.stashedAt(formatDate(s.date))}`} icon={<Archive className={small} />}
-              selected={s.id === p.stash} onClick={() => p.onStash(s)} onMenu={e => p.onStashMenu(e, s)} />)}
-          </Group>
-        )}
+      <div className="min-h-0 flex-1 overflow-y-auto pt-1 pb-4">
+        <Group id="branches" title={t.branches} filtering={filtering} icon={<GitBranch aria-hidden />}>
+          {!status.branch && <p className={cn('relative flex h-6 items-center font-semibold', INDENT)}><Here /><span className="truncate">{status.rebasing ?? t.detached}</span></p>}
+          {local.map(branch)}
+        </Group>
+        <Group id="tags" title={t.tags} filtering={filtering} icon={<TagIcon aria-hidden />}>
+          {p.tags.filter(tag => has(tag.name)).map(tag => <Item key={tag.name} label={tag.name} title={tag.name} onClick={() => p.onGoto(tag.id)} onMenu={e => p.onTagMenu(e, tag)} />)}
+        </Group>
+        <Group id="remote" title={t.remote} filtering={filtering} icon={<Cloud aria-hidden />}>{remote.map(branch)}</Group>
+        <Group id="stashes" title={t.stashes} filtering={filtering} icon={<StashIcon />}>
+          {p.stashes.filter(s => has(stashName(s.message))).map(s => <Item key={s.id} label={stashName(s.message)} title={`${stashName(s.message)}\n${t.stashedAt(formatDate(s.date))}`}
+            selected={s.id === p.stash} onClick={() => p.onStash(s)} onMenu={e => p.onStashMenu(e, s)} />)}
+        </Group>
       </div>
 
       {p.account.needed && (
-        <div className="shrink-0 border-t px-2 py-2">
-          <Button variant="ghost" className={cn('h-8.5 w-full justify-start gap-2 rounded-lg px-2 font-medium', !p.account.username && 'bg-warn-soft text-warn')} title={t.accountTitle(p.account.gitlab)} onClick={p.onAccount}>
-            <span className={cn('grid size-5.5 shrink-0 place-items-center rounded-full', p.account.username ? 'bg-primary-soft text-primary' : 'bg-warn/20 text-warn')} aria-hidden>
-              <UserRound className="size-3" />
-            </span>
-            <span className="truncate">{p.account.username ?? t.chooseAccount}</span>
-          </Button>
-        </div>
+        <button type="button" className={cn('flex h-8 shrink-0 items-center gap-2 border-t px-2.5 text-left hover:bg-hover', !p.account.username && 'bg-warn-soft text-warn')} onClick={p.onAccount}>
+          <UserRound className="size-4 shrink-0 stroke-[1.5]" aria-hidden /><span className="truncate">{p.account.username ?? t.chooseAccount}</span>
+        </button>
       )}
     </nav>
   )
