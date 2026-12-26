@@ -78,6 +78,13 @@ const readTheme = (): Theme => {
   return v === 'light' || v === 'dark' ? v : 'system'
 }
 
+/** Nội dung commit gõ dở lúc bấm Update, bản mới mở lên thì nhận lại một lần. */
+const takeDrafts = (): Record<string, Draft | undefined> => {
+  const kept = localStorage.getItem('drafts')
+  localStorage.removeItem('drafts')
+  return kept ? JSON.parse(kept) : {}
+}
+
 const Center = ({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) => (
   <main className="grid h-full place-content-center place-items-center gap-2.5 bg-background p-6 text-center">
     {icon && <span className="grid size-12 place-items-center text-primary" aria-hidden>{icon}</span>}
@@ -115,7 +122,7 @@ export function App() {
   const [stashId, setStashId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<Ask | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
-  const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({})
+  const [drafts, setDrafts] = useState(takeDrafts)
   const [theme, setTheme] = useState<Theme>(readTheme)
   const [newer, setNewer] = useState<string | null>(null)
 
@@ -373,12 +380,11 @@ export function App() {
     }
   })
 
-  const update = (version: string) => {
-    const go = () => { work(true, t.jobs.update(version), api.updateApp, { quiet: true, stoppable: false }) }
-    // Amend mà chưa sửa gì thì nội dung vẫn là của commit cũ.
-    if (!Object.values(drafts).some(d => d?.text.trim() && d.text !== d.message)) return go()
-    setDialog({ kind: 'confirm', confirm: { title: t.updateTitle(version), note: t.updateHelp, action: t.update(version), run: go } })
-  }
+  const update = (version: string) => work(true, t.jobs.update(version), async () => {
+    localStorage.setItem('drafts', JSON.stringify(drafts))
+    // Cài được thì app tắt ngay trong lúc chờ, không chạy tới dòng xóa.
+    try { await api.updateApp() } finally { localStorage.removeItem('drafts') }
+  }, { quiet: true, stoppable: false })
 
   const tabs = repos.filter(r => !closed.includes(r))
   /** Đi qua `openRepo` để lần sau mở app vẫn ở tab này. */

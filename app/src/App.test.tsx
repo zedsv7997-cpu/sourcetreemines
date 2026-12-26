@@ -1630,20 +1630,32 @@ test('đang chạy lệnh Git thì chưa cập nhật được', async () => {
   await waitFor(async () => expect((await button('Update to 0.4.0')).matches(':disabled')).toBe(true))
 })
 
-test('nội dung commit đang gõ dở sẽ mất khi cập nhật nên hỏi trước, nội dung cũ của amend thì không', async () => {
+test('nội dung commit đang gõ dở còn nguyên sau khi cập nhật, và chỉ trả lại một lần', async () => {
   handlers.new_version = () => '0.4.0'
-  handlers.last_commit = () => ({ message: 'cũ', pushed: false })
+  handlers.update_app = () => new Promise(() => {})
+  const message = async () => (await screen.findByLabelText<HTMLTextAreaElement>('Commit message')).value
   render(<App />)
   fireEvent.change(await screen.findByLabelText('Commit message'), { target: { value: 'sửa x' } })
   fireEvent.click(await button('Update to 0.4.0'))
-  const box = within(await screen.findByRole('alertdialog', { name: 'Update to 0.4.0?' }))
-  expect(called('update_app')).toEqual([])
-  fireEvent.click(box.getByRole('button', { name: 'Update to 0.4.0' }))
   await waitFor(() => expect(called('update_app').length).toBe(1))
+  // App tắt ở đây, rồi bản mới mở lên.
+  cleanup()
+  render(<App />)
+  expect(await message()).toBe('sửa x')
+  cleanup()
+  render(<App />)
+  expect(await message()).toBe('')
+})
 
-  fireEvent.change(await screen.findByLabelText('Commit message'), { target: { value: '' } })
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Amend latest commit' }))
-  await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>('Commit message').value).toBe('cũ'))
+test('không cập nhật được thì nội dung đang gõ vẫn ở đó, lần mở sau không hiện lại', async () => {
+  handlers.new_version = () => '0.4.0'
+  handlers.update_app = () => { throw 'UPDATE_FAILED\tmất mạng' }
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Commit message'), { target: { value: 'sửa x' } })
   fireEvent.click(await button('Update to 0.4.0'))
-  await waitFor(() => expect(called('update_app').length).toBe(2))
+  await screen.findByText('Could not update to 0.4.0')
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Commit message').value).toBe('sửa x')
+  cleanup()
+  render(<App />)
+  expect((await screen.findByLabelText<HTMLTextAreaElement>('Commit message')).value).toBe('')
 })

@@ -207,7 +207,7 @@ src-tauri/src/  Rust
 - **Đang làm dở:** hiện thanh báo nói rõ bước tiếp theo. Merge: xử lý hết xung đột thì commit để kết thúc. Rebase, cherry-pick, revert: bấm Tiếp tục, app dùng lại nội dung commit cũ. Stash pop bị xung đột thì chỉ hiện file xung đột, stash vẫn còn.
 - **Lỗi:** lỗi hay gặp thì giải thích bằng tiếng đang dùng, nguyên văn của Git nằm ngay bên dưới; lỗi khác hiện thẳng nguyên văn. Riêng lỗi do sai tài khoản thì nói rõ là không có quyền và có nút đổi tài khoản. Dừng vì xung đột thì thanh báo thay cho câu của Git.
 - **Thao tác mạng:** có nút Hủy. Clone bị hủy hoặc hỏng thì dọn thư mục do chính nó tạo ra.
-- **Có bản mới:** hỏi một lần lúc mở app, mất mạng thì im lặng. Bấm Update thì khóa cửa sổ, tải (chưa tới 2 MB, quá 60 giây thì thôi, nên không có nút Hủy), cài đè rồi mở lại. Đang gõ dở nội dung commit thì hỏi trước vì sẽ mất. Đang chạy lệnh Git thì không cài.
+- **Có bản mới:** hỏi một lần lúc mở app, mất mạng thì im lặng. Bấm Update thì khóa cửa sổ, tải (chưa tới 2 MB, quá 60 giây thì thôi, nên không có nút Hủy), cài đè rồi mở lại. **[Bạn chốt]** Mọi thứ giữ nguyên: danh sách repo, tab, tài khoản, cài đặt, cả nội dung commit đang gõ dở. Đang chạy lệnh Git thì không cài.
 - **Không tìm thấy Git:** hiện màn hình báo cần cài Git.
 - **Repo chưa có commit nào:** mở được và commit lần đầu được.
 

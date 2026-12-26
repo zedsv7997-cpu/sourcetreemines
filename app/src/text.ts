@@ -169,8 +169,6 @@ export const t = {
   renameOnly: 'Only renamed, the content is the same.', same: 'No difference in content.',
 
   // hộp thoại
-  updateTitle: (version: string) => `Update to ${version}?`,
-  updateHelp: 'The app closes and opens again, so the commit message you have typed but not committed will be lost.',
   deleteTitle: (name: string) => `Remove ${name}?`,
   deleteHelp: (files: number) => `Remove from the list keeps the files on this computer. Delete Repository on Disk moves the whole folder to the Recycle Bin${files ? `, including ${count(files, 'file')} with changes you have not committed` : ''}.`,
   whichAccount: 'Which GitHub account does this repo use?',
@@ -444,7 +442,7 @@ export const t = {
       [names.openFolder, 'Opens the repo folder in File Explorer.'],
       [names.openRemote, 'Opens the web page of the repo.'],
       [names.settings, 'Light or dark.'],
-      [names.update('…'), 'At the top right, only when there is a newer version. Downloads it, installs it over this one and opens the app again.'],
+      [names.update('…'), 'At the top right, only when there is a newer version. Downloads it, installs it over this one and opens the app again. Your repos, accounts, settings and the message you are typing stay as they are.'],
     ]],
     ['Push, Pull and Fetch', [
       [names.remoteBranch, 'What the branch is called on the remote. If a branch with that name is already there, your commits go into it.'],

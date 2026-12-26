@@ -22,7 +22,7 @@ Buttons and menus have the same names as in Sourcetree. Guide, in the Help menu,
 - **Conflicts and unfinished work:** a bar shows the next step, and you can abort at any time. Fix a conflicted file by hand, or take one whole side ('Mine' or 'Theirs').
 - **Git errors:** common ones come with an explanation next to Git's own message.
 - **Keyboard shortcuts** match Sourcetree and are shown in the menus. The app refreshes by itself when something in the repo changes.
-- **Updates:** when there is a newer version, an Update button appears at the top right. Click it and the app downloads the new version, installs it over the old one and opens again.
+- **Updates:** when there is a newer version, an Update button appears at the top right. Click it and the app downloads the new version, installs it over the old one and opens again. Your repos, accounts, settings and the message you are typing stay as they are.
 
 Right-click a repo to open its folder, a terminal or its web page, to take it off the list, or to move its whole folder to the Recycle Bin.
 
