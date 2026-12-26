@@ -1,12 +1,12 @@
 # TreeMine
 
-Ứng dụng Git có giao diện cho Windows, mặc định tiếng Việt. Mỗi kho gắn với một tài khoản GitHub: chọn một lần, những lần sau không bị hỏi lại, máy có nhiều tài khoản cũng không lẫn.
+Ứng dụng Git có giao diện cho Windows. Nút và menu là tiếng Anh như Sourcetree, câu giải thích và thông báo là tiếng Việt. Mỗi kho gắn với một tài khoản GitHub: chọn một lần, những lần sau không bị hỏi lại, máy có nhiều tài khoản cũng không lẫn.
 
 ![Phần History: sơ đồ nhánh, nội dung và khác biệt của một bản ghi](docs/anh/lich-su.png)
 
 ## Làm được gì
 
-Tên nút là tiếng Anh như Sourcetree, câu chữ là tiếng Việt. Mục Hướng dẫn trong menu Help giải thích từng nút. Dưới đây, trong ngoặc là tên trên nút hoặc tên gốc của Git.
+Mục Hướng dẫn trong menu Help giải thích từng nút. Dưới đây, trong ngoặc là tên trên nút hoặc tên gốc của Git.
 
 - **Thêm kho (New tab):** sao chép kho về máy (clone), thêm kho đang có trên máy (add), tạo kho mới (create). Mỗi việc một trang như Sourcetree, tài khoản nằm ở tab Remote. Mỗi kho mở thành một tab.
 - **Thay đổi (File Status):** chọn (stage) hoặc bỏ thay đổi theo một hay nhiều tệp, theo đoạn, theo từng dòng; ghi (commit) và sửa bản ghi cuối (amend); bỏ qua (ignore) hoặc thôi theo dõi tệp.
@@ -27,7 +27,7 @@ Chuột phải vào một kho để mở thư mục, cửa sổ lệnh, trang we
 
 ![New tab: danh sách kho trên máy và menu chuột phải của một kho](docs/anh/new-tab.png)
 
-Việc có thể làm mất dữ liệu đều hỏi lại trước. Giao diện sáng hoặc tối theo Windows. Đổi giao diện hoặc sang tiếng Anh trong nút Settings.
+Việc có thể làm mất dữ liệu đều hỏi lại trước. Giao diện sáng hoặc tối theo Windows. Đổi giao diện, hoặc đổi cả câu chữ sang tiếng Anh, trong nút Settings.
 
 ![Phần File Status: chọn riêng một dòng trong một đoạn](docs/anh/chon-tung-dong.png)
 
