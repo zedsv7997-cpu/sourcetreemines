@@ -17,7 +17,7 @@ const FLOW: Record<FlowKind, string> = { feature: 'Feature', release: 'Release',
 /** Tên của mọi chỗ bấm được, đặt như Sourcetree. Bảng Hướng dẫn giải thích từng nút. */
 export const names = {
   // cửa sổ và thanh trên cùng
-  minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', closeWindow: 'Close',
+  minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', closeWindow: 'Close', update: (version: string) => `Update to ${version}`,
   commitNav: 'Commit', pull: 'Pull', push: 'Push', forcePush: 'Force push…', fetch: 'Fetch',
   newBranch: 'Branch', mergeBtn: 'Merge', stash: 'Stash', newTag: 'Tag', openFolder: 'Explorer', openTerminal: 'Terminal', openRemote: 'Remote',
   menuFile: 'File', menuEdit: 'Edit', menuView: 'View', menuRepo: 'Repository', menuActions: 'Actions', menuTools: 'Tools', menuHelp: 'Help',
@@ -169,6 +169,8 @@ export const t = {
   renameOnly: 'Only renamed, the content is the same.', same: 'No difference in content.',
 
   // hộp thoại
+  updateTitle: (version: string) => `Update to ${version}?`,
+  updateHelp: 'The app closes and opens again, so the commit message you have typed but not committed will be lost.',
   deleteTitle: (name: string) => `Remove ${name}?`,
   deleteHelp: (files: number) => `Remove from the list keeps the files on this computer. Delete Repository on Disk moves the whole folder to the Recycle Bin${files ? `, including ${count(files, 'file')} with changes you have not committed` : ''}.`,
   whichAccount: 'Which GitHub account does this repo use?',
@@ -271,6 +273,7 @@ export const t = {
   fetched: (behind: number) => behind ? `Fetched, ${count(behind, 'new commit')} to pull` : 'Fetched, nothing new to pull',
   jobs: {
     clone: job('clone', 'Cloning', 'Cloned', ' the repo'),
+    update: (version: string) => job('update', 'Updating', 'Updated', ` to ${version}`),
     deleteRepo: (name: string) => job('delete', 'Deleting', 'Deleted', ` ${name}`),
     fetch: job('fetch', 'Fetching', 'Fetched'),
     pull: job('pull', 'Pulling', 'Pulled'),
@@ -326,6 +329,7 @@ export const t = {
   /** Mã lỗi do phần Rust trả về, có thể kèm một tham số. */
   errors: {
     BUSY: () => 'Another operation is still running.',
+    UPDATE_FAILED: (why: string) => `Nothing was installed, and this version still works. Check your internet connection or try again later. ${why}`,
     POINTS_AWAY: (path: string) => `${path} is another repo that points to another computer. Opening this repo would send your Windows sign-in there, so it was not added. Delete ${path}/.git, then add it again.`,
     FAR_PATH: (what: string) => `Stopped, because these commits contain ${what}. Going on could make Windows send your sign-in to another computer.`,
     UNTRUSTED: () => 'The settings of this repo have just changed. Review them, then try again.',
@@ -440,6 +444,7 @@ export const t = {
       [names.openFolder, 'Opens the repo folder in File Explorer.'],
       [names.openRemote, 'Opens the web page of the repo.'],
       [names.settings, 'Light or dark.'],
+      [names.update('…'), 'At the top right, only when there is a newer version. Downloads it, installs it over this one and opens the app again.'],
     ]],
     ['Push, Pull and Fetch', [
       [names.remoteBranch, 'What the branch is called on the remote. If a branch with that name is already there, your commits go into it.'],

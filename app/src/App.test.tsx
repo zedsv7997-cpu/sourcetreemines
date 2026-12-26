@@ -1591,3 +1591,59 @@ test('một phần không vẽ được thì báo tại chỗ, tab và menu vẫ
   await screen.findAllByText('của-b.txt')
   quiet.mockRestore()
 })
+
+test('có bản mới thì hiện nút Update, bấm là tải và cài, không cài được thì nói rõ và bấm lại được', async () => {
+  handlers.new_version = () => '0.4.0'
+  let fail = (_: string) => {}
+  handlers.update_app = () => new Promise((_, no) => { fail = no })
+  render(<App />)
+  fireEvent.click(await button('Update to 0.4.0'))
+  await screen.findByText('Updating to 0.4.0…')
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  expect((await button('Update to 0.4.0')).matches(':disabled')).toBe(true)
+  fail('UPDATE_FAILED\tmất mạng')
+  await screen.findByText('Could not update to 0.4.0')
+  screen.getByText(/^Nothing was installed.*mất mạng$/)
+  await waitFor(async () => expect((await button('Update to 0.4.0')).matches(':disabled')).toBe(false))
+  expect(called('update_app').length).toBe(1)
+})
+
+test('không có bản mới, hoặc mất mạng nên không biết, thì app mở như thường', async () => {
+  for (const answer of [() => null, () => { throw 'UPDATE_FAILED\tmất mạng' }]) {
+    calls.length = 0
+    handlers.new_version = answer
+    render(<App />)
+    await button('Push')
+    expect(called('new_version').length).toBe(1)
+    expect(screen.queryByRole('button', { name: /^Update/ })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    cleanup()
+  }
+})
+
+test('đang chạy lệnh Git thì chưa cập nhật được', async () => {
+  handlers.new_version = () => '0.4.0'
+  handlers.push_to = () => new Promise(() => {})
+  render(<App />)
+  expect((await button('Update to 0.4.0')).matches(':disabled')).toBe(false)
+  await through('Push')
+  await waitFor(async () => expect((await button('Update to 0.4.0')).matches(':disabled')).toBe(true))
+})
+
+test('nội dung commit đang gõ dở sẽ mất khi cập nhật nên hỏi trước, nội dung cũ của amend thì không', async () => {
+  handlers.new_version = () => '0.4.0'
+  handlers.last_commit = () => ({ message: 'cũ', pushed: false })
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Commit message'), { target: { value: 'sửa x' } })
+  fireEvent.click(await button('Update to 0.4.0'))
+  const box = within(await screen.findByRole('alertdialog', { name: 'Update to 0.4.0?' }))
+  expect(called('update_app')).toEqual([])
+  fireEvent.click(box.getByRole('button', { name: 'Update to 0.4.0' }))
+  await waitFor(() => expect(called('update_app').length).toBe(1))
+
+  fireEvent.change(await screen.findByLabelText('Commit message'), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Amend latest commit' }))
+  await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>('Commit message').value).toBe('cũ'))
+  fireEvent.click(await button('Update to 0.4.0'))
+  await waitFor(() => expect(called('update_app').length).toBe(2))
+})

@@ -22,6 +22,7 @@ Buttons and menus have the same names as in Sourcetree. Guide, in the Help menu,
 - **Conflicts and unfinished work:** a bar shows the next step, and you can abort at any time. Fix a conflicted file by hand, or take one whole side ('Mine' or 'Theirs').
 - **Git errors:** common ones come with an explanation next to Git's own message.
 - **Keyboard shortcuts** match Sourcetree and are shown in the menus. The app refreshes by itself when something in the repo changes.
+- **Updates:** when there is a newer version, an Update button appears at the top right. Click it and the app downloads the new version, installs it over the old one and opens again.
 
 Right-click a repo to open its folder, a terminal or its web page, to take it off the list, or to move its whole folder to the Recycle Bin.
 
@@ -31,7 +32,7 @@ Anything that could lose data asks first. The app is light or dark to match Wind
 
 ![File Status: one line selected inside a hunk](docs/anh/chon-tung-dong.png)
 
-Not available yet: listing your repos on GitHub, subtrees, pull requests, scheduled fetching, automatic updates, macOS and Linux.
+Not available yet: listing your repos on GitHub, subtrees, pull requests, scheduled fetching, macOS and Linux.
 
 ## Accounts
 
@@ -51,10 +52,11 @@ The app stores no passwords or tokens. Git Credential Manager, which comes with 
 - Limits: if a hook calls another file in the repo (Husky, for example), the app cannot tell when that file changes. A hook that is stored in the repo and replaced during a pull may still run that one time. A ZIP repo whose pack files were forged on purpose can still hide the file names described below. So only trust repos from people you trust.
 - Commits by others can contain files with names like `\\server\folder`, or a `.lfsconfig` that points to such a computer. When Git writes them to disk, Windows sends your sign-in to that computer. The app checks before it clones, pulls, checks out, merges, applies a patch or restores a stash, and stops with an explanation if it finds one. Git in a terminal does not stop this.
 - The app refuses to clone or add a repo address that contains a password or token, because Git would save it on disk as plain text.
+- Each time it opens, the app reads the number of the newest version from GitHub. It sends nothing about you or your repos. It installs nothing until you click Update, and only a version signed with the developer's key.
 
 ## Install
 
-Download the installer from [Releases](https://github.com/zedsv7997-cpu/sourcetreemine/releases/latest). You need [Git for Windows](https://git-scm.com) for the app to work. The installer is not signed, so Windows may show a warning: click More info, then Run anyway.
+Download the installer from [treemine-releases](https://github.com/zedsv7997-cpu/treemine-releases). You need [Git for Windows](https://git-scm.com) for the app to work. The installer is not signed, so Windows may show a warning: click More info, then Run anyway.
 
 To build it yourself, you also need:
 
@@ -80,7 +82,10 @@ The installer ends up in `src-tauri/target/release/bundle/nsis/`.
 | Start a development build | `cargo tauri dev` | root folder |
 | Test the interface | `npm test` | `app/` |
 | Test the Git side, against real Git | `cargo test` | `src-tauri/` |
+| Publish a new version | `node release.mjs` | root folder |
 
 `cargo test` needs the interface to be built first, with `npm run build` in `app/`.
+
+Before publishing, raise the version in `tauri.conf.json`, `Cargo.toml` and `package.json`, and commit. The script builds and signs the installer, then pushes it to [treemine-releases](https://github.com/zedsv7997-cpu/treemine-releases), where installed copies look for it. It needs the signing key in `~/.tauri/treemine.key`. Keep a backup of that file: without it, installed copies can never update themselves again.
 
 The interface is written in React and TypeScript, and the part that calls Git in Rust on Tauri 2. The scope, the behavior and the reasons behind each choice are in the [design document](docs/superpowers/specs/2026-12-23-git-gui-design.md) (in Vietnamese).

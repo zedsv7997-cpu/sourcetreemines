@@ -117,6 +117,7 @@ export function App() {
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({})
   const [theme, setTheme] = useState<Theme>(readTheme)
+  const [newer, setNewer] = useState<string | null>(null)
 
   useEffect(() => {
     const root = document.documentElement
@@ -222,6 +223,9 @@ export function App() {
       if (first) return show(first)
     }).catch(fail)
   }, [show, fail])
+
+  // Mất mạng thì thôi, lần mở app sau hỏi lại.
+  useEffect(() => { api.newVersion().then(setNewer, () => {}) }, [])
 
   useEffect(() => {
     const again = () => { if (!busyRef.current) refresh() }
@@ -368,6 +372,13 @@ export function App() {
       fail(e)
     }
   })
+
+  const update = (version: string) => {
+    const go = () => { work(true, t.jobs.update(version), api.updateApp, { quiet: true, stoppable: false }) }
+    // Amend mà chưa sửa gì thì nội dung vẫn là của commit cũ.
+    if (!Object.values(drafts).some(d => d?.text.trim() && d.text !== d.message)) return go()
+    setDialog({ kind: 'confirm', confirm: { title: t.updateTitle(version), note: t.updateHelp, action: t.update(version), run: go } })
+  }
 
   const tabs = repos.filter(r => !closed.includes(r))
   /** Đi qua `openRepo` để lần sau mở app vẫn ở tab này. */
@@ -558,7 +569,7 @@ export function App() {
 
   return (
     <TextMenu className="flex h-full flex-col bg-sidebar">
-      <TitleBar repos={tabs} repo={repo} blank={blank} menus={menus} addMenu={addMenu} mergeMenu={mergeMenu} settingsMenu={settingsMenu} busy={busy} status={status ?? null}
+      <TitleBar repos={tabs} repo={repo} blank={blank} menus={menus} addMenu={addMenu} mergeMenu={mergeMenu} settingsMenu={settingsMenu} newer={newer} onUpdate={() => update(newer!)} busy={busy} status={status ?? null}
         onSelectRepo={r => openRepo(r, true)} onCloseTab={closeTab} onTabMenu={(e, r) => openMenu(e, [closeItem(r), '-', ...repoMenu(r)])} onNewTab={newTab} onCloseNewTab={closeNewTab}
         page={startPage} onPage={setStartPage} onCommit={toCommit}
         onPull={pull} onPush={push} onFetch={fetch} onStash={pushStash} onDiscard={discard} onNewBranch={newBranch} onNewTag={newTag} onFlow={() => setDialog({ kind: loaded?.flow ? 'flowNext' : 'flowInit' })}

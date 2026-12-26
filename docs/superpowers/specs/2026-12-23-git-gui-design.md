@@ -37,10 +37,11 @@ App này là công cụ Git có giao diện, chạy trên Windows, cho một ng�
 | Đang làm dở | Merge: xử lý xung đột, **lấy nguyên một bên**, commit hoặc hủy. **Rebase, cherry-pick, revert: tiếp tục, bỏ qua commit, hủy** |
 | Khung | **Kéo giãn được, app nhớ kích thước; phím tắt; tự làm mới khi file đổi** |
 | Ngôn ngữ | **Chỉ tiếng Anh** |
+| Cập nhật app | **Mở app là hỏi bản mới, có thì hiện nút Update** |
 
 Chữ đậm là phần thêm từ đợt 2. Push tag và xóa tag trên máy là tôi thêm **[Đề xuất]**: tạo tag mà không push hay sửa sai được thì chưa dùng được.
 
-**Chưa làm:** subtree, Mercurial, pull request, tự fetch định kỳ, tự cập nhật app, macOS/Linux.
+**Chưa làm:** subtree, Mercurial, pull request, tự fetch định kỳ, macOS/Linux.
 
 ## 4. Các cách đã cân nhắc
 
@@ -173,6 +174,7 @@ src-tauri/src/  Rust
 - URL có mật khẩu hoặc token bị từ chối khi clone và khi thêm remote, vì Git lưu nguyên vào `.git/config`. Remote có sẵn mà địa chỉ kèm mật khẩu thì hiện ra không có phần đó.
 - Mở file bằng VS Code hoặc Notepad, không bằng chương trình mặc định vì `.js`, `.bat` sẽ chạy. File hay `.gitignore` là đường nối, hoặc nằm trong thư mục nối, thì không mở và không ghi.
 - Giao diện chỉ có đúng các quyền cửa sổ nó dùng (`capabilities/main.json`), không dùng bộ `core:default`.
+- **Cập nhật app [Bạn chốt: repo công khai chỉ chứa bộ cài, bấm mới cài]:** repo code riêng tư nên app không tải được từ đó. Bộ cài và `latest.json` nằm ở `treemine-releases`, đưa lên bằng `release.mjs`. Bộ cài phải khớp chữ ký của khóa ở `~/.tauri/treemine.key`, và số phiên bản nằm trong chữ ký (`requireSignedVersion`), nên người chiếm được repo công khai cũng không đưa được bộ cài lạ hay bản cũ còn lỗi. Giao diện chỉ gọi hai lệnh của app, không có quyền nào của plugin.
 - Lỗi do phần Rust tự báo là một mã (`DETACHED`, `CHANGED`…), giao diện dịch ra chữ.
 - Mỗi repo chỉ chạy một thao tác ghi tại một thời điểm; trong lúc chạy các nút bị khóa.
 - Làm mới khi file trong repo đổi, khi cửa sổ được chọn lại, sau mỗi thao tác và khi bấm F5. Theo dõi bằng `ReadDirectoryChangesW`, gom các thay đổi cách nhau dưới 0,3 giây, đổi liên tục thì 2 giây một lần. Trong `.git` chỉ tính index, cấu hình, nhánh và thao tác đang dở, vì chính các lệnh xem của Git cũng ghi file tạm vào đó. File bị `.gitignore` bỏ qua thì không tính. Cửa sổ đang thu nhỏ thì đợi mở lại. Ổ mạng không báo được thay đổi thì còn F5.
@@ -205,6 +207,7 @@ src-tauri/src/  Rust
 - **Đang làm dở:** hiện thanh báo nói rõ bước tiếp theo. Merge: xử lý hết xung đột thì commit để kết thúc. Rebase, cherry-pick, revert: bấm Tiếp tục, app dùng lại nội dung commit cũ. Stash pop bị xung đột thì chỉ hiện file xung đột, stash vẫn còn.
 - **Lỗi:** lỗi hay gặp thì giải thích bằng tiếng đang dùng, nguyên văn của Git nằm ngay bên dưới; lỗi khác hiện thẳng nguyên văn. Riêng lỗi do sai tài khoản thì nói rõ là không có quyền và có nút đổi tài khoản. Dừng vì xung đột thì thanh báo thay cho câu của Git.
 - **Thao tác mạng:** có nút Hủy. Clone bị hủy hoặc hỏng thì dọn thư mục do chính nó tạo ra.
+- **Có bản mới:** hỏi một lần lúc mở app, mất mạng thì im lặng. Bấm Update thì khóa cửa sổ, tải (chưa tới 2 MB, quá 60 giây thì thôi, nên không có nút Hủy), cài đè rồi mở lại. Đang gõ dở nội dung commit thì hỏi trước vì sẽ mất. Đang chạy lệnh Git thì không cài.
 - **Không tìm thấy Git:** hiện màn hình báo cần cài Git.
 - **Repo chưa có commit nào:** mở được và commit lần đầu được.
 

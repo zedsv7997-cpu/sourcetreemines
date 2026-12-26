@@ -26,5 +26,12 @@
     "publisher": "TreeMine",
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://raw.githubusercontent.com/zedsv7997-cpu/treemine-releases/main/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM5NUY1MTk5NThENTIzNjEKUldSaEk5VlltVkZmT1hBZG9KQUlXQzMySkdWV3JTUSthTFhRZG9PTHZSeEtjUjVQRHMvWHg4aXEK",
+      "requireSignedVersion": true
+    }
   }
 }

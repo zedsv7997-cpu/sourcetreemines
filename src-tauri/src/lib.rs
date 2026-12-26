@@ -26,6 +26,7 @@ use std::{
     process::Command,
     ptr::null_mut,
     sync::Mutex,
+    time::Duration,
 };
 use submodules::Submodule;
 use tauri::{
@@ -33,6 +34,7 @@ use tauri::{
     ipc::{Channel, CommandArg, CommandItem, InvokeError, Response},
     window::Color,
 };
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 type Res<T> = Result<T, String>;
 
@@ -637,6 +639,33 @@ fn cancel(app: State<App>) {
     app.running.cancel();
 }
 
+// ---- bản mới của app
+
+fn not_updated(e: tauri_plugin_updater::Error) -> String {
+    format!("UPDATE_FAILED\t{e}")
+}
+
+async fn newer(app: &AppHandle) -> Res<Option<Update>> {
+    // Plugin vốn ẩn cửa sổ trước khi mở bộ cài: bộ cài bị chặn thì app thành chạy ngầm, mở lại cũng không hiện.
+    let updater = app.updater_builder().timeout(Duration::from_secs(15)).on_before_exit(|| {}).build();
+    updater.map_err(not_updated)?.check().await.map_err(not_updated)
+}
+
+#[tauri::command]
+async fn new_version(app: AppHandle) -> Res<Option<String>> {
+    Ok(newer(&app).await?.map(|u| u.version))
+}
+
+/// Tải, xem chữ ký rồi cài đè. Mở được bộ cài thì app tắt ngay ở đây, cài xong bộ cài mở lại app.
+#[tauri::command]
+async fn update_app(app: AppHandle) -> Res<()> {
+    let Some(mut update) = newer(&app).await? else { return Ok(()) };
+    update.timeout = Some(Duration::from_secs(60));
+    let setup = update.download(|_, _| {}, || {}).await.map_err(not_updated)?;
+    // Giữ khóa ghi để không tắt app giữa một lệnh Git.
+    app.state::<App>().write(|_| update.install(setup).map_err(not_updated))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -646,6 +675,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             // Mục Dán trong menu của app cần đọc clipboard, chỉ bật được khi tự tạo cửa sổ.
             let config = &app.config().app.windows[0];
@@ -754,7 +784,9 @@ pub fn run() {
             login,
             login_gitlab,
             set_account,
-            cancel
+            cancel,
+            new_version,
+            update_app
         ])
         .run(tauri::generate_context!())
         .expect("could not open the window");

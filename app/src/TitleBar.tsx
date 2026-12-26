@@ -5,6 +5,7 @@ import {
   Settings, SquareTerminal, Tag, Workflow, X,
 } from 'lucide-react'
 import { useEffect, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import type { Status } from './api'
@@ -49,6 +50,9 @@ export interface Bar {
   addMenu: MenuItem[]
   mergeMenu: MenuItem[]
   settingsMenu: MenuItem[]
+  /** Bản mới của app, không có thì `null`. */
+  newer: string | null
+  onUpdate: () => void
   busy: boolean
   /** Rỗng khi repo chưa mở xong. */
   status: Status | null
@@ -154,7 +158,10 @@ export function TitleBar(p: Bar) {
             ))}
           </Menubar>
         </fieldset>
-        <WinButtons />
+        <div className="ml-auto flex h-full items-center">
+          {p.newer && <Button size="sm" className="mr-2" disabled={busy} onClick={p.onUpdate}>{t.update(p.newer)}</Button>}
+          <WinButtons />
+        </div>
       </div>
 
       <div data-tauri-drag-region="deep" className="flex h-6.5 border-b pr-10 pl-2.5">
