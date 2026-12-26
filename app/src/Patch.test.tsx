@@ -25,7 +25,7 @@ test('tạo bản vá từ các tệp đang thay đổi: chọn sẵn mọi tệ
   handlers.status = () => status({ files: [file('a.txt'), file('b.txt', { worktree: '?', untracked: true }), file('c.txt'), file('kho/', { worktree: '?', untracked: true, nested: true })] })
   render(<App />)
   await bar('Actions', 'Create Patch…')
-  const box = await dialog('Tạo bản vá')
+  const box = await dialog('Create patch')
   // Kho khác nằm bên trong mà chưa được theo dõi thì không đưa vào bản vá được.
   expect(checked(box)).toEqual(['a.txt', 'b.txt', 'c.txt'])
   tick(box, 'c.txt')
@@ -33,7 +33,7 @@ test('tạo bản vá từ các tệp đang thay đổi: chọn sẵn mọi tệ
   await browse(box, 'C:/x.patch')
   click(box, 'Create Patch')
   await waitFor(() => expect(args('create_patch')).toEqual([{ repo: 'C:/a', file: 'C:/x.patch', source: { from: 'files', what: ['a.txt', 'b.txt'] }, each: false }]))
-  await screen.findByText('Đã tạo bản vá')
+  await screen.findByText('Created the patch')
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
@@ -45,7 +45,7 @@ test('tạo bản vá từ bản ghi: chuột phải là chọn sẵn, gửi đi
   expect((await screen.findByRole('menuitem', { name: 'Create Patch…' })).getAttribute('aria-disabled')).toBe('true')
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
   await menu('tiêu đề cccc', 'Create Patch…')
-  const box = await dialog('Tạo bản vá')
+  const box = await dialog('Create patch')
   expect(box.getByRole('tab', { name: 'Log / History' }).getAttribute('aria-selected')).toBe('true')
   expect(checked(box)).toEqual([expect.stringContaining('tiêu đề cccc')])
   expect(off(box, 'checkbox', /dddd/)).toBe(true)
@@ -62,13 +62,13 @@ test('chưa chọn gì thì không tạo được; tạo hỏng thì hộp còn 
   handlers.create_patch = () => { throw 'EXISTS\tx-1.patch' }
   render(<App />)
   await bar('Actions', 'Create Patch…')
-  const box = await dialog('Tạo bản vá')
+  const box = await dialog('Create patch')
   await browse(box, 'C:/x.patch')
   fireEvent.click(box.getByRole('tab', { name: 'Log / History' }))
   expect(off(box, 'button', 'Create Patch')).toBe(true)
   fireEvent.click(box.getByRole('tab', { name: 'Working Copy Changes' }))
   click(box, 'Create Patch')
-  await box.findByText('Ở đó đã có x-1.patch nên chưa ghi gì. Hãy chọn tên khác.')
+  await box.findByText('x-1.patch is already there, so nothing was written. Choose another name.')
   expect(checked(box)).toEqual(['a.txt'])
 })
 
@@ -80,10 +80,10 @@ test('áp dụng bản vá: xem đó là loại gì, chọn cách làm, xong th�
   handlers.patch_has_commit = () => true
   render(<App />)
   await bar('Actions', 'Apply Patch…')
-  const box = await dialog('Áp dụng bản vá')
+  const box = await dialog('Apply patch')
   expect(off(box, 'button', 'OK')).toBe(true)
   await browse(box, 'C:/x.patch')
-  await box.findByText('Bản vá này có cả bản ghi.')
+  await box.findByText('This patch contains commits.')
   expect(args('patch_has_commit')).toEqual([{ repo: 'C:/a', file: 'C:/x.patch' }])
   fireEvent.change(box.getByRole('combobox', { name: 'Mode' }), { target: { value: 'Import as full commit' } })
   // Nhập như bản ghi thì Git không có cách nào chỉ thử.
@@ -93,7 +93,7 @@ test('áp dụng bản vá: xem đó là loại gì, chọn cách làm, xong th�
   const before = called('status').length
   click(box, 'OK')
   await waitFor(() => expect(args('apply_patch')).toEqual([applied({ mode: 'commit', strip: 2, base: 'app' })]))
-  await screen.findByText('Đã áp dụng bản vá')
+  await screen.findByText('Applied the patch')
   expect(called('status').length).toBeGreaterThan(before)
   expect(screen.queryByRole('dialog')).toBeNull()
 })
@@ -102,13 +102,13 @@ test('Dry run chỉ thử: báo kết quả ngay trong hộp, bỏ đánh dấu 
   handlers.patch_has_commit = () => false
   render(<App />)
   await bar('Actions', 'Apply Patch…')
-  const box = await dialog('Áp dụng bản vá')
+  const box = await dialog('Apply patch')
   await browse(box, 'C:/x.patch')
-  await box.findByText('Bản vá này chỉ có thay đổi, không có bản ghi.')
+  await box.findByText('This patch contains only changes, no commits.')
   expect([...box.getByRole<HTMLSelectElement>('combobox', { name: 'Mode' }).options].map(o => o.value)).toEqual(['Modify working copy files', 'Modify files in staging area (index)'])
   tick(box, 'Dry run')
   click(box, 'OK')
-  const fits = 'Bản vá khớp. Chưa có gì thay đổi, hãy bỏ đánh dấu Dry run rồi bấm OK để áp dụng thật.'
+  const fits = 'The patch fits. Nothing has changed yet: untick Dry run and click OK to apply it for real.'
   await box.findByText(fits)
   tick(box, 'Dry run')
   expect(box.queryByText(fits)).toBeNull()
@@ -120,16 +120,16 @@ test('không phải bản vá, hoặc không khớp, thì nói rõ ngay trong h�
   handlers.patch_has_commit = () => { throw 'NOT_A_PATCH' }
   render(<App />)
   await bar('Actions', 'Apply Patch…')
-  const box = await dialog('Áp dụng bản vá')
+  const box = await dialog('Apply patch')
   await browse(box, 'C:/y.txt')
-  await box.findByText('Tệp này không phải là bản vá.')
+  await box.findByText('This is not a valid patch file.')
   expect(off(box, 'button', 'OK')).toBe(true)
   handlers.patch_has_commit = () => false
   handlers.apply_patch = () => { throw 'error: patch failed: a.txt:1\nerror: a.txt: patch does not apply' }
   await browse(box, 'C:/x.patch')
-  await box.findByText('Bản vá này chỉ có thay đổi, không có bản ghi.')
-  expect(box.queryByText('Tệp này không phải là bản vá.')).toBeNull()
+  await box.findByText('This patch contains only changes, no commits.')
+  expect(box.queryByText('This is not a valid patch file.')).toBeNull()
   click(box, 'OK')
-  await box.findByText('Bản vá không khớp với các tệp ở đây nên chưa có gì thay đổi. Có thể các tệp đã khác đi, hoặc cần sửa Base Path và Strip.')
+  await box.findByText('The patch does not fit the files here, so nothing has changed. The files may be different by now, or Base Path and Strip need changing.')
   expect(off(box, 'button', 'OK')).toBe(false)
 })

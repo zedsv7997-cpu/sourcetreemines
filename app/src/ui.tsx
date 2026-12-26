@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { cn } from '@/lib/utils'
-import { known, lang, t } from './text'
+import { known, t } from './text'
 
 export const folder = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
 /** Các phần mở rộng, không lặp lại. Tệp không có thì là `undefined`. */
@@ -37,12 +37,11 @@ export function ErrorBody({ error, hint }: { error: string; hint?: string }) {
   return <><p className="select-text">{say}</p><details className="mt-1"><summary className="w-fit text-muted-foreground">{t.details}</summary>{raw}</details></>
 }
 
-const time = { day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' } as const
-const dates = { vi: new Intl.DateTimeFormat('vi', { ...time, month: '2-digit' }), en: new Intl.DateTimeFormat('en-GB', { ...time, month: 'short' }) }
+const date = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 /** Ngày của Git tính bằng giây. */
-export const formatDate = (at: number) => dates[lang].format(at * 1000)
+export const formatDate = (at: number) => date.format(at * 1000)
 
-/** Ngày ở History, viết như Sourcetree ở cả hai thứ tiếng: "23 Dec 2026 22:01". */
+/** Ngày ở History, viết như Sourcetree: "23 Dec 2026 22:01". */
 const short = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 const long = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeStyle: 'medium' })
 export const gitDate = (at: number) => short.format(at * 1000).replace(',', '')

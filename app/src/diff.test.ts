@@ -30,19 +30,19 @@ test('cột số dòng thẳng hàng', () => {
 
 test('không có đoạn nào thì nói rõ vì sao', () => {
   const note = (text: string) => parseDiff(`diff --git a/x b/x\n${text}`).note
-  expect(note('Binary files a/x and b/x differ\n')).toContain('nhị phân')
+  expect(note('Binary files a/x and b/x differ\n')).toContain('Binary file,')
   // Khi có xung đột thì Git không ghi tên tệp ở dòng này.
-  expect(note('diff --cc x\nindex 1,2..0\nBinary files differ\n')).toContain('nhị phân')
-  expect(note('new file mode 100644\nindex 000..e69\n')).toBe('Tệp mới, chưa có nội dung.')
-  expect(note('old mode 100644\nnew mode 100755\n')).toBe('Chỉ đổi quyền của tệp, từ 100644 sang 100755.')
-  expect(note('similarity index 100%\nrename from a\nrename to b\n')).toBe('Chỉ đổi tên, nội dung giữ nguyên.')
-  expect(parseDiff('')).toEqual({ hunks: [], note: 'Không có khác biệt về nội dung.' })
+  expect(note('diff --cc x\nindex 1,2..0\nBinary files differ\n')).toContain('Binary file,')
+  expect(note('new file mode 100644\nindex 000..e69\n')).toBe('New file, still empty.')
+  expect(note('old mode 100644\nnew mode 100755\n')).toBe('Only the file mode changed, from 100644 to 100755.')
+  expect(note('similarity index 100%\nrename from a\nrename to b\n')).toBe('Only renamed, the content is the same.')
+  expect(parseDiff('')).toEqual({ hunks: [], note: 'No difference in content.' })
 })
 
 test('code có chữ giống câu của Git không bị nhầm', () => {
   const text = '--- a/x\n+++ b/x\n@@ -0,0 +1,2 @@\n+Binary files a and b differ\n+@@ -1 +1 @@\n'
   expect(kinds(text)).toEqual(['add', 'add'])
-  expect(parseDiff(text).note).not.toContain('nhị phân')
+  expect(parseDiff(text).note).not.toContain('Binary file,')
 })
 
 test('diff xung đột có hai cột dấu', () => {

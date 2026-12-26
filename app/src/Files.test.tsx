@@ -3,7 +3,7 @@ import { expect, test, vi } from 'vitest'
 import { App } from './App'
 import { button, called, dialog, file, handlers, status } from './App.test.helpers'
 
-const list = () => within(screen.getByRole('listbox', { name: 'Tệp thay đổi' }))
+const list = () => within(screen.getByRole('listbox', { name: 'Changed files' }))
 const rows = () => list().getAllByRole('option')
 const row = (path: string) => rows().find(r => r.textContent!.startsWith(path))!
 const click = (path: string, keys = {}) => fireEvent.click(row(path), keys)
@@ -68,7 +68,7 @@ test('stage xong thì các tệp đã chọn vẫn được chọn ở danh sác
 
 test('bàn phím: mũi tên đi tiếp từ tệp vừa bấm, Shift và mũi tên chọn thêm, Ctrl+A chọn cả danh sách', async () => {
   await open(...['a', 'b', 'c', 'd'].map(f => file(f)), file('x', staged))
-  const box = screen.getByRole('listbox', { name: 'Tệp thay đổi' })
+  const box = screen.getByRole('listbox', { name: 'Changed files' })
   click('a')
   click('b', { shiftKey: true })
   fireEvent.keyDown(box, { key: 'ArrowDown', shiftKey: true })
@@ -97,7 +97,7 @@ test('bỏ thay đổi ở nhiều tệp đã chọn thì hỏi một lần cho 
   click('a')
   click('b', { shiftKey: true })
   await menu('a', 'Discard…')
-  const box = within(await screen.findByRole('alertdialog', { name: 'Bỏ thay đổi ở 2 tệp?' }))
+  const box = within(await screen.findByRole('alertdialog', { name: 'Discard changes in 2 files?' }))
   fireEvent.click(box.getByRole('button', { name: 'Discard' }))
   await waitFor(() => expect(args('discard')).toEqual([{ repo: 'C:/a', paths: ['a', 'b'] }]))
 })
@@ -113,7 +113,7 @@ test('mở tệp, hiện trong Explorer, chép đường dẫn', async () => {
   await menu('thư mục/x.txt', 'Show in Explorer')
   await waitFor(() => expect(args('show_file')).toEqual([{ repo: 'C:/a', path: 'thư mục/x.txt' }]))
   await menu('thư mục/x.txt', 'Copy Path To Clipboard')
-  await screen.findByText('Đã sao chép đường dẫn')
+  await screen.findByText('Copied the path')
   click('y.txt', { ctrlKey: true })
   fireEvent.contextMenu(row('y.txt'))
   expect([await off('Open'), await off('Show in Explorer')]).toEqual([true, true])
@@ -140,7 +140,7 @@ test('bỏ qua tệp: đúng tên, theo đuôi, cả thư mục, hoặc mẫu t�
   await open(file('ghi/sâu/x.log', untracked), file('ghi/y.tmp', untracked))
   const ignore = async (choose: (box: Awaited<ReturnType<typeof dialog>>) => void) => {
     const times = called('ignore').length
-    choose(await dialog('Bỏ qua 2 tệp?'))
+    choose(await dialog('Ignore 2 files?'))
     fireEvent.click(await button('Ignore'))
     await waitFor(() => expect(called('ignore').length).toBe(times + 1))
     await waitFor(async () => expect((await button('Stage Selected')).matches(':disabled')).toBe(false))
@@ -169,7 +169,7 @@ test('bỏ qua tệp: đúng tên, theo đuôi, cả thư mục, hoặc mẫu t�
 test('bỏ qua một tệp nằm sâu thì chọn được từng thư mục; tệp không có đuôi, nằm ở gốc thì hai lựa chọn đó bị mờ', async () => {
   await open(file('ghi/sâu/x.log', untracked), file('.env', untracked), file('đã.txt'))
   await menu('ghi/sâu/x.log', 'Ignore…')
-  let box = await dialog('Bỏ qua 1 tệp?')
+  let box = await dialog('Ignore 1 file?')
   const folders = box.getByRole<HTMLSelectElement>('combobox')
   expect([...folders.options].map(o => o.value)).toEqual(['ghi/sâu/', 'ghi/'])
   // Chọn thư mục là chọn luôn dòng đó.
@@ -178,7 +178,7 @@ test('bỏ qua một tệp nằm sâu thì chọn được từng thư mục; t�
   await waitFor(() => expect(args('ignore')[0].what).toEqual({ by: 'paths', what: ['ghi/'] }))
   await waitFor(async () => expect((await button('Stage All')).matches(':disabled')).toBe(false))
   await menu('.env', 'Ignore…')
-  box = await dialog('Bỏ qua 1 tệp?')
+  box = await dialog('Ignore 1 file?')
   const blocked = (name: RegExp) => box.getByRole('radio', { name }).getAttribute('aria-disabled')
   expect([blocked(/extension/), blocked(/beneath/)]).toEqual(['true', 'true'])
   fireEvent.click(box.getByRole('button', { name: 'Cancel' }))
@@ -194,7 +194,7 @@ test('thôi theo dõi thì hỏi lại; tệp chưa được theo dõi thì khô
   fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
   await menu('a.txt', 'Stop Tracking…')
-  const box = within(await screen.findByRole('alertdialog', { name: 'Thôi theo dõi 1 tệp?' }))
+  const box = within(await screen.findByRole('alertdialog', { name: 'Stop tracking 1 file?' }))
   box.getByText('a.txt')
   fireEvent.click(box.getByRole('button', { name: 'Stop Tracking' }))
   await waitFor(() => expect(args('stop_tracking')).toEqual([{ repo: 'C:/a', paths: ['a.txt'] }]))
@@ -210,14 +210,14 @@ test('lấy nguyên một bên cho các tệp xung đột: nói rõ bên nào l�
   render(<App />)
   await waitFor(() => expect(rows().length).toBe(3))
   click('a.txt')
-  fireEvent.keyDown(screen.getByRole('listbox', { name: 'Tệp thay đổi' }), { key: 'a', ctrlKey: true })
+  fireEvent.keyDown(screen.getByRole('listbox', { name: 'Changed files' }), { key: 'a', ctrlKey: true })
   const take = async (side: string) => {
     await menu('a.txt', 'Resolve Conflicts', `Resolve Using '${side}'`)
-    return within(await screen.findByRole('alertdialog', { name: `Lấy nguyên bản '${side}' cho 3 tệp?` }))
+    return within(await screen.findByRole('alertdialog', { name: `Take '${side}' for 3 files?` }))
   }
   let box = await take('Mine')
-  box.getByText(/'Mine' là nhánh đang đứng, main\. 'Theirs' là nhánh được gộp vào\./)
-  expect(box.getAllByRole('listitem').map(l => l.textContent)).toEqual(['a.txt', 'chỉ họ có.txt (xóa hẳn tệp)', 'mình xóa.txt (xóa hẳn tệp)'])
+  box.getByText(/'Mine' is the current branch, main\. 'Theirs' is the branch being merged\./)
+  expect(box.getAllByRole('listitem').map(l => l.textContent)).toEqual(['a.txt', 'chỉ họ có.txt (the file is deleted)', 'mình xóa.txt (the file is deleted)'])
   fireEvent.click(box.getByRole('button', { name: 'Cancel' }))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   expect(called('resolve')).toEqual([])
@@ -232,7 +232,7 @@ test('đang viết lại nhánh thì Mine và Theirs đổi chỗ, hộp hỏi n
   render(<App />)
   await screen.findAllByText('a.txt')
   await menu('a.txt', 'Resolve Conflicts', "Resolve Using 'Mine'")
-  within(await screen.findByRole('alertdialog')).getByText(/'Mine' là nhánh đích mà bạn đang dời tới\. 'Theirs' là bản ghi của chính bạn/)
+  within(await screen.findByRole('alertdialog')).getByText(/'Mine' is the branch you are rebasing onto\. 'Theirs' is your own commit/)
 })
 
 test('nút Open ở dòng xung đột mở đúng tệp đó', async () => {

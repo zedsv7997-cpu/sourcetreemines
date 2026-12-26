@@ -757,7 +757,7 @@ pub fn run() {
             cancel
         ])
         .run(tauri::generate_context!())
-        .expect("không mở được cửa sổ");
+        .expect("could not open the window");
 }
 
 #[test]

@@ -26,23 +26,23 @@ const images = async () => {
 
 test('ảnh đổi thì hiện bản cũ và bản mới cạnh nhau, kèm kích thước', async () => {
   await open(file('ảnh/Logo.PNG'))
-  expect(await images()).toEqual([['Bản cũ1 kB', 'blob:1'], ['Bản mới4,2 kB', 'blob:2']])
+  expect(await images()).toEqual([['Before1 kB', 'blob:1'], ['After4.2 kB', 'blob:2']])
   expect(called('image_file').map(c => [c.args.file.path, c.args.staged, c.args.old])).toEqual([['ảnh/Logo.PNG', false, true], ['ảnh/Logo.PNG', false, false]])
-  const img = screen.getByRole('img', { name: 'Bản mới' })
+  const img = screen.getByRole('img', { name: 'After' })
   Object.defineProperties(img, { naturalWidth: { value: 120 }, naturalHeight: { value: 80 } })
   fireEvent.load(img)
-  await screen.findByText('120 x 80, 4,2 kB')
+  await screen.findByText('120 x 80, 4.2 kB')
 })
 
 test('ảnh mới hoặc ảnh bị xóa thì chỉ có một bản', async () => {
   handlers.image_file = ({ old }) => bytes(old ? 0 : 2048)
   await open(file('mới.jpg', { worktree: '?', untracked: true }))
-  expect(await images()).toEqual([['Bản mới2 kB', 'blob:1']])
+  expect(await images()).toEqual([['After2 kB', 'blob:1']])
 })
 
 test('xung đột thì hai bản mang tên Mine và Theirs', async () => {
   await open(file('a.webp', { conflict: true, index: 'U', worktree: 'U' }))
-  expect((await images()).map(i => i[0])).toEqual(['Mine1 kB', 'Theirs4,2 kB'])
+  expect((await images()).map(i => i[0])).toEqual(['Mine1 kB', 'Theirs4.2 kB'])
 })
 
 test('SVG hiện ảnh mà vẫn còn từng dòng thay đổi và nút Stage hunk', async () => {
@@ -62,16 +62,16 @@ test('ảnh do Git LFS giữ thì vẫn hiện ảnh; bản nào chưa lấy v�
   })
   handlers.image_file = ({ old }) => old ? new TextEncoder().encode(kept('a')).buffer : bytes(4300)
   await open(file('a.png'))
-  expect((await images()).map(i => i[0])).toEqual(['Bản cũ', 'Bản mới4,2 kB'])
+  expect((await images()).map(i => i[0])).toEqual(['Before', 'After4.2 kB'])
   expect(screen.queryByText(/oid sha256/)).toBeNull()
-  fireEvent.error(screen.getByRole('img', { name: 'Bản cũ' }))
-  await screen.findByText('Ảnh này do Git LFS giữ, chưa lấy về máy.')
-  expect(screen.queryByText('Không hiện được ảnh này.')).toBeNull()
+  fireEvent.error(screen.getByRole('img', { name: 'Before' }))
+  await screen.findByText('Git LFS keeps this image, and it is not on this computer yet.')
+  expect(screen.queryByText('This image cannot be shown.')).toBeNull()
 })
 
 test('tệp nhị phân khác, hoặc ảnh lưu bằng chữ, thì không đọc ảnh', async () => {
   await open(file('a.zip'))
-  await screen.findByText('Tệp nhị phân, không xem được thay đổi.')
+  await screen.findByText('Binary file, its changes cannot be shown.')
   expect(called('image_file')).toEqual([])
 })
 
@@ -87,15 +87,15 @@ test('ảnh trong một bản ghi', async () => {
 test('không hiện được ảnh thì nói rõ', async () => {
   await open(file('a.png'))
   await images()
-  fireEvent.error(screen.getByRole('img', { name: 'Bản cũ' }))
-  await screen.findByText('Không hiện được ảnh này.')
-  expect(screen.getAllByText('Không hiện được ảnh này.').length).toBe(1)
+  fireEvent.error(screen.getByRole('img', { name: 'Before' }))
+  await screen.findByText('This image cannot be shown.')
+  expect(screen.getAllByText('This image cannot be shown.').length).toBe(1)
   // Sửa tệp rồi thì ảnh hiện lại được.
   press('F5')
   await waitFor(() => expect(made.length).toBe(4))
-  await waitFor(() => expect(document.querySelector('img[alt="Bản cũ"]')!.getAttribute('src')).toBe('blob:3'))
-  fireEvent.load(document.querySelector('img[alt="Bản cũ"]')!)
-  await waitFor(() => expect(screen.queryByText('Không hiện được ảnh này.')).toBeNull())
+  await waitFor(() => expect(document.querySelector('img[alt="Before"]')!.getAttribute('src')).toBe('blob:3'))
+  fireEvent.load(document.querySelector('img[alt="Before"]')!)
+  await waitFor(() => expect(screen.queryByText('This image cannot be shown.')).toBeNull())
 })
 
 test('chuyển từ ảnh sang tệp khác thì giữ ảnh tới lúc đọc xong, không chớp câu "tệp nhị phân"', async () => {
@@ -106,7 +106,7 @@ test('chuyển từ ảnh sang tệp khác thì giữ ảnh tới lúc đọc xo
   fireEvent.click(screen.getByRole('option', { name: /b.txt/ }))
   await new Promise(r => setTimeout(r, 30))
   expect(screen.getAllByRole('figure').length).toBe(2)
-  expect(screen.queryByText('Tệp nhị phân, không xem được thay đổi.')).toBeNull()
+  expect(screen.queryByText('Binary file, its changes cannot be shown.')).toBeNull()
   done()
   await screen.findByText('chữ')
   expect(screen.queryByRole('figure')).toBeNull()
@@ -115,7 +115,7 @@ test('chuyển từ ảnh sang tệp khác thì giữ ảnh tới lúc đọc xo
 test('ảnh quá lớn thì nói lý do', async () => {
   handlers.image_file = () => { throw 'BIG_IMAGE' }
   await open(file('a.png'))
-  await screen.findByText('Ảnh lớn hơn 20 MB nên không hiện.')
+  await screen.findByText('This image is larger than 20 MB, so it is not shown.')
 })
 
 test('làm mới thì thay ảnh và bỏ ảnh cũ khỏi bộ nhớ, sang tệp khác cũng vậy', async () => {

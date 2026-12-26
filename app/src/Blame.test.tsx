@@ -20,10 +20,10 @@ const open = async (...files: ReturnType<typeof file>[]) => {
   await button('Fetch')
 }
 const blamed = async (path: string) => {
-  fireEvent.contextMenu(within(screen.getByRole('listbox', { name: 'Tệp thay đổi' })).getByRole('option', { name: new RegExp(path) }))
+  fireEvent.contextMenu(within(screen.getByRole('listbox', { name: 'Changed files' })).getByRole('option', { name: new RegExp(path) }))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Blame Selected…' }))
 }
-const rows = () => within(screen.getByRole('listbox', { name: 'Các dòng của tệp' })).getAllByRole('option')
+const rows = () => within(screen.getByRole('listbox', { name: 'Lines of the file' })).getAllByRole('option')
 const cells = () => rows().map(r => [...r.children].map(c => c.textContent))
 const picked = () => rows().flatMap((r, i) => r.getAttribute('aria-selected') === 'true' ? [i + 1] : [])
 const blameFile = async () => {
@@ -49,7 +49,7 @@ test('Shift+Alt+B mở cho tệp đang chọn', async () => {
 test('không có gì để xem thì mục Blame mờ', async () => {
   const off = async (...files: ReturnType<typeof file>[]) => {
     await open(...files)
-    const list = within(screen.getByRole('listbox', { name: 'Tệp thay đổi' })).getAllByRole('option')
+    const list = within(screen.getByRole('listbox', { name: 'Changed files' })).getAllByRole('option')
     fireEvent.click(list[0])
     if (list[1]) fireEvent.click(list[1], { ctrlKey: true })
     fireEvent.contextMenu(list[0])
@@ -91,7 +91,7 @@ test('chọn một hay nhiều dòng rồi chép, bằng phím hoặc chuột ph
   expect(picked()).toEqual([2])
   fireEvent.click(rows()[2], { shiftKey: true })
   expect(picked()).toEqual([2, 3])
-  fireEvent.keyDown(screen.getByRole('listbox', { name: 'Các dòng của tệp' }), { key: 'c', ctrlKey: true })
+  fireEvent.keyDown(screen.getByRole('listbox', { name: 'Lines of the file' }), { key: 'c', ctrlKey: true })
   expect(copied).toEqual(['hai\r\n\tba  bốn'])
   fireEvent.contextMenu(rows()[0])
   expect(picked()).toEqual([1])
@@ -103,7 +103,7 @@ test('chọn một hay nhiều dòng rồi chép, bằng phím hoặc chuột ph
 test('vừa mở là dùng được mũi tên và Ctrl+C, kể cả khi đọc lâu', async () => {
   handlers.blame = async () => { await new Promise(r => setTimeout(r, 60)); return { lines: LINES, cut: false } }
   await blameFile()
-  const list = screen.getByRole('listbox', { name: 'Các dòng của tệp' })
+  const list = screen.getByRole('listbox', { name: 'Lines of the file' })
   await waitFor(() => expect(document.activeElement).toBe(list))
   fireEvent.keyDown(list, { key: 'ArrowDown' })
   fireEvent.keyDown(list, { key: 'ArrowDown', shiftKey: true })
@@ -130,7 +130,7 @@ test('tệp dài chỉ vẽ phần đang thấy', async () => {
   handlers.blame = () => ({ lines: Array.from({ length: 20_000 }, (_, i) => line('aaaa1111', 'Tôi', `dòng ${i + 1}`)), cut: false })
   await blameFile()
   expect(rows().length).toBeLessThan(500)
-  const list = screen.getByRole('listbox', { name: 'Các dòng của tệp' })
+  const list = screen.getByRole('listbox', { name: 'Lines of the file' })
   Object.defineProperty(list, 'scrollTop', { configurable: true, value: 18 * 10_000 })
   fireEvent.scroll(list)
   await waitFor(() => expect(cells().map(c => c[0])).toContain('10001'))
@@ -138,9 +138,9 @@ test('tệp dài chỉ vẽ phần đang thấy', async () => {
 })
 
 test.each([
-  ['tệp trống', { lines: [], cut: false }, 'Tệp này không có dòng chữ nào.'],
-  ['tệp nhị phân', { lines: [line('aaaa1111', 'Tôi', 'PNG\0\u0001')], cut: false }, 'Tệp này không có dòng chữ nào.'],
-  ['tệp quá dài', { lines: LINES, cut: true }, /^Tệp quá dài/],
+  ['tệp trống', { lines: [], cut: false }, 'This file has no lines of text.'],
+  ['tệp nhị phân', { lines: [line('aaaa1111', 'Tôi', 'PNG\0\u0001')], cut: false }, 'This file has no lines of text.'],
+  ['tệp quá dài', { lines: LINES, cut: true }, /^This file is too long/],
 ])('%s thì nói rõ', async (_, blame, says) => {
   handlers.blame = () => blame
   await open(file('src/a.txt'))
@@ -152,5 +152,5 @@ test('không xem được thì nói lý do ngay trong hộp', async () => {
   handlers.blame = () => { throw 'GONE\tsrc/a.txt' }
   await open(file('src/a.txt'))
   await blamed('src/a.txt')
-  await (await dialog('Blame: src/a.txt')).findByText(/src\/a.txt không còn trên ổ đĩa/)
+  await (await dialog('Blame: src/a.txt')).findByText(/src\/a.txt is no longer on the disk/)
 })

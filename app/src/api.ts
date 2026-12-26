@@ -42,7 +42,7 @@ export interface DiffText { text: string; cut: boolean; hunks: string[] }
 export interface BlameLine { id: string; author: string; text: string }
 export interface Blame { lines: BlameLine[]; cut: boolean }
 /** `gitlab`: chỉ cần tài khoản GitLab. */
-export interface Account { needed: boolean; username: string | null; github: boolean; gitlab: boolean }
+export interface Account { needed: boolean; username: string | null; gitlab: boolean }
 /** Tên của tài khoản GitLab trong danh sách, cả máy chỉ có một. */
 export const GITLAB = 'gitlab.com'
 /** Tài khoản đã thêm vào app. `signedIn`: Windows còn giữ đăng nhập của nó. */

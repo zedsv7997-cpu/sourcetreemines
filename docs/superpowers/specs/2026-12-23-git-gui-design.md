@@ -36,7 +36,7 @@ App này là công cụ Git có giao diện, chạy trên Windows, cho một ng�
 | Git-flow | **Bật cho repo, bắt đầu và kết thúc feature, release, hotfix** |
 | Đang làm dở | Merge: xử lý xung đột, **lấy nguyên một bên**, commit hoặc hủy. **Rebase, cherry-pick, revert: tiếp tục, bỏ qua commit, hủy** |
 | Khung | **Kéo giãn được, app nhớ kích thước; phím tắt; tự làm mới khi file đổi** |
-| Ngôn ngữ | **Tiếng Việt hoặc tiếng Anh, đổi trong app** |
+| Ngôn ngữ | **Chỉ tiếng Anh** |
 
 Chữ đậm là phần thêm từ đợt 2. Push tag và xóa tag trên máy là tôi thêm **[Đề xuất]**: tạo tag mà không push hay sửa sai được thì chưa dùng được.
 
@@ -61,11 +61,9 @@ Chữ đậm là phần thêm từ đợt 2. Push tag và xóa tag trên máy l�
 
 Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Sáng/tối theo Windows.
 
-**Hai thứ tiếng [Bạn chốt]:** mỗi lúc cả app chỉ dùng một thứ tiếng, đổi trong Settings, mặc định tiếng Việt. Mọi chỗ bấm được (nút, menu, cột trái) mang tên tiếng Anh như Sourcetree ở cả hai thứ tiếng **[Bạn chốt]**. Câu chữ trong bản tiếng Việt thì dịch cả thuật ngữ Git (commit là "bản ghi", stage là "chọn", push là "gửi lên"…). Những thứ app không dịch được: nguyên văn lỗi của Git và GitHub, nội dung do Git tự đặt như "Merge branch …", hộp chọn thư mục của Windows và cửa sổ đăng nhập GitHub.
+**Chỉ tiếng Anh [Bạn chốt 26/12, thay cho hai thứ tiếng trước đó]:** mọi chỗ bấm được (nút, menu, cột trái) mang tên như Sourcetree **[Bạn chốt]**, câu chữ và bộ cài cũng là tiếng Anh.
 
 **Bảng Hướng dẫn [Bạn chốt]:** không giải thích nút bằng chú thích khi rê chuột, mà gom hết vào một bảng, mở trong menu Help. Rê chuột chỉ còn hiện tên của nút chỉ có hình, đường dẫn và tên bị cắt.
-
-**Câu báo nói rõ nơi lấy, nơi gửi:** gọi thẳng tên GitHub. Repo có địa chỉ nào không ở github.com thì ghi "máy chủ".
 
 **Ý chính [Bạn chốt]: kiểu "Than chì". Khung không có màu, chỉ nhánh và phần thêm, xóa, cảnh báo mới có màu.** Hai hướng bị loại: giống ứng dụng có sẵn của Windows 11, và giống vở ô ly.
 
@@ -130,7 +128,7 @@ app/src/      React + TypeScript + Vite + Tailwind + shadcn
   App.tsx       trạng thái, làm mới, chạy từng thao tác
   actions.ts    các thao tác Git, menu và hộp xác nhận của chúng
   Start.tsx     New tab: danh sách repo trên máy
-  text.ts       toàn bộ chữ của app ở hai thứ tiếng, lời giải thích cho lỗi hay gặp
+  text.ts       toàn bộ chữ của app, lời giải thích cho lỗi hay gặp
   Rearrange.tsx hộp rebase interactive
   Blame.tsx     hộp blame
   Patch.tsx, Submodules.tsx, Lfs.tsx, Flow.tsx  các hộp của từng phần đó
@@ -213,7 +211,7 @@ src-tauri/src/  Rust
 ## 9. Kiểm thử
 
 - Rust: test với Git thật trên repo tạm; chạy lại với biến môi trường `GIT_DEFAULT_HASH=sha256` để thử trên repo SHA-256; dùng bare repo trên đĩa làm remote để thử push, pull, push bị từ chối, merge xung đột, stash; submodule thì lấy qua một máy chủ HTTP nhỏ chạy ngay trong test.
-- TypeScript: test thuật toán xếp nhánh, màu nhánh, đọc diff, và các luồng chính trên giao diện với Git giả. Có test chặn chữ của thứ tiếng này lẫn vào thứ tiếng kia.
+- TypeScript: test thuật toán xếp nhánh, màu nhánh, đọc diff, và các luồng chính trên giao diện với Git giả. Có test chặn tiếng Việt lẫn vào câu chữ của app.
 - Bảo mật: `tests/trust.rs` dựng từng kiểu repo cài bẫy với chương trình vô hại rồi kiểm là nó không chạy, và máy khác (địa chỉ 192.0.2.1 dành cho ví dụ) không bị gọi tới.
 - App thật: script bấm chuột qua các luồng trên repo mẫu và bản clone, sáng và tối.
 - Tài khoản: kiểm tay trên 4 repo thật, chỉ dùng thao tác đọc (fetch, ls-remote).

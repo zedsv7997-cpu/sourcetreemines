@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEv
 import { Button } from '@/components/ui/button'
 import type { DiffText } from './api'
 import { gutters, parseDiff, type DiffLine, type Hunk, type LineKind } from './diff'
-import { lang, t } from './text'
+import { t } from './text'
 import { errorText, plain } from './ui'
 import { cn } from '@/lib/utils'
 
@@ -38,7 +38,7 @@ interface Side { name: string; url: string; bytes: number; away: boolean }
 
 function Picture({ name, url, bytes, away }: Side) {
   const [look, setLook] = useState<{ size?: string; bad?: boolean }>({})
-  const kb = new Intl.NumberFormat(lang, { style: 'unit', unit: 'kilobyte', maximumFractionDigits: 1 }).format(bytes / 1024)
+  const kb = new Intl.NumberFormat('en', { style: 'unit', unit: 'kilobyte', maximumFractionDigits: 1 }).format(bytes / 1024)
   return (
     <figure className="flex min-w-0 flex-1 flex-col not-first:border-l">
       <figcaption className="flex h-7.5 shrink-0 items-center gap-3 border-b bg-surface-2 px-2.5"><b className="font-semibold">{name}</b><span className="truncate text-muted-foreground tabular-nums">{look.size ? `${look.size}, ${kb}` : !away && kb}</span></figcaption>

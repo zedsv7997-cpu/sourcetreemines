@@ -21,7 +21,7 @@ import { ApplyPatchDialog, CreatePatchDialog } from './Patch'
 import { RearrangeDialog } from './Rearrange'
 import { Sidebar } from './Sidebar'
 import { AddSubmoduleDialog, SourceUrlDialog } from './Submodules'
-import { known, lang, LANGS, speak, t, type Job, type Lang } from './text'
+import { known, t, type Job } from './text'
 import { ClonePage, FolderPage, RemotePage, Start } from './Start'
 import { TitleBar, type Page, type Theme, type View } from './TitleBar'
 import { editMenu, ErrorBody, folder, menuAt, plain, PointerMenu, rawError, Split, TextMenu, useKeys, type MenuItem, type MenuState } from './ui'
@@ -116,7 +116,6 @@ export function App() {
   const [dialog, setDialog] = useState<Ask | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft | undefined>>({})
-  const [, setLang] = useState(lang)
   const [theme, setTheme] = useState<Theme>(readTheme)
 
   useEffect(() => {
@@ -168,7 +167,6 @@ export function App() {
       ])
       if (id !== loadId.current) return null
       const data = { repo, status, branches, remotes, tags, stashes, submodules, lfs, flow, account, identity, commits, more: commits.length === count }
-      speak(lang, account.github)
       setData(data)
       setRisks([])
       return data
@@ -437,14 +435,6 @@ export function App() {
     }
   }
 
-  const changeLang = (to: Lang) => {
-    toast.dismiss()
-    speak(to, loaded?.account.github)
-    setLang(to)
-    setError(null)
-    refresh()
-  }
-
   const close = () => setDialog(null)
   const clone = (url: string, dest: string, account: string | null, inside: boolean) => signedIn(async () => {
     if (!await work(true, t.jobs.clone, () => api.clone(url, dest, account))) return
@@ -458,7 +448,6 @@ export function App() {
   const status = loaded?.status
   const stash = view === 'stash' ? loaded?.stashes.find(s => s.id === stashId) : undefined
   const activeView: View = view === 'stash' && !stash ? 'changes' : view
-  const langMenu: MenuItem[] = LANGS.map(([l, label]) => ({ label, checked: l === lang, run: () => changeLang(l) }))
   const themeMenu: MenuItem[] = ([
     ['system', t.themeSystem],
     ['light', t.themeLight],
@@ -502,7 +491,7 @@ export function App() {
   const guide = () => setDialog({ kind: 'guide' })
   const closeItem = (path: string): MenuItem => ({ label: t.closeTab(folder(path)), keys: path === repo ? 'Ctrl+W' : undefined, run: () => closeTab(path) })
   const off = !status, empty = !status?.oid
-  const settingsMenu: MenuItem[] = [{ label: t.theme, items: themeMenu }, { label: t.language, items: langMenu }]
+  const settingsMenu: MenuItem[] = [{ label: t.theme, items: themeMenu }]
   const staged = status?.files.filter(f => !f.conflict && f.index !== ' ') ?? []
   const menus: [string, MenuItem[]][] = [
     [t.menuFile, [
@@ -567,9 +556,8 @@ export function App() {
     </Split>
   )
 
-  // Đổi `key` để phần đã ghi nhớ cũng được vẽ lại bằng thứ tiếng mới.
   return (
-    <TextMenu key={lang} className="flex h-full flex-col bg-sidebar">
+    <TextMenu className="flex h-full flex-col bg-sidebar">
       <TitleBar repos={tabs} repo={repo} blank={blank} menus={menus} addMenu={addMenu} mergeMenu={mergeMenu} settingsMenu={settingsMenu} busy={busy} status={status ?? null}
         onSelectRepo={r => openRepo(r, true)} onCloseTab={closeTab} onTabMenu={(e, r) => openMenu(e, [closeItem(r), '-', ...repoMenu(r)])} onNewTab={newTab} onCloseNewTab={closeNewTab}
         page={startPage} onPage={setStartPage} onCommit={toCommit}

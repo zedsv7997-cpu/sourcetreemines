@@ -24,12 +24,12 @@ test('chưa bật thì chỉ bật được; bật xong thì chọn luôn loại
   await open()
   expect(['Track / untrack files…', ...CONTENT].map(off)).toEqual([true, true, true, true, true])
   fireEvent.click(screen.getByRole('menuitem', { name: 'Initialise Repository' }))
-  const box = await dialog('Bắt đầu dùng Git LFS')
+  const box = await dialog('Start using Git LFS')
   expect(called('lfs_init')).toEqual([])
   fireEvent.click(box.getByRole('button', { name: 'Start Using Git LFS' }))
-  const track = await dialog('Các loại tệp Git LFS giữ')
+  const track = await dialog('File types kept by Git LFS')
   expect(args('lfs_init')).toEqual([{ repo: 'C:/a' }])
-  await track.findByText('Chưa có loại tệp nào.')
+  await track.findByText('No file types yet.')
   fireEvent.click(track.getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await open()
@@ -46,7 +46,7 @@ test('thêm và bỏ loại tệp, lỗi hiện tại chỗ', async () => {
   render(<App />)
   await screen.findByText('Stashes')
   await choose('Track / untrack files…')
-  const box = await dialog('Các loại tệp Git LFS giữ')
+  const box = await dialog('File types kept by Git LFS')
   fireEvent.click(await box.findByRole('button', { name: 'Remove a b.zip' }))
   await waitFor(() => expect(box.queryByText('a b.zip')).toBeNull())
   expect(args('lfs_untrack')).toEqual([{ repo: 'C:/a', pattern: 'a b.zip' }])
@@ -61,7 +61,7 @@ test('thêm và bỏ loại tệp, lỗi hiện tại chỗ', async () => {
   handlers.lfs_track = () => { throw 'LINKED\t.gitattributes' }
   fireEvent.change(input, { target: { value: '*.x' } })
   fireEvent.click(add)
-  await box.findByText(/^\.gitattributes là đường nối/)
+  await box.findByText(/^\.gitattributes is a link/)
   expect(input.value).toBe('*.x')
   // Đóng hộp thì tải lại, vì .gitattributes và các tệp khớp mẫu đã hiện là thay đổi.
   const before = called('status').length
@@ -74,8 +74,8 @@ test('lấy về, đặt vào kho và dọn tệp lớn; nhiều nơi chứa th�
   const { unmount } = render(<App />)
   await screen.findByText('Stashes')
   for (const [name, what, done] of [
-    ['Pull LFS Content', 'pull', 'Đã lấy các tệp lớn về'], ['Fetch LFS Content', 'fetch', 'Đã tải các tệp lớn'],
-    ['Checkout LFS Content', 'checkout', 'Đã đặt các tệp lớn vào kho'], ['Prune LFS Content', 'prune', 'Đã dọn các tệp lớn cũ trên máy'],
+    ['Pull LFS Content', 'pull', 'Pulled the large files'], ['Fetch LFS Content', 'fetch', 'Fetched the large files'],
+    ['Checkout LFS Content', 'checkout', 'Put the large files in place'], ['Prune LFS Content', 'prune', 'Pruned old large files on this computer'],
   ]) {
     await choose(name)
     await screen.findByText(done)
@@ -96,7 +96,7 @@ test('chuột phải vào tệp để giao cả loại tệp đó cho Git LFS', 
   render(<App />)
   await menu('ảnh/a.PSD', 'Track file type in Git LFS')
   await waitFor(() => expect(args('lfs_track')).toEqual([{ repo: 'C:/a', patterns: ['*.PSD'] }]))
-  await screen.findByText('Đã giao *.PSD cho Git LFS')
+  await screen.findByText('Tracked *.PSD in Git LFS')
   // Không có phần mở rộng thì không biết là loại gì.
   for (const name of ['Makefile', '.env']) {
     await menu(name)

@@ -104,7 +104,7 @@ fn none_one_many_and_gone() {
     let lab = on("https://gitlab.com/a/b.git");
     gitlab("store");
     let shown = account(&lab.path, &added()).unwrap();
-    assert_eq!((shown.needed, shown.gitlab, shown.github, shown.username), (true, true, false, None));
+    assert_eq!((shown.needed, shown.gitlab, shown.username), (true, true, None));
     assert_eq!(missing(&lab.path, &added()).unwrap(), Some("gitlab"));
     login_gitlab(&file, &Running::default()).unwrap();
     login_gitlab(&file, &Running::default()).unwrap();

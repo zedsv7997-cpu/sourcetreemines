@@ -56,6 +56,8 @@ test('đang đọc mà tệp đổi liên tục thì đọc xong mới đọc l�
 
 test('đang làm việc khác thì để xong mới làm mới, việc đó đã đọc lại rồi thì thôi', async () => {
   handlers.status = () => status({ files: [file('a')] })
+  // Git thật không bao giờ trả lời trong cùng một mili giây.
+  handlers.log = () => new Promise(r => setTimeout(() => r([]), 5))
   let done = () => {}
   handlers.stage = () => new Promise<void>(r => { done = r })
   await open()

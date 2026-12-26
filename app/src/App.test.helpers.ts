@@ -2,7 +2,6 @@
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach } from 'vitest'
-import { speak } from './text'
 
 type Handler = (args: Record<string, any>) => unknown
 /** Trả lời của phần Rust cho từng lệnh, mỗi test tự đổi. */
@@ -61,14 +60,13 @@ beforeEach(() => {
   localStorage.clear()
   // Lần đầu các nhóm này đóng như Sourcetree; phần lớn test cần thấy bên trong.
   for (const id of ['tags', 'remote', 'stashes', 'submodules']) localStorage.setItem(`group-${id}`, 'open')
-  speak('vi')
   handlers = {
     repos: () => ({ repos: ['C:/a', 'C:/b'], closed: [], last: 'C:/a' }),
     open_repo: ({ path }) => path,
     status: () => status(),
     log: () => [], branches: () => [branch('main', 'aaaa', { current: true })], remotes: () => [remote('origin')], tags: () => [], stashes: () => [], submodules: () => [], lfs_ready: () => false, flow: () => null, commit_files: () => [],
     rebases: () => false, orphans: () => 0,
-    account: () => ({ needed: true, username: 'toi', github: true }),
+    account: () => ({ needed: true, username: 'toi' }),
     diff_file: () => ({ text: '', cut: false, hunks: [] }),
     diff_commit: () => ({ text: '', cut: false, hunks: [] }),
     list_accounts: () => [{ name: 'toi', signedIn: true }, { name: 'khac', signedIn: true }],

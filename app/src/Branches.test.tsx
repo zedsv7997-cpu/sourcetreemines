@@ -18,12 +18,12 @@ test('chuyển sang một bản ghi: báo trước là sẽ không ở nhánh n�
   render(<App />)
   fireEvent.click(await screen.findByText('History'))
   await menu('tiêu đề bbbb', 'Checkout…')
-  const box = await asked('Chuyển sang bbbb tiêu đề bbbb?')
-  box.getByText('Bạn sẽ không ở nhánh nào. Muốn ghi tiếp từ đó thì bấm Branch để tạo nhánh trước.')
+  const box = await asked('Check out bbbb tiêu đề bbbb?')
+  box.getByText('You will not be on any branch. To commit from there, first create a branch with Branch.')
   expect(called('checkout_commit')).toEqual([])
   fireEvent.click(box.getByRole('button', { name: 'Checkout' }))
   await waitFor(() => expect(args('checkout_commit')).toEqual([{ repo: 'C:/a', id: 'bbbb' }]))
-  await screen.findByText('Đã chuyển sang bbbb')
+  await screen.findByText('Switched to bbbb')
   // Đang ở một nhánh thì không bỏ lại bản ghi nào.
   expect(called('orphans')).toEqual([])
 })
@@ -32,7 +32,7 @@ test('chuyển sang một thẻ', async () => {
   handlers.tags = () => [{ name: 'v1', id: 'bbbb' }]
   render(<App />)
   await menu('v1', 'Checkout…')
-  fireEvent.click((await asked('Chuyển sang v1?')).getByRole('button', { name: 'Checkout' }))
+  fireEvent.click((await asked('Check out v1?')).getByRole('button', { name: 'Checkout' }))
   await waitFor(() => expect(args('checkout_commit')).toEqual([{ repo: 'C:/a', id: 'bbbb' }]))
 })
 
@@ -40,8 +40,8 @@ test('rời chỗ không thuộc nhánh nào mà bỏ lại bản ghi thì hỏi
   detached(2)
   render(<App />)
   fireEvent.doubleClick(await screen.findByRole('button', { name: 'main' }))
-  const box = await asked('Bỏ lại các bản ghi này?')
-  box.getByText(/^2 bản ghi ở đây không thuộc nhánh nào/)
+  const box = await asked('Leave commits behind?')
+  box.getByText(/^2 commits here are not on any branch/)
   expect(called('checkout')).toEqual([])
   fireEvent.click(box.getByRole('button', { name: 'Checkout' }))
   await waitFor(() => expect(args('checkout')).toEqual([{ repo: 'C:/a', name: 'main', remote: false }]))
@@ -57,15 +57,15 @@ test('từ chỗ không thuộc nhánh nào sang bản ghi khác thì báo cả 
   handlers.tags = () => [{ name: 'v1', id: 'bbbb' }]
   render(<App />)
   await menu('v1', 'Checkout…')
-  const box = await asked('Chuyển sang v1?')
-  box.getByText(/^Bạn sẽ không ở nhánh nào\..* 1 bản ghi ở đây không thuộc nhánh nào/)
+  const box = await asked('Check out v1?')
+  box.getByText(/^You will not be on any branch\..* 1 commit here is not on any branch/)
 })
 
 test('tạo nhánh ngay tại chỗ thì giữ được các bản ghi đó, tạo ở chỗ khác thì hỏi', async () => {
   detached(1)
   render(<App />)
   const create = async (name: string) => {
-    fireEvent.change((await dialog('Tạo nhánh')).getByRole('textbox'), { target: { value: name } })
+    fireEvent.change((await dialog('Create branch')).getByRole('textbox'), { target: { value: name } })
     fireEvent.click(await button('Create branch'))
   }
   fireEvent.click(await button('Branch'))
@@ -74,7 +74,7 @@ test('tạo nhánh ngay tại chỗ thì giữ được các bản ghi đó, t�
   await waitFor(async () => expect((await button('Fetch')).matches(':disabled')).toBe(false))
   await menu('main', 'Create branch here…')
   await create('khác')
-  const box = await asked('Bỏ lại các bản ghi này?')
+  const box = await asked('Leave commits behind?')
   expect(called('create_branch').length).toBe(1)
   fireEvent.click(box.getByRole('button', { name: 'Create branch' }))
   await waitFor(() => expect(args('create_branch')[1]).toEqual({ repo: 'C:/a', name: 'khác', start: 'aaaa' }))
@@ -84,19 +84,19 @@ test('đổi tên nhánh: điền sẵn tên cũ, dấu cách thành gạch, nó
   handlers.branches = () => [HERE, branch('feat', 'bbbb')]
   render(<App />)
   await menu('main', 'Rename…')
-  let box = await dialog('Đổi tên nhánh main')
-  box.getByText('Chỉ đổi trên máy này, origin/main vẫn giữ tên cũ.')
+  let box = await dialog('Rename branch main')
+  box.getByText('Only on this computer. origin/main keeps its name.')
   const name = box.getByRole<HTMLInputElement>('textbox')
   expect([name.value, box.getByRole<HTMLButtonElement>('button', { name: 'Rename' }).disabled]).toEqual(['main', true])
   fireEvent.change(name, { target: { value: 'nhánh chính' } })
   box.getByText('nhánh-chính')
   fireEvent.click(box.getByRole('button', { name: 'Rename' }))
   await waitFor(() => expect(args('rename_branch')).toEqual([{ repo: 'C:/a', name: 'main', to: 'nhánh-chính' }]))
-  await screen.findByText('Đã đổi tên main thành nhánh-chính')
+  await screen.findByText('Renamed main to nhánh-chính')
   await waitFor(async () => expect((await button('Push')).matches(':disabled')).toBe(false))
   await menu('feat', 'Rename…')
-  box = await dialog('Đổi tên nhánh feat')
-  box.getByText('Chỉ đổi trên máy này.')
+  box = await dialog('Rename branch feat')
+  box.getByText('Only on this computer.')
 })
 
 test('nhánh trên remote không đổi tên hay gửi từ máy này được', async () => {

@@ -1,6 +1,6 @@
 import { FLOW_KINDS, type FlowKind, type HunkOp, type LfsContent, type ResetMode, type Side, type StashOp, type Status, type Step } from './api'
 
-/** Toàn bộ chữ của app, mỗi thứ tiếng một bộ trọn vẹn. Tên nút thì chung (`names`), còn câu chữ trong bản tiếng Việt dịch cả thuật ngữ Git. */
+/** Toàn bộ chữ của app, chỉ có tiếng Anh. Tên nút nằm riêng trong `names`. */
 
 type State = NonNullable<Status['state']>
 /** Ba câu của một việc: đang làm, làm xong, và không làm được. */
@@ -14,7 +14,7 @@ const job = (base: string, ing: string, ed: string, rest = ''): Job =>
 const SIDE: Record<Side, string> = { mine: "'Mine'", theirs: "'Theirs'" }
 const FLOW: Record<FlowKind, string> = { feature: 'Feature', release: 'Release', hotfix: 'Hotfix' }
 
-/** Tên của mọi chỗ bấm được, đặt như Sourcetree và giữ nguyên trong bản tiếng Việt. Bảng Hướng dẫn giải thích từng nút. */
+/** Tên của mọi chỗ bấm được, đặt như Sourcetree. Bảng Hướng dẫn giải thích từng nút. */
 export const names = {
   // cửa sổ và thanh trên cùng
   minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', closeWindow: 'Close',
@@ -27,7 +27,7 @@ export const names = {
   remoteAccounts: 'Remote accounts', addAccount: 'Add an account…', hostingService: 'Hosting Service', remoteAccount: 'remote account',
   addTitle: 'Add a repository', createTitle: 'Create a repository', workingPath: 'Working Copy Path', destPath: 'Destination Path', advanced: 'Advanced Options',
   deleteRepo: (name: string) => `Delete ${name}…`, deleteOnDisk: 'Delete Repository on Disk', closeTab: (name: string) => `Close tab ${name}`,
-  language: 'Language', theme: 'Appearance', themeSystem: 'Follow Windows', themeLight: 'Light', themeDark: 'Dark',
+  theme: 'Appearance', themeSystem: 'Follow Windows', themeLight: 'Light', themeDark: 'Dark',
   trustRepo: 'I trust this repo', dropRepo: 'Remove from the list', switchAccount: 'Switch account', dismiss: 'Dismiss', details: 'What Git said',
 
   // cột trái
@@ -109,7 +109,7 @@ export const names = {
   abortRun: (state: State) => `Abort ${state}`, skipRun: 'Skip', forceRun: 'Force push',
 }
 
-const en = {
+export const t = {
   ...names,
 
   // cửa sổ và thanh trên cùng
@@ -439,7 +439,7 @@ const en = {
       [names.openTerminal, 'Opens a terminal in the repo folder.'],
       [names.openFolder, 'Opens the repo folder in File Explorer.'],
       [names.openRemote, 'Opens the web page of the repo.'],
-      [names.settings, 'Light or dark, and the language.'],
+      [names.settings, 'Light or dark.'],
     ]],
     ['Push, Pull and Fetch', [
       [names.remoteBranch, 'What the branch is called on the remote. If a branch with that name is already there, your commits go into it.'],
@@ -541,433 +541,8 @@ const en = {
   ] as [string, [string, string][]][],
 }
 
-export type Text = typeof en
-
-const viec = (name: string): Job => ({ doing: `Đang ${name}…`, done: `Đã ${name}`, failed: `Không ${name} được` })
-const DO: Record<State, string> = { merge: 'gộp', rebase: 'viết lại nhánh', 'cherry-pick': 'chép', revert: 'hoàn tác' }
-
-/** `server` là tên nơi chứa repo: GitHub, hoặc "máy chủ" khi repo nằm ở chỗ khác. */
-const vi = (server: string): Text => ({
-  ...names,
-
-  detached: 'Không ở nhánh nào', pickRepo: 'Chọn thư mục kho', pickNew: 'Chọn thư mục để tạo kho mới', guideBtn: 'Hướng dẫn',
-
-  noGit: 'Không tìm thấy Git trên máy', noGitHelp: 'Cài Git cho Windows từ git-scm.com rồi mở lại ứng dụng.',
-  opening: 'Đang mở kho…', notOpened: name => `Không mở được ${name}`,
-  firstRepo: 'Thêm kho đầu tiên', firstRepoHelp: 'Bấm Add để chọn thư mục kho đang có trên máy, Clone để sao chép một kho về, hoặc Create để tạo kho mới.',
-  cloneHint: 'Sao chép dễ hơn nếu bạn đã thêm ', addHint: 'Chọn thư mục của một kho đang có trên máy.',
-
-  gitError: 'Git báo lỗi', halted: 'Đã dừng lại, có thể mới xong một phần', repoNotOpened: 'Không mở được kho', partBroken: 'Không hiện được phần này',
-  askTrust: name => `Bạn có tin kho ${name} không?`,
-  askTrustHelp: 'Kho này có cài đặt có thể chạy chương trình trên máy bạn, gửi code sang nơi khác hoặc làm lộ đăng nhập, nên chưa được mở. Chỉ tin nếu bạn tự đặt các cài đặt này hoặc biết rõ ai đặt.',
-  loading: 'Đang tải', notices: 'Thông báo',
-
-  syncWith: `Đồng bộ ${server}`, switchBranch: 'Chuyển nhánh nhanh',
-  unnamedStash: branch => branch ? `Chưa đặt tên, từ ${branch}` : 'Chưa đặt tên',
-
-  step1: 'Bước 1 · Chọn thay đổi', step2: 'Bước 2 · Ghi bản ghi',
-  changedFiles: 'Tệp thay đổi',
-  noChanges: 'Không có thay đổi nào', noChangesHelp: 'Sửa tệp trong kho rồi quay lại đây để ghi.',
-  nested: 'Thư mục này là một kho khác nằm trong kho này.',
-  message: 'Nội dung bản ghi', messagePlaceholder: 'Ghi ngắn gọn bạn vừa sửa gì (Ctrl+Enter để ghi)…',
-  amendPushed: `Bản ghi này đã có trên ${server}. Sửa xong thì phải gửi đè (Force push).`,
-
-  inProgress: (state, branch, step) => `Đang ${DO[state]}${state === 'rebase' && branch ? ` ${branch}` : ''} dở${step ? ` (bước ${step[0]}/${step[1]})` : ''}.`,
-  conflictsLeft: n => `Còn ${n} tệp xung đột: mở tệp để sửa rồi bấm Mark resolved, hoặc chuột phải để lấy nguyên một bên.`,
-  mergeReady: 'Đã hết xung đột, bấm Commit để kết thúc.', resumeReady: 'Đã hết xung đột, bấm Continue.',
-  nothingToAdd: 'Bản ghi này không còn thay đổi nào để thêm, bấm Skip this commit.',
-
-  commitList: 'Lịch sử bản ghi', commitFiles: 'Tệp trong bản ghi', headHere: 'Đang đứng ở đây',
-  searchCommits: 'Tìm bản ghi theo nội dung, tác giả hoặc mã…', noSearchResults: 'Không tìm thấy bản ghi nào khớp.',
-  copiedId: 'Đã sao chép mã bản ghi', copiedPath: 'Đã sao chép đường dẫn',
-  noCommits: 'Kho chưa có bản ghi nào', noCommitsHelp: 'Chọn vài tệp ở File Status rồi bấm Commit.',
-  stashedAt: date => `Cất lúc ${date}`,
-  fromPath: path => `từ ${path}`,
-  kinds: {
-    A: 'Thêm mới', '?': 'Chưa được theo dõi', M: 'Đã sửa', T: 'Đổi kiểu tệp', D: 'Đã xóa', R: 'Đổi tên', C: 'Bản chép', U: 'Xung đột',
-  },
-
-  noNewline: 'Cuối tệp không có dấu xuống dòng', cut: 'Thay đổi quá dài nên chỉ hiện một phần.',
-  blameList: 'Các dòng của tệp', blameCut: 'Tệp quá dài nên chỉ hiện một phần.', noLines: 'Tệp này không có dòng chữ nào.',
-  before: 'Bản cũ', after: 'Bản mới', badImage: 'Không hiện được ảnh này.', awayImage: 'Ảnh này do Git LFS giữ, chưa lấy về máy.',
-  binary: 'Tệp nhị phân, không xem được thay đổi.', newEmpty: 'Tệp mới, chưa có nội dung.', deletedEmpty: 'Tệp trống đã bị xóa.',
-  modeOnly: (from, to) => `Chỉ đổi quyền của tệp, từ ${from} sang ${to}.`,
-  renameOnly: 'Chỉ đổi tên, nội dung giữ nguyên.', same: 'Không có khác biệt về nội dung.',
-
-  deleteTitle: name => `Bỏ ${name}?`,
-  deleteHelp: files => `Remove from the list chỉ gỡ khỏi danh sách, tệp vẫn còn trên máy. Delete Repository on Disk đưa cả thư mục này vào Thùng rác của Windows${files ? `, kể cả ${files} tệp có thay đổi chưa ghi` : ''}.`,
-  whichAccount: 'Kho này dùng tài khoản GitHub nào?',
-  whichAccountHelp: 'Ứng dụng thử kết nối trước, được mới lưu. Cửa sổ lệnh cũng sẽ dùng tài khoản này cho kho.',
-  accounts: 'Tài khoản GitHub', inUse: 'đang dùng', loadingAccounts: 'Đang lấy danh sách tài khoản…',
-  testing: name => `Đang thử kết nối bằng ${name}…`,
-  noAccess: name => `${name} không có quyền vào kho này, hãy chọn tài khoản khác.`,
-  signInFirst: 'Đăng nhập trước khi thêm kho', signInFirstHelp: 'Chỉ cần một tài khoản và đăng nhập một lần. Những kho thêm sau không hỏi lại.',
-  addAccountTitle: 'Thêm tài khoản', addAccountHelp: 'Windows giữ đăng nhập của bạn, ứng dụng chỉ ghi lại tên tài khoản.', noAccountYet: 'Chưa có tài khoản nào.',
-  signInForGitLab: 'Kho này cần tài khoản GitLab', signInForGitLabHelp: 'Đăng nhập một lần, mọi kho GitLab trên máy này dùng chung.',
-  forGitLab: 'dùng cho kho GitLab',
-  noAccounts: 'Chưa có tài khoản nào. Hãy đăng nhập, hoặc lấy tài khoản GitHub có sẵn trong Windows.',
-  signIn: 'Hãy đăng nhập trên trình duyệt vừa mở…', signedOut: 'đã hết đăng nhập',
-  inWindows: 'Tài khoản có sẵn trong Windows', noneInWindows: 'Windows không có tài khoản GitHub nào khác.',
-  pickSource: 'Chọn thư mục của kho cần sao chép', intoFolder: 'Đặt trong thư mục',
-  remoteTitle: old => old ? `Sửa ${old}` : 'Thêm nơi chứa kho',
-  remoteNeeded: 'Kho này chưa nối đi đâu. Dán địa chỉ của một kho trên GitHub, GitLab… vào đây để gửi lên và lấy về được.',
-  remoteHelp: 'Địa chỉ của một kho trên GitHub, GitLab… hoặc thư mục của một kho khác.',
-  pushTitle: `Gửi lên ${server}`, pullTitle: `Lấy về từ ${server}`, fetchTitle: `Kiểm tra ${server} có gì mới`,
-  pushElsewhere: list => `Khác tên nên sẽ vào thẳng một nhánh có sẵn: ${list}. Muốn gửi thành nhánh riêng thì sửa tên ở cột Remote branch.`,
-  pullRebaseHelp: 'Các bản ghi chỉ có trên máy này được viết lại, đặt sau phần lấy về. Đừng dùng nếu bạn đã gửi chúng lên.',
-  unknownBranches: 'Chưa biết ở đó có những nhánh nào. Bấm Refresh để xem.',
-  branchTitle: 'Tạo nhánh', branchFrom: from => `Bắt đầu từ ${from}. Tạo xong sẽ chuyển sang nhánh mới.`, branchName: 'Tên nhánh',
-  renameTitle: name => `Đổi tên nhánh ${name}`,
-  renameHelp: upstream => upstream ? `Chỉ đổi trên máy này, ${upstream} vẫn giữ tên cũ.` : 'Chỉ đổi trên máy này.',
-  ignoreTitle: files => `Bỏ qua ${files} tệp?`,
-  ignoreHelp: 'Ghi thêm vào .gitignore của kho. Tệp vẫn nằm trên ổ đĩa, chỉ không hiện trong danh sách thay đổi nữa.',
-  patchTitle: 'Tạo bản vá', patchMade: 'Đã tạo bản vá', filesToPick: 'Các tệp', allFiles: 'Mọi tệp',
-  applyTitle: 'Áp dụng bản vá', patchApplied: 'Đã áp dụng bản vá', hasCommits: 'Bản vá này có cả bản ghi.', noCommitsIn: 'Bản vá này chỉ có thay đổi, không có bản ghi.',
-  patchFits: 'Bản vá khớp. Chưa có gì thay đổi, hãy bỏ đánh dấu Dry run rồi bấm OK để áp dụng thật.',
-  flowTitle: 'Bật Git-flow cho kho',
-  flowHelp: 'Git-flow đặt tên nhánh theo từng loại việc, xong việc thì gộp theo một thứ tự định sẵn. Chưa có nhánh phát triển thì nó được tạo ra, và bạn được chuyển sang đó.',
-  flowProduction: 'Nhánh chính', flowDevelop: 'Nhánh phát triển', flowPrefixes: 'Tên bắt đầu bằng:', flowBranch: type => `Nhánh ${FLOW[type]}`, flowTag: 'Thẻ',
-  flowNextTitle: 'Bước tiếp theo của Git-flow', flowNow: (type, name) => `Đang làm ${FLOW[type]}: ${name}`, flowNew: 'Bắt đầu việc mới:',
-  flowStartTitle: type => `Bắt đầu ${FLOW[type]}`, flowFinishTitle: type => `Kết thúc ${FLOW[type]}`, flowName: 'Tên', flowFrom: 'Tách từ',
-  flowAfter: 'Xong thì:', flowSteps: 'Các bước sẽ làm:',
-  stepRebase: (branch, onto) => `Đặt ${branch} lên trên ${onto}`, stepMerge: (from, into) => `Gộp ${from} vào ${into}`,
-  stepTag: (tag, branch) => `Gắn thẻ ${tag} vào ${branch}`, stepDelete: branch => `Xóa nhánh ${branch}`, stepPush: what => `Gửi ${what} lên ${server}`,
-  lfsTitle: 'Bắt đầu dùng Git LFS',
-  lfsHelp: 'Git LFS cất các tệp lớn như ảnh, video, bản thiết kế ở một chỗ riêng, nhờ vậy kho nhẹ và lấy về nhanh. Người dùng chung kho cũng cần có Git LFS, nó đi kèm Git cho Windows.',
-  lfsTrackTitle: 'Các loại tệp Git LFS giữ', lfsNew: 'Loại tệp mới', lfsNone: 'Chưa có loại tệp nào.',
-  lfsTrackHelp: 'Gõ loại tệp, ví dụ *.psd, rồi bấm Add. Danh sách nằm trong .gitattributes. Tệp có sẵn thì lần ghi tới mới chuyển sang Git LFS.',
-  addSubTitle: 'Thêm kho con', addSubHelp: 'Kho kia được lấy về ngay. Kho này chỉ thật sự có nó khi bạn bấm Commit.',
-  sourceTitle: path => `Đổi địa chỉ của kho con ${path}`, sourceHelp: 'Địa chỉ được ghi vào .gitmodules, bấm Commit thì người khác mới dùng theo.', sourceChanged: path => `Đã đổi địa chỉ của kho con ${path}`,
-  tagTitle: 'Tạo thẻ', tagOn: on => `Gắn vào ${on}.`, tagName: 'Tên thẻ', tagNote: 'Ghi chú (không bắt buộc)', tagPush: `Gửi thẻ này lên ${server} luôn`,
-  stashDialog: 'Cất tạm các thay đổi', stashHelp: 'Các tệp trở về như bản ghi cuối. Muốn lấy lại thay đổi thì bấm Apply hoặc Pop.',
-  stashName: 'Tên (không bắt buộc)', stashUntracked: 'Gồm cả tệp chưa được theo dõi',
-  resetTitle: branch => `Đưa ${branch} về bản ghi này?`,
-  resetHelp: (commit, branch) => `${commit}. Các bản ghi mới hơn sẽ không còn trên ${branch}.`,
-  resetModes: 'Làm gì với các thay đổi',
-  reset: {
-    soft: ['Soft', 'Giữ mọi thay đổi, để ở Staged files.', names.softRun],
-    mixed: ['Mixed', 'Giữ mọi thay đổi, để ở Unstaged files.', names.mixedRun],
-    hard: ['Hard', 'Đưa tệp về đúng lúc bản ghi này, xóa hết mọi thay đổi sau đó (kể cả phần chưa ghi). Không lấy lại được.', names.hardRun],
-  },
-  rearrangeTitle: branch => `Sắp xếp lại bản ghi trên ${branch}`,
-  rearrangeHelp: 'Mới nhất ở trên. Kéo một bản ghi, hoặc bấm Alt+↑ và Alt+↓, để đổi thứ tự. Bấm vào bản ghi để sửa nội dung.',
-  dropped: 'Bản ghi này sẽ bị bỏ cùng với các thay đổi trong đó.',
-  rearrangePushed: `Một số bản ghi ở đây đã có trên ${server}. Làm xong thì phải gửi đè (Force push).`,
-
-  rebaseTitle: (here, onto) => `Dời ${here} lên ${onto}?`,
-  rebaseHelp: (here, onto, pushed) => `Các bản ghi riêng của ${here} được viết lại, đặt sau ${onto}.${pushed ? ` Phần đã có trên ${server} thì sau đó phải gửi đè (Force push).` : ''}`,
-  deleteBranchTitle: (name, remote) => `Xóa nhánh ${name}${remote ? ` trên ${server}` : ''}?`,
-  deleteBranchHelp: (lost, remote) =>
-    (lost ? `${lost} bản ghi chỉ có trên nhánh này và sẽ mất.` : 'Không mất bản ghi nào: chúng đều còn ở nhánh khác.')
-      + (remote ? ' Mọi người dùng chung kho sẽ không còn thấy nhánh này.' : ''),
-  deleteTagTitle: name => `Xóa thẻ ${name}?`, deleteTagHelp: `Chỉ xóa trên máy này. Nếu đã gửi lên thì thẻ trên ${server} vẫn còn.`,
-  dropStashTitle: 'Xóa bản cất tạm này?', dropStashHelp: 'Các thay đổi trong đó sẽ mất.',
-  discardTitle: files => files > 1 ? `Bỏ thay đổi ở ${files} tệp?` : 'Bỏ thay đổi ở tệp này?',
-  discardUntracked: path => `${path} (xóa hẳn tệp)`,
-  discardHelp: gone => gone ? `Không lấy lại được. ${gone} tệp chưa được theo dõi sẽ bị xóa khỏi ổ đĩa.` : 'Không lấy lại được các thay đổi này.',
-  discardPartTitle: lines => lines ? `Bỏ ${lines} dòng thay đổi này?` : 'Bỏ đoạn thay đổi này?',
-  discardPartHelp: 'Không lấy lại được.',
-  abortTitle: state => `Hủy ${DO[state]} đang dở?`,
-  abortHelp: state => `Mọi thứ trở về như trước khi ${DO[state]}. Phần xung đột đã sửa sẽ mất.`,
-  skipTitle: 'Bỏ qua bản ghi này?',
-  skipHelp: state => state === 'rebase' ? 'Bản ghi này sẽ không còn trên nhánh sau khi viết lại xong.' : 'Phần đã sửa cho bản ghi này sẽ mất.',
-  detachTitle: what => `Chuyển sang ${what}?`, detachHelp: 'Bạn sẽ không ở nhánh nào. Muốn ghi tiếp từ đó thì bấm Branch để tạo nhánh trước.',
-  leaveTitle: 'Bỏ lại các bản ghi này?',
-  leaveHelp: lost => `${lost} bản ghi ở đây không thuộc nhánh nào, chuyển đi là không còn thấy nữa. Muốn giữ thì bấm Branch để tạo nhánh trước.`,
-  deleteRemoteTitle: name => `Bỏ ${name} khỏi kho này?`, deleteRemoteHelp: 'Chỉ bỏ trên máy này, kho ở đó vẫn nguyên. Các nhánh của nơi đó sẽ không còn hiện nữa.',
-  deleteSubTitle: path => `Xóa kho con ${path}?`,
-  deleteSubHelp: 'Thư mục của nó bị xóa khỏi ổ đĩa, kể cả những tệp Git đang bỏ qua. Trong đó còn thay đổi chưa ghi thì Git từ chối. Xóa xong thì bấm Commit để kho này bỏ hẳn nó.',
-  stopTitle: files => `Thôi theo dõi ${files} tệp?`,
-  stopHelp: 'Tệp vẫn nằm trên máy này. Ghi và gửi lên xong thì kho không còn tệp này nữa, máy khác lấy về sẽ bị xóa tệp.',
-  takeTitle: (side, files) => `Lấy nguyên bản ${SIDE[side]} cho ${files} tệp?`,
-  takeHelp: (state, here) => {
-    const theirs = { merge: 'nhánh được gộp vào', rebase: 'bản ghi của chính bạn đang được viết lại', 'cherry-pick': 'bản ghi được chép', revert: 'bản cũ, trước bản ghi được hoàn tác' }
-    return `${SIDE.mine} là ${state === 'rebase' ? 'nhánh đích mà bạn đang dời tới' : `nhánh đang đứng${here ? `, ${here}` : ''}`}. ${SIDE.theirs} là ${state ? theirs[state] : 'bản cất tạm'}. Bên kia và mọi phần bạn đã sửa trong các tệp này sẽ mất.`
-  },
-  forceTitle: branch => `Gửi đè ${branch} lên ${server}?`,
-  forceHelp: (lost, target) => lost
-    ? `${lost} bản ghi dưới đây trên ${target} sẽ bị thay bằng nhánh trên máy. Git sẽ từ chối nếu ở đó có bản ghi bạn chưa từng lấy về.`
-    : `Không có bản ghi nào trên ${target} bị mất.`,
-
-  fetched: behind => behind ? `Đã kiểm tra, có ${behind} bản ghi mới để lấy về` : 'Đã kiểm tra, không có gì mới',
-  jobs: {
-    clone: viec('sao chép kho'),
-    deleteRepo: name => viec(`xóa ${name}`),
-    fetch: viec('kiểm tra'),
-    pull: viec(`lấy từ ${server} về`),
-    push: branch => viec(`gửi ${branch ? `${branch} ` : ''}lên ${server}`),
-    forcePush: branch => viec(`gửi đè ${branch} lên ${server}`),
-    commit: branch => viec(branch ? `ghi vào ${branch}` : 'ghi'),
-    amend: viec('sửa bản ghi cuối'),
-    stage: viec('chọn'),
-    unstage: viec('bỏ chọn'),
-    discard: viec('bỏ thay đổi'),
-    part: (op, lines) => viec(`${{ stage: 'chọn', unstage: 'bỏ chọn', discard: 'bỏ' }[op]} ${lines ? `${lines} dòng` : 'đoạn này'}`),
-    checkout: name => viec(`chuyển sang ${name}`),
-    merge: (from, into) => viec(`gộp ${from} vào ${into}`),
-    rebase: (branch, onto) => viec(`dời ${branch} lên ${onto}`),
-    rearrange: branch => viec(`viết lại nhánh ${branch}`),
-    cherryPick: (id, onto) => viec(`chép ${id} vào ${onto}`),
-    revert: id => viec(`hoàn tác ${id}`),
-    reset: (branch, id) => viec(`đưa ${branch} về ${id}`),
-    resume: (step, state) => ({
-      continue: { doing: `Đang tiếp tục ${DO[state]}…`, done: `Đã ${DO[state]} xong`, failed: `Không tiếp tục ${DO[state]} được` },
-      skip: viec('bỏ qua bản ghi này'),
-      abort: viec(`hủy ${DO[state]}`),
-    })[step],
-    createBranch: name => viec(`tạo nhánh ${name}`),
-    renameBranch: (name, to) => viec(`đổi tên ${name} thành ${to}`),
-    deleteRemote: name => viec(`bỏ ${name}`),
-    take: side => viec(`lấy bản ${SIDE[side]}`),
-    ignore: viec('thêm vào .gitignore'),
-    stopTracking: viec('thôi theo dõi'),
-    deleteBranch: (name, remote) => viec(`xóa nhánh ${name}${remote ? ` trên ${server}` : ''}`),
-    createTag: name => viec(`tạo thẻ ${name}`),
-    pushTag: name => viec(`gửi thẻ ${name} lên ${server}`),
-    deleteTag: name => viec(`xóa thẻ ${name}`),
-    updateSubmodule: path => viec(path ? `cập nhật kho con ${path}` : 'lấy các kho con về'),
-    addSubmodule: path => viec(`thêm kho con ${path}`),
-    deleteSubmodule: path => viec(`xóa kho con ${path}`),
-    initFlow: viec('bật Git-flow cho kho'),
-    finishFlow: name => viec(`kết thúc nhánh ${name}`),
-    lfs: what => viec({ pull: 'lấy các tệp lớn về', fetch: 'tải các tệp lớn', checkout: 'đặt các tệp lớn vào kho', prune: 'dọn các tệp lớn cũ trên máy' }[what]),
-    trackType: types => viec(`giao ${types} cho Git LFS`),
-    stash: viec('cất tạm các thay đổi'),
-    stashOp: op => viec({ apply: 'lấy bản cất ra', pop: 'lấy bản cất ra và xóa nó', drop: 'xóa bản cất' }[op]),
-  },
-
-  errors: {
-    BUSY: () => 'Đang có việc khác chạy.',
-    POINTS_AWAY: path => `${path} là một kho khác và dẫn sang máy khác. Mở kho này thì Windows gửi thông tin đăng nhập tới máy đó, nên ứng dụng chưa thêm vào. Hãy xóa ${path}/.git rồi thêm lại.`,
-    FAR_PATH: what => `Đã dừng lại vì trong bản ghi có ${what}. Làm tiếp thì Windows có thể gửi thông tin đăng nhập của bạn sang máy khác.`,
-    UNTRUSTED: () => 'Cài đặt của kho vừa thay đổi. Hãy xem lại các cài đặt đó rồi làm lại.',
-    UNKNOWN_REPO: () => 'Kho này không còn trong danh sách. Hãy thêm lại.',
-    BAD_NAME: name => `Tên không hợp lệ: ${name}`,
-    BAD_ID: () => 'Mã bản ghi không hợp lệ.',
-    BAD_ACCOUNT: () => 'Tên tài khoản không hợp lệ.',
-    LOGIN_FAILED: why => `Chưa đăng nhập được GitLab, hãy thử lại. ${why}`,
-    SIGNED_OUT: name => `Tài khoản ${name} không còn đăng nhập trên máy này. Hãy đăng nhập lại hoặc chọn tài khoản khác.`,
-    EXIT: code => `Git dừng với mã ${code}.`,
-    NESTED: path => `${path} là một kho khác nên ứng dụng không đụng tới. Muốn làm gì bên trong thì mở kho đó.`,
-    LINKED: path => `${path} là đường nối, hoặc nằm trong thư mục nối, sang chỗ khác trên ổ đĩa nên ứng dụng không đụng tới.`,
-    GONE: path => `${path} không còn trên ổ đĩa. Bấm F5 để xem lại.`,
-    BIG_IMAGE: () => 'Ảnh lớn hơn 20 MB nên không hiện.',
-    CANT_DISCARD: path => `Không bỏ thay đổi ở ${path} được. Bấm F5 rồi thử lại.`,
-    CHANGED: path => `${path} đã thay đổi. Hãy xem lại rồi thử lại.`,
-    NO_STATE: () => 'Không còn việc nào đang dở.',
-    STASH_CHANGED: () => 'Danh sách cất tạm đã thay đổi. Hãy xem lại rồi thử lại.',
-    BRANCH_CHANGED: () => 'Nhánh đã thay đổi. Hãy mở lại phần sắp xếp.',
-    DIRTY: () => 'Còn thay đổi chưa ghi. Bấm Commit hoặc Stash trước đã.',
-    NO_REMOTE: () => 'Kho này chưa nối với GitHub hay máy chủ nào khác.',
-    DETACHED: () => 'Bạn không ở nhánh nào. Hãy chuyển sang một nhánh (Checkout) trước đã.',
-    UNKNOWN_REMOTE: name => `Không rõ ${name} nằm ở đâu.`,
-    NOT_DELETED: path => `${path} vẫn còn trên máy. Có thể chương trình khác đang dùng thư mục này, hãy đóng nó rồi thử lại. Cả ổ đĩa hoặc thư mục cá nhân thì không xóa được từ đây.`,
-    BAD_FOLDER: path => `Hãy ghi đủ đường dẫn thư mục, bắt đầu từ ổ đĩa, ví dụ C:\\code\\web. Không dùng được: ${path}`,
-    NO_WEB: () => 'Nơi chứa kho này không có trang web.',
-    NOT_GITHUB: () => 'Kho này không nối với https://github.com.',
-    URL_SECRET: () => 'Địa chỉ này có kèm mật khẩu hoặc mã đăng nhập, Git sẽ lưu nó thành chữ thường trên máy. Hãy xóa phần đứng trước dấu @, rồi đăng nhập bằng tài khoản.',
-    BROKEN_LIST: why => `Danh sách kho bị hỏng: ${why}`,
-    RESOLVED: path => `${path} không còn xung đột.`,
-    FAR_PATCH: what => `Bản vá này có ghi ${what}. Áp dụng nó thì Windows có thể gửi thông tin đăng nhập của bạn sang máy khác, nên ứng dụng không dùng.`,
-    NOT_A_PATCH: () => 'Tệp này không phải là bản vá.',
-    EMPTY_PATCH: () => 'Không có gì để đưa vào bản vá: phần đã chọn không thay đổi tệp nào, hoặc là bản ghi gộp.',
-    FLOW_STOPPED: branch => `Có xung đột nên đang dừng giữa chừng. Sửa các tệp ở File Status, bấm Mark resolved rồi làm nốt việc gộp. Sau đó vào Git-flow kết thúc ${branch} lần nữa, phần đã xong được bỏ qua.`,
-    FLOW_BEHIND: branch => `Nhánh ${branch} trên ${server} có bản ghi mà máy này chưa có. Chuyển sang nhánh đó, bấm Pull rồi làm lại.`,
-    EXISTS: name => `Ở đó đã có ${name} nên chưa ghi gì. Hãy chọn tên khác.`,
-    UNFINISHED: () => 'Đang có việc dở. Làm tiếp hoặc hủy nó ở File Status trước đã.',
-    SUB_ORPHANS: path => `Trong kho con ${path} có bản ghi chưa nhánh nào giữ, chuyển đi thì không còn thấy chúng. Hãy mở kho con đó, bấm Branch để tạo nhánh, rồi cập nhật lại.`,
-    SUB_LEFT: path => `Kho con ${path} chưa đi theo nên đang hiện là đã thay đổi. Chuột phải vào nó trong Submodules rồi bấm Update để làm lại và xem lý do.`,
-  },
-
-  hints: {
-    account: 'Tài khoản đang dùng không có quyền vào kho này, hoặc đã hết hạn đăng nhập.',
-    pullFirst: `Trên ${server} có bản ghi mà máy này chưa có. Bấm Pull trước rồi Push lại.`,
-    tagTaken: `Trên ${server} đã có thẻ cùng tên gắn vào bản ghi khác. Xóa thẻ ở đó trước, hoặc đặt tên khác.`,
-    tagDiffers: `Có thẻ trên máy khác với thẻ cùng tên trên ${server} nên được giữ nguyên. Muốn lấy theo ${server} thì đánh dấu Overwrite Local Tags (--force).`,
-    unrelated: `Kho trên máy và kho trên ${server} được tạo riêng nên không có bản ghi nào chung. Bấm Pull lại và đánh dấu Rebase instead of merge để đặt bản ghi của bạn sau phần ở đó.`,
-    stagedOnly: 'Phần đã chọn của tệp không có trong bản ghi cuối và cũng khác tệp trên ổ đĩa, làm tiếp thì sẽ mất. Hãy ghi hoặc bỏ chọn nó trước.',
-    unseen: `Trên ${server} có bản ghi bạn chưa từng lấy về nên không gửi đè. Bấm Fetch rồi xem lại trước.`,
-    overwrite: 'Các tệp bạn đang sửa sẽ bị ghi đè. Bấm Commit hoặc Stash, hay chuyển chúng đi chỗ khác trước.',
-    dirty: 'Còn thay đổi chưa ghi. Bấm Commit hoặc Stash trước đã.',
-    unmerged: 'Vẫn còn tệp xung đột. Sửa chúng ở File Status trước đã.',
-    conflict: 'Có xung đột. Sửa các tệp ở File Status rồi bấm Mark resolved.',
-    unfinished: 'Đang có việc dở. Làm tiếp hoặc hủy nó ở File Status trước đã.',
-    nothing: 'Không có gì thay đổi nên không tạo bản ghi mới.',
-    noLfs: 'Máy này chưa có Git LFS. Hãy cài lại Git cho Windows từ git-scm.com, Git LFS đi kèm trong đó.',
-    hookTaken: 'Kho này đã có hook riêng nên Git LFS không ghi đè. Muốn dùng cả hai thì bấm Terminal và chạy git lfs update --manual để xem cách ghép.',
-    lfsQuota: `Kho này đã dùng hết dung lượng Git LFS trên ${server}.`,
-    lfsGone: `Trên ${server} không có một số tệp lớn. Có thể người thêm chúng chưa gửi lên.`,
-    lfsUnsent: `Có tệp lớn chưa nằm trên ${server} nên chưa dọn gì. Bấm Push trước rồi làm lại.`,
-    localSub: 'Kho con này lấy từ một thư mục trên máy của người thêm nó, nên Git không lấy về. Nếu biết kho đó ở đâu thì chuột phải vào nó và bấm Change source URL….',
-    lostSub: 'Nơi chứa kho con không có bản ghi mà kho này cần. Có thể người viết chưa gửi bản ghi đó lên.',
-    dirtySub: 'Trong kho con còn thay đổi chưa ghi, hoặc có bản ghi mà kho này chưa ghi lại. Mở kho con để xử lý trước đã.',
-    gitmodules: 'Tệp .gitmodules đang có thay đổi chưa chọn. Hãy chọn hoặc bỏ thay đổi đó trước.',
-    emptySub: 'Kho đó chưa có bản ghi nào nên chưa thêm vào được.',
-    noBranch: 'Kho đó không có nhánh này.',
-    misfit: 'Bản vá không khớp với các tệp ở đây nên chưa có gì thay đổi. Có thể các tệp đã khác đi, hoặc cần sửa Base Path và Strip.',
-    offline: 'Không kết nối được. Kiểm tra mạng rồi thử lại.',
-    nameTaken: 'Tên này đã có rồi.',
-    nameClash: 'Tên này vướng một nhánh có sẵn: không thể có cả a và a/b.',
-    badName: 'Git không nhận tên này. Đừng dùng dấu cách và các ký tự ~ ^ : ? * [ \\',
-    whoAreYou: 'Git chưa biết tên và email của bạn. Bấm Terminal và chạy một lần: git config --global user.name "…" và git config --global user.email "…"',
-    locked: 'Có chương trình Git khác đang chạy trong kho này. Đợi nó xong rồi thử lại.',
-    noUpstream: `Nhánh này chưa có trên ${server} nên không có gì để lấy về. Hãy bấm Push trước.`,
-    branchGone: `Nhánh này không còn trên ${server}. Bấm Fetch và đánh dấu Prune để bỏ nó khỏi danh sách.`,
-    diverged: `Nhánh này và ${server} đều có bản ghi mới, mà Git chưa được dặn cách ghép. Muốn gộp thì bấm Terminal và chạy một lần: git config --global pull.rebase false`,
-    otherFolder: 'Nhánh này đang được mở ở một thư mục khác.',
-    protected: `Nhánh này được bảo vệ trên ${server} nên không gửi thẳng lên được.`,
-    defaultBranch: `Đây là nhánh chính của kho trên ${server}. Muốn xóa thì đổi nhánh chính ở đó trước.`,
-    privateEmail: 'GitHub từ chối vì có bản ghi chứa email riêng tư của bạn. Hãy cho phép, hoặc dùng địa chỉ GitHub cấp, ở phần cài đặt email trên GitHub.',
-    tooBig: 'GitHub không nhận tệp lớn hơn 100 MB.',
-    gone: 'Thư mục này không còn nữa. Nếu bạn đã chuyển hoặc xóa nó thì chuột phải vào tab của kho để gỡ nó khỏi danh sách.',
-    notRepo: 'Thư mục này không phải là kho Git.',
-    notYours: 'Thư mục này thuộc về người dùng Windows khác nên Git không mở.',
-    folderTaken: 'Đã có thư mục cùng tên và nó không trống.',
-  },
-
-  guideTitle: 'Hướng dẫn sử dụng',
-  guide: [
-    ['Trang New tab', [
-      [names.local, 'Các kho trên máy này. Bấm đúp để mở, chuột phải để có thêm việc.'],
-      [names.deleteOnDisk, 'Chuột phải vào kho rồi bấm Delete. Đưa cả thư mục của kho vào Thùng rác của Windows.'],
-      [names.remoteTab, 'Các tài khoản GitHub và GitLab. Bấm dấu + để thêm, dấu X để gỡ khỏi ứng dụng.'],
-      [names.clone, 'Sao chép một kho về máy.'],
-      [names.add, 'Mở một kho đang có trên máy.'],
-      [names.create, 'Tạo kho mới trong một thư mục.'],
-    ]],
-    ['Thanh công cụ', [
-      [names.commitNav, 'Mở File Status để ghi thay đổi: bấm dấu + ở các tệp cần ghi, gõ nội dung rồi bấm Commit ở góc dưới. Số trên nút là số tệp đang thay đổi.'],
-      [names.pull, `Lấy bản ghi mới trên ${server} về nhánh đang đứng, chọn được lấy ở đâu và nhánh nào. Số trên nút là số bản ghi đang chờ lấy về.`],
-      [names.push, `Gửi bản ghi trên máy này lên ${server}, chọn được gửi những nhánh nào. Số trên nút là số bản ghi chưa gửi.`],
-      [names.forcePush, `Gửi đè, nằm trong menu Repository. Thay nhánh trên ${server} bằng nhánh trên máy, dùng khi bạn đã sửa các bản ghi từng gửi lên.`],
-      [names.fetch, `Kiểm tra ${server} có gì mới, chưa đụng tới nhánh đang đứng.`],
-      [names.newBranch, 'Tạo nhánh mới từ chỗ đang đứng rồi chuyển sang nhánh đó.'],
-      [names.mergeBtn, 'Gộp một nhánh khác vào nhánh đang đứng.'],
-      [names.stash, 'Cất tạm các thay đổi sang một bên, tệp trở về như bản ghi cuối. Lấy lại bằng Apply hoặc Pop.'],
-      [names.discardRun, 'Bỏ hẳn mọi thay đổi chưa chọn, không lấy lại được nên luôn hỏi lại trước.'],
-      [names.newTag, 'Gắn thẻ vào bản ghi đang đứng, ví dụ v1.0.'],
-      [names.openTerminal, 'Mở cửa sổ lệnh tại thư mục kho.'],
-      [names.openFolder, 'Mở thư mục kho trên máy.'],
-      [names.openRemote, 'Mở trang web của kho.'],
-      [names.settings, 'Đổi giao diện sáng hoặc tối, đổi ngôn ngữ.'],
-    ]],
-    ['Hộp Push, Pull và Fetch', [
-      [names.remoteBranch, `Tên của nhánh khi nằm trên ${server}. Ở đó đã có nhánh tên này thì bản ghi của bạn vào thẳng nhánh đó.`],
-      [names.trackCol, `Gắn nhánh trên máy với nhánh trên ${server}, để biết lấy về từ đâu và đếm được số bản ghi trên nút.`],
-      [names.pushTags, 'Gửi kèm mọi thẻ trên máy này.'],
-      [names.mergeCommit, 'Bỏ đánh dấu nếu muốn xem lại phần vừa gộp rồi mới ghi.'],
-      [names.mergeLog, 'Liệt kê các bản ghi được gộp trong nội dung của bản ghi gộp.'],
-      [names.mergeNoFf, 'Luôn tạo một bản ghi gộp, kể cả khi nhánh trên máy không có bản ghi riêng.'],
-      [names.pullRebase, 'Đặt các bản ghi của bạn sau phần lấy về thay vì gộp. Đừng dùng cho bản ghi đã gửi lên.'],
-      [names.prune, `Bỏ khỏi danh sách những nhánh đã bị xóa trên ${server}.`],
-      [`${names.fetchTags}, ${names.fetchForce}`, `Lấy về mọi thẻ. Lựa chọn thứ hai còn thay các thẻ trên máy khác với thẻ trên ${server}.`],
-    ]],
-    ['Cột trái', [
-      [names.changes, 'Các tệp đang thay đổi. Chọn tệp và ghi ở đây.'],
-      [names.history, 'Mọi bản ghi và sơ đồ nhánh. Chuột phải vào một bản ghi để có thêm việc.'],
-      [names.search, 'Tìm bản ghi trong cả lịch sử theo nội dung, tác giả hoặc mã. Ô bên dưới để lọc nhánh, thẻ và bản cất tạm.'],
-      [names.branches, 'Nhánh trên máy này. Bấm để xem trong History, bấm đúp để chuyển sang, chuột phải để có thêm việc.'],
-      [names.remote, `Những nơi kho này nối tới và các nhánh ở đó, tính tới lần kiểm tra gần nhất. Chuột phải vào tên để kiểm tra, lấy về, gửi lên, sửa hoặc bỏ.`],
-      [`${names.addRemote.replace('…', '')}, ${names.newRemote}`, 'Nối kho với GitHub, GitLab… Nằm trong menu Repository và khi chuột phải vào Remotes.'],
-      [names.tags, 'Các thẻ. Bấm để xem trong History.'],
-      [names.stashes, 'Các thay đổi đã cất tạm. Bấm để xem bên trong.'],
-      [names.submodules, 'Các kho con, tức là kho khác nằm trong kho này. Chỉ hiện khi có. Tên mờ là chưa có trên máy.'],
-    ]],
-    [names.changes, [
-      [`${names.stageAll}, ${names.stageSelected}`, 'Chọn thay đổi để đưa vào bản ghi tới. Dấu + ở cuối dòng cũng vậy.'],
-      [`${names.unstageAll}, ${names.unstageSelected}`, 'Bỏ chọn, không đưa vào bản ghi tới, thay đổi vẫn còn. Dấu − ở cuối dòng cũng vậy.'],
-      ['Ctrl, Shift', 'Giữ một trong hai phím rồi bấm để chọn nhiều tệp, Ctrl+A chọn cả danh sách. Sau đó bấm nút phía trên danh sách hoặc chuột phải.'],
-      [`${names.stagePart(0)}, ${names.unstagePart(0)}`, 'Chỉ làm với một đoạn của tệp. Bấm hoặc kéo qua các dòng thay đổi để chỉ làm với các dòng đó, bấm Esc để bỏ chọn dòng.'],
-      [names.discard, 'Trong menu chuột phải của tệp. Bỏ hẳn thay đổi, không lấy lại được nên luôn hỏi lại trước.'],
-      [names.amend, 'Sửa bản ghi cuối thay vì tạo bản ghi mới.'],
-      [`${names.openFile}, ${names.showFile}, ${names.copyPath}`, 'Trong menu chuột phải của tệp: mở bằng VS Code (máy không có thì Notepad), mở thư mục chứa tệp, chép đường dẫn.'],
-      [names.blame, 'Trong menu chuột phải của tệp, cả ở đây lẫn trong một bản ghi. Cho biết từng dòng do ai sửa lần cuối và ở bản ghi nào. Bấm đúp vào dòng để tới bản ghi đó.'],
-      [names.ignore, 'Với tệp chưa được theo dõi: ghi vào .gitignore để tệp không hiện trong danh sách nữa.'],
-      [names.stopTracking, 'Đưa tệp ra khỏi kho nhưng vẫn giữ tệp trên máy này.'],
-      [names.resolved, 'Khi có xung đột: mở tệp để sửa, sửa xong thì đánh dấu là đã xử lý.'],
-      [`${names.takeSide.mine}, ${names.takeSide.theirs}`, `Khi có xung đột: lấy nguyên tệp của một bên, bỏ bên kia. ${SIDE.mine} là nhánh đang đứng, ${SIDE.theirs} là phần đang được đưa vào. Riêng lúc viết lại nhánh thì ${SIDE.theirs} mới là bản ghi của bạn.`],
-      ['Ảnh', `Hiện hai bản cạnh nhau, bản cũ bên trái. Khi có xung đột thì bên trái là ${SIDE.mine}, bên phải là ${SIDE.theirs}.`],
-      [`${names.resume}, ${names.skip}, Abort`, 'Khi có việc dừng giữa chừng: làm tiếp, bỏ qua bản ghi này, hoặc hủy để trở về như trước khi làm.'],
-    ]],
-    ['Chuột phải vào nhánh hoặc thẻ', [
-      [names.checkout, 'Chuyển sang nhánh này.'],
-      [names.pushBranch, 'Mở hộp Push, đánh dấu sẵn nhánh này.'],
-      [names.renameBranch, `Đổi tên nhánh trên máy này. Nhánh trên ${server} vẫn giữ tên cũ.`],
-      [names.mergeInto('…'), 'Gộp nhánh này vào nhánh đang đứng.'],
-      [names.rebaseOnto('…'), 'Dời nhánh: viết lại các bản ghi riêng của nhánh đang đứng, đặt sau nhánh này.'],
-      [names.pushTag, `Gửi thẻ lên ${server}.`],
-      [`${names.deleteBranch}, ${names.deleteTag}`, 'Xóa nhánh hoặc thẻ. Nếu có bản ghi sẽ mất thì được báo trước.'],
-    ]],
-    ['Chuột phải vào bản ghi', [
-      [names.checkoutHere, 'Đưa các tệp về đúng lúc bản ghi này, khi đó bạn không ở nhánh nào. Thẻ cũng có mục này.'],
-      [`${names.branchHere}, ${names.tagHere}`, 'Tạo nhánh hoặc gắn thẻ tại bản ghi này.'],
-      [names.cherryPick('…'), 'Chép bản ghi của nhánh khác vào nhánh đang đứng.'],
-      [names.revert, 'Hoàn tác: tạo bản ghi mới làm ngược lại bản ghi này.'],
-      [names.rearrange, 'Sắp xếp lại các bản ghi từ đây trở đi: đổi thứ tự, sửa nội dung, gộp vào bản ghi ngay bên dưới (Squash) hoặc bỏ đi (Drop).'],
-      [names.resetHere('…'), 'Đưa nhánh đang đứng về bản ghi này. Bạn chọn giữ hay xóa các thay đổi sau đó.'],
-    ]],
-    ['Bản vá', [
-      [names.createPatch, 'Trong menu Actions và khi chuột phải vào bản ghi. Ghi các tệp đang thay đổi, hoặc vài bản ghi, thành một tệp để gửi cho người khác.'],
-      [names.applyPatch, 'Trong menu Actions. Đưa các thay đổi trong một tệp như vậy vào kho. Không khớp ở một chỗ thì không tệp nào bị đổi.'],
-      [names.patchMode, 'Sửa tệp trên ổ đĩa, chỉ đưa vào phần đã chọn, hoặc tạo lại đúng các bản ghi với tên người viết. Cách cuối chỉ có khi bản vá có bản ghi.'],
-      [names.dryRun, 'Chỉ thử xem bản vá có khớp không.'],
-      [`${names.basePath}, ${names.strip}`, 'Thư mục của kho để đặt các tệp vào, và số thư mục bỏ đi ở đầu mỗi tên trong bản vá. Thường để nguyên.'],
-    ]],
-    [names.flow, [
-      [`${names.flow}, ${names.flowNext}`, 'Cho biết nên làm gì tiếp: kết thúc nhánh đang đứng, hoặc bắt đầu việc mới. Nút trên thanh công cụ cũng vậy. Kho chưa bật Git-flow thì bật trước.'],
-      [names.flowInit, 'Trong menu Repository, mục Git-flow. Đặt tên nhánh chính, nhánh phát triển và chữ đứng đầu tên từng loại nhánh.'],
-      [FLOW_KINDS.map(names.flowStart).join(', '), 'Tạo nhánh cho một tính năng mới, một bản sắp phát hành, hoặc một bản sửa gấp. Hai loại đầu tách từ nhánh phát triển, loại cuối tách từ nhánh chính.'],
-      [FLOW_KINDS.map(names.flowFinish).join(', '), 'Gộp nhánh đã xong vào đúng chỗ rồi xóa nó. Feature vào nhánh phát triển. Release và Hotfix vào cả hai nhánh, có gắn thẻ. Dừng vì xung đột thì sửa xong rồi kết thúc lần nữa.'],
-    ]],
-    [names.lfs, [
-      [names.lfsInit, 'Trong menu Repository, mục Git LFS. Bật Git LFS cho kho này: tệp lớn được cất ở một chỗ riêng nên kho nhẹ đi.'],
-      [`${names.lfsTrack}, ${names.trackType}`, 'Chọn loại tệp nào do Git LFS giữ. Mục sau nằm trong menu chuột phải của tệp. Xong thì ghi lại .gitattributes và các tệp đó.'],
-      [names.lfsPull, 'Lấy các tệp lớn của bản ghi đang đứng về và đặt vào kho. Chỉ cần khi thấy thiếu chúng.'],
-      [`${names.lfsFetch}, ${names.lfsCheckout}`, 'Hai nửa của mục trên: chỉ tải về, hoặc chỉ đặt vào kho những tệp đã tải.'],
-      [names.lfsPrune, `Dọn các tệp lớn cũ khỏi máy này, chỉ những tệp trên ${server} cũng có.`],
-    ]],
-    ['Kho con', [
-      [names.addSubmodule, 'Trong menu Repository. Đặt một kho khác vào trong kho này. Kho này chỉ ghi lại đang dùng bản ghi nào của kho đó.'],
-      [names.openSubmodule, 'Mở kho con trong tab riêng, chưa có trên máy thì lấy về trước. Bấm đúp cũng vậy.'],
-      [names.updateSubmodule, 'Đưa kho con tới đúng bản ghi mà kho này cần. Khi chuyển nhánh, gộp hay lấy về, kho con nào đang đúng bản ghi thì tự đi theo.'],
-      [names.recurse, 'Ở trang Clone, trong phần Advanced Options, và trong hộp Add Submodule. Lấy luôn các kho con nằm bên trong.'],
-      [names.sourceBranch, 'Nhánh cần lấy khi thêm. Để trống thì lấy nhánh chính.'],
-      [names.changeSource, 'Dùng khi kho đó đã dời sang địa chỉ khác.'],
-      [names.deleteSubmodule, 'Bỏ kho con khỏi kho này và xóa thư mục của nó, xong thì bấm Commit.'],
-    ]],
-    [names.stashes, [
-      [names.apply, 'Lấy thay đổi ra và giữ lại bản cất.'],
-      [names.pop, 'Lấy thay đổi ra rồi xóa bản cất.'],
-    ]],
-    ['Tab và phím tắt', [
-      ['+', 'Mở tab mới có danh sách kho trên máy. Bấm đúp vào kho để mở, chuột phải để gỡ khỏi danh sách.'],
-      ['Phím tắt', 'Giống Sourcetree, ghi ngay bên phải từng mục trong menu.'],
-      ['Ctrl+W', 'Đóng tab đang mở, giống nút X hoặc bấm chuột giữa. Kho vẫn còn trong danh sách.'],
-      ['Ctrl+Tab', 'Sang tab kế tiếp. Giữ thêm Shift thì về tab trước.'],
-      ['Ctrl+1, Ctrl+2, Ctrl+3', `${names.changes}, ${names.history} và ${names.search}.`],
-      ['Ctrl+Enter', 'Ghi, khi đang gõ nội dung bản ghi.'],
-      ['F5', 'Làm mới. Ít khi cần tới, vì thay đổi trong kho tự hiện ra.'],
-    ]],
-  ],
-})
-
-const texts = { vi, en: () => en }
-export type Lang = keyof typeof texts
-export const LANGS: [Lang, string][] = [['vi', 'Tiếng Việt'], ['en', 'English']]
-
-/** Thứ tiếng đang dùng. Đổi bằng `speak`, sau đó phải vẽ lại cả app. */
-export let lang: Lang = 'vi'
-export let t: Text
-export function speak(to: Lang, github = false) {
-  lang = to
-  t = texts[to](github ? 'GitHub' : 'máy chủ')
-  document.documentElement.lang = to
-  localStorage.setItem('lang', to)
-}
-speak(localStorage.getItem('lang') === 'en' ? 'en' : 'vi')
-
 /** Câu của Git và lời giải thích ứng với nó, câu cụ thể đứng trước. */
-const KNOWN: [RegExp, keyof Text['hints']][] = [
+const KNOWN: [RegExp, keyof typeof t.hints][] = [
   [/GH007|publish a private email/i, 'privateEmail'],
   [/GH001|exceeds GitHub's file size limit/i, 'tooBig'],
   [/GH006|GH013|protected branch|rule violations/i, 'protected'],

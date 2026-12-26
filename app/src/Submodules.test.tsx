@@ -32,7 +32,7 @@ test('kho con chưa có trên máy thì lấy về rồi mới mở, lấy khôn
   handlers.update_submodule = () => { throw 'fatal: remote error: upload-pack: not our ref abc' }
   render(<App />)
   await menu('moi', 'Open')
-  await screen.findByText('Nơi chứa kho con không có bản ghi mà kho này cần. Có thể người viết chưa gửi bản ghi đó lên.')
+  await screen.findByText('The place that holds the submodule does not have the commit this repo needs. Whoever made that commit may not have pushed it yet.')
   expect(called('open_repo')).toEqual([])
   handlers.update_submodule = () => null
   await menu('moi', 'Open')
@@ -45,28 +45,28 @@ test('cập nhật, đổi địa chỉ và xóa từ menu chuột phải', asyn
   render(<App />)
   await menu('nhom/phu', 'Update')
   await waitFor(() => expect(args('update_submodule')).toEqual([{ repo: 'C:/a', path: 'nhom/phu' }]))
-  await screen.findByText('Đã cập nhật kho con nhom/phu')
+  await screen.findByText('Updated submodule nhom/phu')
 
   await menu('nhom/phu', 'Change source URL…')
-  const box = await dialog('Đổi địa chỉ của kho con nhom/phu')
+  const box = await dialog('Change the address of submodule nhom/phu')
   expect(value(box, 'Source URL')).toBe(OPEN.url)
   expect(box.getByRole<HTMLButtonElement>('button', { name: 'OK' }).disabled).toBe(true)
   handlers.set_submodule_url = () => { throw 'URL_SECRET' }
   type(box, 'Source URL', ' https://example.com/x ')
   click(box, 'OK')
-  await box.findByText(/có kèm mật khẩu/)
+  await box.findByText(/contains a password/)
   handlers.set_submodule_url = () => null
   click(box, 'OK')
-  await screen.findByText('Đã đổi địa chỉ của kho con nhom/phu')
+  await screen.findByText('Changed the address of submodule nhom/phu')
   expect(args('set_submodule_url').at(-1)).toEqual({ repo: 'C:/a', path: 'nhom/phu', url: 'https://example.com/x' })
   expect(screen.queryByRole('dialog')).toBeNull()
 
   await menu('nhom/phu', 'Delete…')
-  await screen.findByRole('alertdialog', { name: 'Xóa kho con nhom/phu?' })
+  await screen.findByRole('alertdialog', { name: 'Delete submodule nhom/phu?' })
   expect(called('remove_submodule')).toEqual([])
   handlers.remove_submodule = () => { throw 'error: the following file has local modifications:\n    nhom/phu' }
   fireEvent.click(await button('Delete'))
-  await screen.findByText(/Trong kho con còn thay đổi chưa ghi/)
+  await screen.findByText(/The submodule still has uncommitted changes/)
   expect(args('remove_submodule')).toEqual([{ repo: 'C:/a', path: 'nhom/phu' }])
 })
 
@@ -74,9 +74,9 @@ test('Add Submodule: tên thư mục tự điền theo địa chỉ, chọn thư
   handlers.submodules = () => [OPEN]
   render(<App />)
   await menu('Submodules', 'New Submodule…')
-  fireEvent.click((await dialog('Thêm kho con')).getByRole('button', { name: 'Cancel' }))
+  fireEvent.click((await dialog('Add submodule')).getByRole('button', { name: 'Cancel' }))
   await bar('Repository', 'Add Submodule…')
-  const box = await dialog('Thêm kho con')
+  const box = await dialog('Add submodule')
   const run = box.getByRole<HTMLButtonElement>('button', { name: 'Add Submodule' })
   expect([run.disabled, ticked(box, 'Recurse submodules')]).toEqual([true, true])
   type(box, 'Source Path / URL', 'https://github.com/a/thu-vien.git/')
@@ -92,7 +92,7 @@ test('Add Submodule: tên thư mục tự điền theo địa chỉ, chọn thư
   await waitFor(() => expect(value(box, 'Local Relative Path')).toBe('C:/ab/thu-vien'))
   handlers.add_submodule = ({ path }) => { throw `BAD_NAME\t${path}` }
   click(box, 'Add Submodule')
-  await box.findByText('Tên không hợp lệ: C:/ab/thu-vien')
+  await box.findByText('Invalid name: C:/ab/thu-vien')
   browse(0, 'D:\\khac')
   await waitFor(() => expect(value(box, 'Source Path / URL')).toBe('D:\\khac'))
   type(box, 'Local Relative Path', ' libs/khac ')
@@ -100,7 +100,7 @@ test('Add Submodule: tên thư mục tự điền theo địa chỉ, chọn thư
   fireEvent.click(box.getByRole('checkbox', { name: 'Recurse submodules' }))
   handlers.add_submodule = () => null
   click(box, 'Add Submodule')
-  await screen.findByText('Đã thêm kho con libs/khac')
+  await screen.findByText('Added submodule libs/khac')
   expect(args('add_submodule').at(-1)).toEqual({ repo: 'C:/a', url: 'D:\\khac', path: 'libs/khac', branch: 'ban-1', inside: false })
   expect(screen.queryByRole('dialog')).toBeNull()
 })
@@ -126,7 +126,7 @@ test('Clone lấy luôn các kho con, bỏ đánh dấu thì thôi', async () =>
   expect(called('update_submodule')).toEqual([])
   await clone(true)
   await waitFor(() => expect(args('update_submodule')).toEqual([{ repo: 'C:/x/moi', path: null }]))
-  await screen.findByText('Đã lấy các kho con về')
+  await screen.findByText('Updated the submodules')
 })
 
 test('chuyển nhánh xong mà kho con không theo được thì nói rõ là nhánh đã chuyển', async () => {
@@ -136,8 +136,8 @@ test('chuyển nhánh xong mà kho con không theo được thì nói rõ là nh
   render(<App />)
   fireEvent.doubleClick(await screen.findByText('feat'))
   const alert = await screen.findByRole('alert')
-  expect(alert.textContent).toContain('Đã chuyển sang feat')
-  expect(alert.textContent).toContain('Kho con nhom/phu chưa đi theo')
+  expect(alert.textContent).toContain('Switched to feat')
+  expect(alert.textContent).toContain('Submodule nhom/phu did not move along')
 })
 
 test('đang có kho con mở thì việc trên máy cũng có thể phải tải, nên dừng được', async () => {
@@ -150,5 +150,5 @@ test('đang có kho con mở thì việc trên máy cũng có thể phải tải
   fireEvent.click(await button('Cancel'))
   expect(called('cancel').length).toBe(1)
   done()
-  await screen.findByText('Đã chuyển sang feat')
+  await screen.findByText('Switched to feat')
 })

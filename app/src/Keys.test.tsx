@@ -4,8 +4,8 @@ import { App } from './App'
 import { bar, branch, button, called, calls, commit, file, handlers, press, status } from './App.test.helpers'
 
 const tab = (name: string) => screen.queryByRole('button', { name })
-const search = () => screen.queryByRole('textbox', { name: 'Tìm bản ghi theo nội dung, tác giả hoặc mã…' })
-const message = () => screen.queryByLabelText('Nội dung bản ghi')
+const search = () => screen.queryByRole('textbox', { name: 'Filter commits by message, author, or ID…' })
+const message = () => screen.queryByLabelText('Commit message')
 const open = async (...files: ReturnType<typeof file>[]) => {
   handlers.status = () => status({ files, upstream: 'origin/main' })
   handlers.log = () => [commit('aaaa')]

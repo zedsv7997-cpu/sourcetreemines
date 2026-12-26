@@ -1,32 +1,9 @@
-import { afterEach, expect, test, vi } from 'vitest'
-import { known, names, speak, t, type Lang } from './text'
-
-afterEach(() => speak('vi'))
-
-/** Nạp lại text.ts như lúc mở app, khi lựa chọn đã lưu là `saved`. */
-const launch = (saved: string | null) => {
-  localStorage.clear()
-  if (saved !== null) localStorage.setItem('lang', saved)
-  vi.resetModules()
-  return import('./text')
-}
-
-test('mở app lần đầu là tiếng Việt, dù máy đặt tiếng Anh', async () => {
-  expect(navigator.language).toBe('en-US')
-  document.documentElement.lang = ''
-  const { lang, t } = await launch(null)
-  expect([lang, t.noChanges, document.documentElement.lang]).toEqual(['vi', 'Không có thay đổi nào', 'vi'])
-})
-
-test('chỉ mở bằng tiếng Anh khi đã chọn tiếng Anh', async () => {
-  expect((await launch('en')).lang).toBe('en')
-  expect((await launch('vi')).lang).toBe('vi')
-  expect((await launch('fr')).lang).toBe('vi')
-})
+import { expect, test } from 'vitest'
+import { known, t } from './text'
 
 const VALUES = [0, 1, 2, true, false, null, 'merge', 'rebase', 'cherry-pick', 'revert', 'stage', 'unstage', 'discard', 'apply', 'pop', 'drop', 'continue', 'skip', 'abort']
 
-/** Mọi câu của một bộ chữ. Câu có tham số thì gọi thử với nhiều giá trị, rồi bỏ chính giá trị đó khỏi kết quả. */
+/** Mọi câu của app. Câu có tham số thì gọi thử với nhiều giá trị, rồi bỏ chính giá trị đó khỏi kết quả. */
 function sentences(x: unknown): string[] {
   if (typeof x === 'string') return [x]
   if (typeof x === 'function') return VALUES.flatMap(v => {
@@ -34,21 +11,10 @@ function sentences(x: unknown): string[] {
   })
   return x && typeof x === 'object' ? Object.values(x).flatMap(sentences) : []
 }
-const all = (lang: Lang, github = false) => {
-  speak(lang, github)
-  // Lệnh để người dùng gõ thì phải giữ nguyên.
-  return sentences(t).map(s => s.replace(/git config --global \S+/g, ''))
-}
 
-test('bản tiếng Anh không lẫn tiếng Việt', () => {
-  expect(all('en').filter(s => /[À-ỹ]/.test(s))).toEqual([])
-})
-
-test('câu tiếng Việt chỉ dùng tiếng Anh khi gọi đúng tên một nút', () => {
-  const buttons = [...new Set(sentences(names).map(s => s.replaceAll('…', '').trim()))].filter(Boolean).sort((a, b) => b.length - a.length)
-  const english = /\b(commit|branch|merge|rebase|push|pull|fetch|stash|stage|unstage|checkout|tag|remote|repo|clone|reset|revert|cherry|hunk|file|amend|force|upstream|head|terminal|app|discard|apply|pop|drop|abort|skip)(s|ed|ing)?\b/i
-  const rest = (s: string) => buttons.reduce((s, name) => s.replaceAll(name, ''), s.replaceAll('…', ''))
-  expect([...all('vi'), ...all('vi', true)].filter(s => english.test(rest(s)))).toEqual([])
+test('câu chữ không lẫn tiếng Việt', () => {
+  expect(sentences(t).length).toBeGreaterThan(500)
+  expect(sentences(t).filter(s => /[À-ỹ]/.test(s))).toEqual([])
 })
 
 test('mã lỗi nào của phần Rust cũng có câu giải thích', () => {
@@ -56,21 +22,6 @@ test('mã lỗi nào của phần Rust cũng có câu giải thích', () => {
   const codes = [...rust.matchAll(/(?:Err|ok_or|ok_or_else|map_err)\((?:\|\w*\| )?(?:format!\()?"([A-Z_]{3,})/g)].map(m => m[1])
   expect(codes.length).toBeGreaterThan(20)
   expect(codes.filter(code => !Object.hasOwn(t.errors, code))).toEqual([])
-})
-
-test('tên nút giống nhau ở cả hai thứ tiếng', () => {
-  for (const lang of ['vi', 'en'] as const) {
-    speak(lang)
-    expect(t).toMatchObject(names)
-  }
-})
-
-test('repo trên GitHub thì gọi thẳng tên GitHub, chỉ câu báo chưa nối đi đâu mới nhắc máy chủ khác', () => {
-  expect([...new Set(all('vi', true).filter(s => /máy chủ/i.test(s)))]).toEqual(['Kho này chưa nối với GitHub hay máy chủ nào khác.'])
-})
-
-test('lấy về và gửi lên chỉ có một cách gọi', () => {
-  expect([...all('vi'), ...all('vi', true)].filter(s => /đẩy|kéo về/i.test(s))).toEqual([])
 })
 
 test('chữ hiện ra chỉ nằm trong text.ts', () => {

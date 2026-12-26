@@ -25,8 +25,6 @@ pub struct Account {
     /// Repo có remote https://github.com hoặc https://gitlab.com nên cần đăng nhập.
     pub needed: bool,
     pub username: Option<String>,
-    /// Mọi remote đều ở github.com, kể cả qua SSH, nên giao diện gọi thẳng tên GitHub.
-    pub github: bool,
     /// Chỉ cần tài khoản GitLab.
     pub gitlab: bool,
 }
@@ -98,12 +96,11 @@ fn has(names: &[String], name: &str) -> bool {
 /// Tên ghi trong cấu hình mà người dùng chưa thêm vào app thì coi như chưa chọn.
 pub fn account(repo: &Path, added: &[String]) -> Result<Account, String> {
     let (saved, urls): (Vec<_>, Vec<_>) = config(repo)?.into_iter().partition(|(key, _)| key == KEY);
-    let github = !urls.is_empty() && urls.iter().all(|(_, url)| on_github(url));
     let remotes = remotes_at("github.com", &urls);
     if remotes.is_empty() {
         let gitlab = needs_gitlab(&urls);
         let username = (gitlab && has(added, GITLAB)).then(|| "GitLab".into());
-        return Ok(Account { needed: gitlab, username, github, gitlab });
+        return Ok(Account { needed: gitlab, username, gitlab });
     }
     let in_url = remotes.into_iter().find_map(|(_, user)| user).map(|user| match check_username(&user) {
         Ok(()) => user,
@@ -111,7 +108,7 @@ pub fn account(repo: &Path, added: &[String]) -> Result<Account, String> {
     });
     // Có ở nhiều nơi thì Git dùng giá trị cuối.
     let saved = saved.into_iter().next_back().map(|(_, name)| name).filter(|name| has(added, name));
-    Ok(Account { needed: true, username: in_url.or(saved), github, gitlab: false })
+    Ok(Account { needed: true, username: in_url.or(saved), gitlab: false })
 }
 
 /// Mọi tài khoản GitHub mà Windows đang giữ đăng nhập.
