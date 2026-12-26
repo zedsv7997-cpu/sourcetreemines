@@ -1,6 +1,6 @@
 [package]
 name = "treemine"
-version = "0.2.0"
+version = "0.3.0"
 description = "App Git có giao diện, mỗi repo gắn một tài khoản"
 edition = "2024"
 

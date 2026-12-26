@@ -51,9 +51,10 @@ App không giữ mật khẩu hay token. Git Credential Manager, có sẵn trong
 
 ## Cài đặt
 
-Chưa có bản cài sẵn để tải, cần tự build. Máy cần có:
+Tải bộ cài ở [Releases](https://github.com/zedsv7997-cpu/sourcetreemine/releases/latest). Máy cần có [Git cho Windows](https://git-scm.com) để app chạy được. Bộ cài chưa ký số nên Windows có thể cảnh báo, khi đó bấm More info rồi Run anyway.
 
-- [Git cho Windows](https://git-scm.com), để app chạy được
+Muốn tự build thì cần thêm:
+
 - [Node.js](https://nodejs.org) 24.15 trở lên
 - [Rust](https://rustup.rs) và Visual Studio Build Tools, phần C++
 - Tauri CLI: `cargo install tauri-cli --locked --version "^2"`
