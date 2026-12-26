@@ -56,7 +56,7 @@ The app stores no passwords or tokens. Git Credential Manager, which comes with 
 
 ## Install
 
-Download the [installer](https://github.com/zedsv7997-cpu/sourcetreemine/raw/releases/TreeMine-setup.exe). You need [Git for Windows](https://git-scm.com) for the app to work. The installer is not signed, so Windows may show a warning: click More info, then Run anyway.
+Download the [installer](https://github.com/zedsv7997-cpu/sourcetreemines/raw/releases/TreeMine-setup.exe). You need [Git for Windows](https://git-scm.com) for the app to work. The installer is not signed, so Windows may show a warning: click More info, then Run anyway.
 
 To build it yourself, you also need:
 
