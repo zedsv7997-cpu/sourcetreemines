@@ -46,6 +46,12 @@ fn ordinary_repo_is_never_asked_about() {
         r.git(&["config", "remote.origin.url", url]);
         assert_eq!(risks_of(&r), [""; 0], "{url}");
     }
+    // Lấy về bằng https, gửi lên bằng ssh hoặc vào ổ đĩa.
+    r.git(&["config", "remote.origin.url", "https://github.com/a/b.git"]);
+    for url in ["git@GitHub.com:a/b.git", "ssh://git@ssh.github.com:443/a/b.git", "D:\\sao-luu\\a.git"] {
+        r.git(&["config", "remote.origin.pushurl", url]);
+        assert_eq!(risks_of(&r), [""; 0], "{url}");
+    }
 }
 
 #[test]
@@ -108,6 +114,8 @@ fn settings_that_run_programs_are_listed() {
         "http.allowNTLMAuth",
         "http.sslAutoClientCert",
         "http.delegation",
+        "format.signatureFile",
+        "promisor.acceptFromServerUrl",
     ] {
         r.git(&["config", key, "bay"]);
         let found = risks_of(&r);
@@ -158,8 +166,24 @@ fn remotes_that_are_folders_next_to_the_repo_are_listed() {
     // Tên không khớp remote nào thì Git coi là đường dẫn.
     for key in ["branch.main.remote", "branch.main.pushremote", "remote.pushdefault", "remote.kho.prune"] {
         let r = Repo::with_remote();
-        r.git(&["config", key, "kho"]);
-        assert_eq!(risks_of(&r), [format!("{key} = kho")]);
+        for folder in ["kho", "github.com/kho.git", "git@github.com/kho.git"] {
+            r.git(&["config", key, folder]);
+            assert_eq!(risks_of(&r), [format!("{key} = {folder}")]);
+        }
+    }
+}
+
+/// Lấy về từ một nơi mà gửi lên máy chủ khác. Remote có nhiều địa chỉ thì Git gửi lên tất cả.
+#[test]
+fn pushing_to_another_server_is_listed() {
+    let r = Repo::new();
+    r.git(&["config", "remote.origin.url", "https://github.com/a/b.git"]);
+    for key in ["remote.origin.pushurl", "remote.origin.url"] {
+        for url in ["https://github.com.evil.example/a/b.git", "git@gitlab.com:a/b.git", "evil:x@github.com/a/b.git"] {
+            r.git(&["config", "--add", key, url]);
+            assert_eq!(risks_of(&r), [format!("{key} = {url}")]);
+            r.git(&["config", "--unset", "--fixed-value", key, url]);
+        }
     }
 }
 
@@ -470,6 +494,48 @@ fn putting_a_commit_on_disk_never_contacts_another_machine() {
             });
         }
     });
+}
+
+/// Ghi vào commit-graph của kho rằng commit `id` có một cây khác, chỉ gồm bay.txt.
+fn forge_graph(r: &Repo, id: &str) {
+    let tree = |id: &str| r.git(&["rev-parse", &format!("{id}^{{tree}}")]);
+    let bytes = |id: String| (0..id.len()).step_by(2).map(|i| u8::from_str_radix(&id[i..i + 2], 16).unwrap()).collect::<Vec<_>>();
+    let (old, new) = (bytes(tree(id)), bytes(tree(&commit_of(r, &[("bay.txt", "1")]))));
+    r.git(&["commit-graph", "write", "--reachable"]);
+    let file = r.git(&["rev-parse", "--path-format=absolute", "--git-path", "objects/info/commit-graph"]);
+    let mut graph = fs::read(&file).unwrap();
+    let at = graph.windows(old.len()).position(|part| part == old).unwrap();
+    graph[at..at + new.len()].copy_from_slice(&new);
+    fs::remove_file(&file).unwrap();
+    fs::write(&file, graph).unwrap();
+}
+
+/// Git tin file commit-graph hơn chính commit, mà file đó trong repo tải về ghi gì cũng được. Thứ được chép ra đĩa phải đúng là
+/// thứ app đã xem.
+#[test]
+fn a_forged_commit_graph_puts_nothing_unseen_on_disk() {
+    let r = Repo::new();
+    r.commit("a.txt", "1", "một");
+    r.git(&["branch", "b"]);
+    let id = r.commit("b.txt", "1", "hai");
+    let last = r.commit("c.txt", "1", "ba");
+    forge_graph(&r, &id);
+    ops::revert(&r.path, &last).unwrap();
+    assert!(!r.exists("bay.txt"), "hoàn tác");
+    ops::checkout_commit(&r.path, &id).unwrap();
+    assert!(!r.exists("bay.txt"), "chuyển sang commit");
+    ops::checkout(&r.path, "b", false).unwrap();
+    ops::cherry_pick(&r.path, &id).unwrap();
+    assert!(!r.exists("bay.txt"), "chép");
+
+    // Submodule đang đứng ở commit khác, rồi submodule đang đóng.
+    let r = Repo::with_submodule();
+    forge_graph(&r.sub("phu"), "HEAD~1");
+    for what in ["đang mở", "đang đóng"] {
+        submodules::update(&r.path, Some("phu"), &Running::default(), &|| Ok(())).unwrap();
+        assert!(!r.exists("phu/bay.txt"), "{what}");
+        r.git(&["submodule", "--quiet", "deinit", "-f", "phu"]);
+    }
 }
 
 /// `.lfsconfig` đi theo code. Đưa commit xuống đĩa thì LFS tới nơi ghi trong đó để lấy file.

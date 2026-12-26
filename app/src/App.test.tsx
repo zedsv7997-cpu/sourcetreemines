@@ -1487,6 +1487,13 @@ test('đánh dấu Push changes immediately thì ghi xong gửi lên luôn', asy
   expect(calls.findIndex(c => c.cmd === 'commit')).toBeLessThan(calls.findIndex(c => c.cmd === 'push'))
 })
 
+test('gửi lên remote khác nơi lấy về thì ô Push changes immediately ghi đúng nơi gửi', async () => {
+  handlers.status = () => status({ upstream: 'origin/main', files: [file('x', { index: 'M', worktree: ' ' })] })
+  handlers.branches = () => [branch('main', 'aaaa', { current: true, upstream: ['origin', 'main'], target: ['khac', 'main'] })]
+  render(<App />)
+  await screen.findByRole('checkbox', { name: 'Push changes immediately to khac/main' })
+})
+
 test('ghi hỏng thì không gửi lên', async () => {
   handlers.status = () => status({ upstream: 'origin/main', files: [file('x', { index: 'M', worktree: ' ' })] })
   handlers.commit = () => { throw 'lint hỏng' }

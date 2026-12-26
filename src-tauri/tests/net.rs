@@ -203,6 +203,10 @@ fn github_is_recognised_by_its_host() {
         "https://evil?@github.com/a/b",
         "https://evil\\@github.com/a/b",
         "ssh://github.com#@evil/a/b",
+        // Git nối tới "evil" bằng ssh, còn hai địa chỉ sau là thư mục.
+        "evil:x@github.com/a/b.git",
+        "github.com/a/b.git",
+        "git@github.com/a/b.git",
     ] {
         assert!(!on_github(url), "{url}");
     }

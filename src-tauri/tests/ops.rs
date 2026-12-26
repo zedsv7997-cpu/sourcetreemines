@@ -504,6 +504,20 @@ fn rearrange_survives_a_conflict() {
     assert_eq!(subjects(&r), ["ba, viết lại", "hai, viết lại", "gốc"]);
 }
 
+/// Repo tải về có thể để sẵn file ở đó, như `autostash` là bản cất mà Git tự lấy ra khi rebase xong.
+#[test]
+fn rearrange_ignores_what_was_already_there() {
+    let (r, c) = chain(&["a"]);
+    r.write("bay", "1\n");
+    r.git(&["add", "bay"]);
+    let stash = r.git(&["stash", "create"]);
+    r.git(&["reset", "-q", "--hard"]);
+    r.write(".git/treemine/autostash", &stash);
+    rearrange(&r.path, &[todo(&c[0], TodoAction::Pick, Some("viết lại"))]).unwrap();
+    assert_eq!(subjects(&r), ["viết lại", "gốc"]);
+    assert!(!r.exists("bay"));
+}
+
 #[test]
 fn rearrange_refuses_a_stale_or_merged_list() {
     use TodoAction::*;

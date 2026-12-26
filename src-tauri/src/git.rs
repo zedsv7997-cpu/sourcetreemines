@@ -93,6 +93,12 @@ impl<'a> Cmd<'a> {
         self.env("GIT_OPTIONAL_LOCKS", "0").env("GCM_INTERACTIVE", "never")
     }
 
+    /// Lệnh đưa commit xuống đĩa, và lệnh xem trước chúng: chỉ đọc chính commit. Không thì Git tin file commit-graph hơn, mà file
+    /// đó trong repo tải về có thể ghi một cây khác với cây app đã xem.
+    pub fn no_graph(self) -> Self {
+        self.args(["-c", "core.commitGraph=false"])
+    }
+
     pub fn stdin(mut self, data: Vec<u8>) -> Self {
         self.stdin = Some(data);
         self

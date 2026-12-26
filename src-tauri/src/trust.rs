@@ -2,7 +2,7 @@
 //! ngay ở lệnh `git status` đầu tiên. Nên phải xem trước, chỉ bằng những lệnh Git không chạy gì theo cấu hình.
 
 use crate::{
-    accounts::on_github,
+    accounts::{host, on_github},
     git::{Cmd, git, git_global},
     lfs, ops,
     read::git_dir,
@@ -54,8 +54,10 @@ const RUNS: [&str; 29] = [
     "vcs",
 ];
 /// Làm lộ đăng nhập hoặc code: bỏ kiểm tra chứng chỉ của máy chủ, chuyển sang máy chủ khác, tự gửi danh tính của Windows,
-/// gửi kèm hay lưu lại cookie. Danh sách bundle thì dẫn tiếp được tới một đường dẫn ở máy khác.
-const LEAKS: [&str; 14] = [
+/// gửi kèm hay lưu lại cookie, chép một file trên máy vào cuối patch. Danh sách bundle, và remote mà máy chủ được tự thêm, thì
+/// dẫn tiếp được tới một đường dẫn ở máy khác.
+const LEAKS: [&str; 16] = [
+    "acceptfromserverurl",
     "allowntlmauth",
     "bundleuri",
     "cookiefile",
@@ -66,6 +68,7 @@ const LEAKS: [&str; 14] = [
     "proxysslcainfo",
     "pushinsteadof",
     "savecookies",
+    "signaturefile",
     "sslautoclientcert",
     "sslcainfo",
     "sslcapath",
@@ -188,6 +191,15 @@ fn folder(url: &str) -> bool {
         // Dạng may-chu:duong/dan có dấu hai chấm trước dấu gạch chéo; chỉ một chữ cái thì là ổ đĩa.
         None => !drive(url) && url.split(['/', '\\']).next().and_then(|host| host.find(':')).is_none_or(|i| i == 1),
     }
+}
+
+/// Remote gửi lên máy chủ khác với nơi lấy về, tức là địa chỉ đầu tiên của nó. Gửi vào ổ đĩa máy này thì không sao.
+fn diverted(key: &str, url: &str, entries: &[(bool, &str, &str)]) -> bool {
+    let Some(name) = key.strip_suffix(".pushurl").or(key.strip_suffix(".url")).filter(|k| k.starts_with("remote.")) else {
+        return false;
+    };
+    let from = entries.iter().find(|(_, k, _)| k.strip_suffix(".url") == Some(name)).map_or("", |(.., from)| from);
+    !drive(url) && !host(url).eq_ignore_ascii_case(host(from)) && !(on_github(url) && on_github(from))
 }
 
 /// `remotes`: tên các remote có địa chỉ. Tên khác thì Git coi chính nó là địa chỉ.
@@ -416,7 +428,8 @@ fn found(repo: &Path, at: &str, known: &[String]) -> Result<Vec<String>, String>
     for (_, key, value) in entries.iter().filter(|(local, ..)| *local) {
         own_hooks |= *key == "core.hookspath";
         let line = format!("{at}{key} = {value}");
-        if (risky(key, value, &remotes) || (moved && *key == "core.worktree")) && !list.contains(&line) {
+        let odd = risky(key, value, &remotes) || diverted(key, value, &entries) || (moved && *key == "core.worktree");
+        if odd && !list.contains(&line) {
             list.push(line);
         }
     }

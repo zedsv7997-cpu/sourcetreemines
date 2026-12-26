@@ -102,7 +102,7 @@ fn clone_cmd<'a>(repo: &Path) -> Result<Cmd<'a>, String> {
 }
 
 fn submodule<'a>(repo: &Path, args: &[&str], path: &str) -> Cmd<'a> {
-    no_prompt(repo).args(["--literal-pathspecs", "submodule", "--quiet"]).args(args).args(["--", path])
+    no_prompt(repo).no_graph().args(["--literal-pathspecs", "submodule", "--quiet"]).args(args).args(["--", path])
 }
 
 /// Lấy commit về nếu chưa có, và xem trước những gì sắp được chép ra đĩa.
@@ -125,7 +125,7 @@ fn bring(dir: &Path, id: &str, r: &Running) -> Done {
 
 fn go(dir: &Path, id: &str, r: &Running, again: Again) -> Done {
     bring(dir, id, r)?;
-    no_prompt(dir).args(["checkout", "-q", "--detach", id]).running(r).ok()?;
+    no_prompt(dir).no_graph().args(["checkout", "-q", "--detach", id]).running(r).ok()?;
     again()
 }
 

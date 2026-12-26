@@ -122,7 +122,7 @@ pub fn check_name(name: &str) -> Done {
 
 /// Xem trước cây của những commit sắp được đưa xuống đĩa.
 fn check(repo: &Path, trees: &[Vec<u8>]) -> Done {
-    let (list, _) = away(|| git(repo).read_only(), trees)?;
+    let (list, _) = away(|| git(repo).read_only().no_graph(), trees)?;
     list.first().map_or(Ok(()), |what| Err(format!("FAR_PATH\t{what}")))
 }
 
@@ -133,7 +133,7 @@ pub fn check_trees(repo: &Path, revs: impl IntoIterator<Item = impl AsRef<[u8]>>
 /// Các commit của nhánh đang đứng mà `base` chưa có, tức là những commit sẽ được đặt lại khi rebase.
 fn ahead(repo: &Path, base: &str) -> Result<Vec<String>, String> {
     // Nhánh chưa có commit nào thì Git báo lỗi, và cũng không có gì để đặt lại.
-    let out = git(repo).read_only().args(["rev-list", &format!("{base}..HEAD"), "--"]).run()?;
+    let out = git(repo).read_only().no_graph().args(["rev-list", &format!("{base}..HEAD"), "--"]).run()?;
     Ok(String::from_utf8_lossy(&out.stdout).lines().map(String::from).collect())
 }
 
@@ -303,7 +303,7 @@ pub fn commit(repo: &Path, message: &str, amend: bool) -> Done {
 /// Không có -q thì chuyển xong Git chạy `git status` trong từng submodule của nhánh mới, trước khi kịp xem cài đặt của chúng.
 fn switch<'a>(repo: &Path, to: &str) -> Result<Cmd<'a>, String> {
     check_trees(repo, [to])?;
-    Ok(git(repo).args(["switch", "-q"]))
+    Ok(git(repo).no_graph().args(["switch", "-q"]))
 }
 
 pub fn create_branch(repo: &Path, name: &str, start: &str) -> Done {
@@ -340,13 +340,13 @@ pub fn rename_branch(repo: &Path, name: &str, to: &str) -> Done {
 pub fn merge(repo: &Path, branch: &str) -> Done {
     let from = branch_ref(repo, branch)?;
     check_trees(repo, [&from])?;
-    git(repo).args(["merge", "--no-edit", &from]).ok().map(drop)
+    git(repo).no_graph().args(["merge", "--no-edit", &from]).ok().map(drop)
 }
 
 pub fn rebase(repo: &Path, onto: &str) -> Done {
     let onto = branch_ref(repo, onto)?;
     check_trees(repo, ahead(repo, &onto)?.iter().chain([&onto]))?;
-    git(repo).args(["rebase", &onto]).ok().map(drop)
+    git(repo).no_graph().args(["rebase", &onto]).ok().map(drop)
 }
 
 /// Lệnh app chèn vào danh sách rebase để đặt lại nội dung của commit thứ `i` trong danh sách.
@@ -364,7 +364,7 @@ pub fn renames(command: &str) -> bool {
 /// Rebase interactive các commit mới nhất của nhánh đang đứng. `todo` xếp từ cũ tới mới và phải đủ mặt các commit đó.
 pub fn rearrange(repo: &Path, todo: &[Todo]) -> Done {
     let max = format!("--max-count={}", todo.len());
-    let out = git(repo).read_only().args(["rev-list", "--first-parent", "--parents", &max, "HEAD"]).ok()?;
+    let out = git(repo).read_only().no_graph().args(["rev-list", "--first-parent", "--parents", &max, "HEAD"]).ok()?;
     let chain: Vec<Vec<&str>> = out.lines().map(|l| l.split(' ').collect()).collect();
     let same = chain.len() == todo.len() && chain.iter().all(|c| c.len() <= 2 && todo.iter().any(|t| t.id == c[0]));
     let Some(oldest) = chain.last().filter(|_| same) else { return Err("BRANCH_CHANGED".into()) };
@@ -375,7 +375,9 @@ pub fn rearrange(repo: &Path, todo: &[Todo]) -> Done {
     let dir = git(repo).read_only().args(["rev-parse", "--absolute-git-dir"]).ok()?;
     let dir = format!("{}/treemine", dir.trim_end());
     let write = || {
-        fs::create_dir_all(&dir)?;
+        // Repo tải về có thể để sẵn file ở đó, và Git sẽ chép cả chúng.
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir)?;
         let mut list = String::new();
         for (i, t) in todo.iter().enumerate() {
             let action = match t.action {
@@ -392,7 +394,7 @@ pub fn rearrange(repo: &Path, todo: &[Todo]) -> Done {
         fs::write(format!("{dir}/git-rebase-todo"), list)
     };
     let done = write().map_err(|e: std::io::Error| format!("{dir}: {e}")).and_then(|()| {
-        let cmd = git(repo).args(["rebase", "-i", oldest.get(1).unwrap_or(&"--root")]);
+        let cmd = git(repo).no_graph().args(["rebase", "-i", oldest.get(1).unwrap_or(&"--root")]);
         cmd.env("STM_TODO", &dir).env("GIT_SEQUENCE_EDITOR", r#"f() { cp "$STM_TODO"/* "${1%/*}"; }; f"#).ok().map(drop)
     });
     let _ = fs::remove_dir_all(&dir);
@@ -409,14 +411,14 @@ fn mainline(repo: &Path, id: &str) -> Result<&'static [&'static str], String> {
 pub fn cherry_pick(repo: &Path, id: &str) -> Done {
     let line = mainline(repo, id)?;
     check_trees(repo, [id])?;
-    git(repo).args(["cherry-pick"]).args(line).args([id]).ok().map(drop)
+    git(repo).no_graph().args(["cherry-pick"]).args(line).args([id]).ok().map(drop)
 }
 
 pub fn revert(repo: &Path, id: &str) -> Done {
     let line = mainline(repo, id)?;
     // Hoàn tác là đưa về như ở commit cha.
     check_trees(repo, [format!("{id}^")])?;
-    git(repo).args(["revert", "--no-edit"]).args(line).args([id]).ok().map(drop)
+    git(repo).no_graph().args(["revert", "--no-edit"]).args(line).args([id]).ok().map(drop)
 }
 
 /// Tiếp tục, bỏ qua hoặc hủy thao tác đang dở. Tên trạng thái cũng là tên lệnh Git.
@@ -429,7 +431,7 @@ pub fn resume(repo: &Path, step: Step) -> Done {
         Step::Skip => "--skip",
         Step::Abort => "--abort",
     };
-    git(repo).args([&state, step]).ok().map(drop)
+    git(repo).no_graph().args([&state, step]).ok().map(drop)
 }
 
 /// Người dùng đã được báo số commit sẽ mất (`read::only_on`), nên xóa thẳng.
@@ -458,7 +460,7 @@ pub fn reset(repo: &Path, id: &str, mode: ResetMode) -> Done {
         ResetMode::Hard => "--hard",
     };
     check_trees(repo, [id])?;
-    git(repo).args(["reset", "-q", mode, id]).ok().map(drop)
+    git(repo).no_graph().args(["reset", "-q", mode, id]).ok().map(drop)
 }
 
 pub fn stash_push(repo: &Path, message: &str, untracked: bool) -> Done {
@@ -486,7 +488,7 @@ pub fn stash_op(repo: &Path, index: usize, id: &str, op: StashOp) -> Done {
         StashOp::Pop => "pop",
         StashOp::Drop => "drop",
     };
-    git(repo).args(["stash", op, "-q", &format!("stash@{{{index}}}")]).ok().map(drop)
+    git(repo).no_graph().args(["stash", op, "-q", &format!("stash@{{{index}}}")]).ok().map(drop)
 }
 
 /// Địa chỉ người dùng gõ vào, trước khi Git ghi nó xuống .git/config.
@@ -591,7 +593,7 @@ pub fn pull(repo: &Path, how: &Pull, r: &Running) -> Done {
     }
     args.extend(read::setting(repo, "pull.autoStash")?.map(|on| if on == "true" { "--autostash" } else { "--no-autostash" }));
     args.push(if args.contains(&"--fork-point") { &base } else { "FETCH_HEAD" });
-    no_prompt(repo).args(args).running(r).ok().map(drop)
+    no_prompt(repo).no_graph().args(args).running(r).ok().map(drop)
 }
 
 /// Tên remote do .git/config đặt, mà `git fetch --all` cũng ghép thẳng vào dòng lệnh của nó.
@@ -759,7 +761,7 @@ pub fn check_out(repo: &Path, r: &Running) -> Done {
         return Ok(());
     }
     check_trees(repo, ["HEAD"])?;
-    no_prompt(repo).args(["checkout", "-q"]).running(r).ok().map(drop)
+    no_prompt(repo).no_graph().args(["checkout", "-q"]).running(r).ok().map(drop)
 }
 
 /// Clone vào `dest` rồi làm `then`. Không xong thì `dest` trở lại như cũ: chưa có, hoặc trống.

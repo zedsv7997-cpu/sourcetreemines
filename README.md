@@ -48,7 +48,7 @@ The app stores no passwords or tokens. Git Credential Manager, which comes with 
 - Submodules are checked before they are used, just like a clone. If a submodule's address is a folder, the app does not open it, because Git blocks that too. The app does not delete or move a submodule that has uncommitted changes, or commits that are not on any branch.
 - Hooks that Git LFS itself writes are recognized and not asked about. If a single character differs, the app asks.
 - Hidden characters that reverse the direction of text are shown as codes such as `[U+202E]`, so the code you read is the code that runs.
-- Limits: if a hook calls another file in the repo (Husky, for example), the app cannot tell when that file changes. A hook that is stored in the repo and replaced during a pull may still run that one time. So only trust repos from people you trust.
+- Limits: if a hook calls another file in the repo (Husky, for example), the app cannot tell when that file changes. A hook that is stored in the repo and replaced during a pull may still run that one time. A ZIP repo whose pack files were forged on purpose can still hide the file names described below. So only trust repos from people you trust.
 - Commits by others can contain files with names like `\\server\folder`, or a `.lfsconfig` that points to such a computer. When Git writes them to disk, Windows sends your sign-in to that computer. The app checks before it clones, pulls, checks out, merges, applies a patch or restores a stash, and stops with an explanation if it finds one. Git in a terminal does not stop this.
 - The app refuses to clone or add a repo address that contains a password or token, because Git would save it on disk as plain text.
 

@@ -61,11 +61,15 @@ fn authority(rest: &str) -> &str {
     rest.split('/').next().filter(|a| !a.contains(['#', '?', '\\'])).unwrap_or_default()
 }
 
+/// Máy chủ mà Git sẽ nối tới. Không có `://` thì nó nằm trước dấu hai chấm đầu tiên, thiếu cả dấu đó thì địa chỉ là một thư mục.
+pub fn host(url: &str) -> &str {
+    let place = url.split_once("://").map_or_else(|| url.split_once(':').unwrap_or_default().0, |(_, rest)| rest);
+    authority(place).rsplit('@').next().unwrap_or_default().split(':').next().unwrap_or_default()
+}
+
 /// URL trỏ tới GitHub, cả dạng https://github.com/… lẫn dạng git@github.com:….
 pub fn on_github(url: &str) -> bool {
-    let host = authority(url.split_once("://").map_or(url, |(_, rest)| rest));
-    let host = host.rsplit('@').next().unwrap_or_default().split(':').next().unwrap_or_default();
-    ["github.com", "ssh.github.com"].iter().any(|h| host.eq_ignore_ascii_case(h))
+    ["github.com", "ssh.github.com"].iter().any(|h| host(url).eq_ignore_ascii_case(h))
 }
 
 /// Các remote https của máy chủ `at` trong đó: (tên remote, phần tài khoản ghi sẵn trong URL).

@@ -96,7 +96,7 @@ fn merge(repo: &Path, branch: &str, into: &str, how: &str, again: Again) -> Done
     let from = ops::branch_ref(repo, branch)?;
     ops::check_trees(repo, [&from])?;
     // Người dùng có thể đã đặt để Git gộp mà không ghi commit.
-    git(repo).args(["merge", "--no-edit", "--commit", "--no-squash", how, &from]).ok()?;
+    git(repo).no_graph().args(["merge", "--no-edit", "--commit", "--no-squash", how, &from]).ok()?;
     again()
 }
 

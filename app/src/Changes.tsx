@@ -30,6 +30,8 @@ interface Props {
   menuOf: (files: FileChange[], staged: boolean) => MenuItem[]
   /** "Tên <email>" mà bản ghi tới sẽ mang. */
   identity: string
+  /** "remote/nhánh" mà nhánh này gửi lên, có khi khác nơi lấy về. */
+  target: string | null
   /** Các bản ghi gần nhất, để dùng lại nội dung. */
   recent: Commit[]
   /** Chỉ có danh sách tệp và phần khác biệt, dùng ở History. */
@@ -59,7 +61,7 @@ function StateBar({ status, conflicts, onStep }: { status: Status; conflicts: nu
 }
 
 /** Khung ghi ở đáy màn hình như Sourcetree: người ghi, ô nội dung hết chiều ngang, dưới cùng là các ô đánh dấu và nút ghi. */
-function CommitBox({ status, draft, ready, focusCommit, identity, recent, onDraft, onAmend, onCommit }: Pick<Props, 'status' | 'draft' | 'focusCommit' | 'identity' | 'recent' | 'onDraft' | 'onAmend' | 'onCommit'> & { ready: boolean }) {
+function CommitBox({ status, draft, ready, focusCommit, identity, target, recent, onDraft, onAmend, onCommit }: Pick<Props, 'status' | 'draft' | 'focusCommit' | 'identity' | 'target' | 'recent' | 'onDraft' | 'onAmend' | 'onCommit'> & { ready: boolean }) {
   const text = draft?.text ?? status.mergeMsg ?? ''
   const amend = draft?.amend ?? false
   const can = text.trim() !== '' && (ready || amend)
@@ -82,7 +84,7 @@ function CommitBox({ status, draft, ready, focusCommit, identity, recent, onDraf
         onKeyDown={e => { if (e.key === 'Enter' && e.ctrlKey) e.currentTarget.form!.requestSubmit() }} />
       <div className="flex h-6 shrink-0 items-center gap-6">
         <label className={cn('flex min-w-0 items-center gap-1.5', status.upstream ? 'cursor-pointer' : 'text-faint')}>
-          <Checkbox checked={push && !!status.upstream} disabled={!status.upstream} onCheckedChange={setPush} /><span className="truncate">{t.pushNow(status.upstream ?? '-')}</span>
+          <Checkbox checked={push && !!status.upstream} disabled={!status.upstream} onCheckedChange={setPush} /><span className="truncate">{t.pushNow(target ?? '-')}</span>
         </label>
         <label className="flex shrink-0 cursor-pointer items-center gap-1.5">
           <Checkbox checked={amend} disabled={!status.oid || !!status.state} onCheckedChange={onAmend} />{t.amend}
