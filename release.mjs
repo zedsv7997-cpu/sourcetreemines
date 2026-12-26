@@ -10,18 +10,20 @@ const cwd = import.meta.dirname
 const { version, plugins } = JSON.parse(readFileSync(join(cwd, 'src-tauri/tauri.conf.json'), 'utf8'))
 const feed = plugins.updater.endpoints[0]
 const [, owner] = feed.match(/com\/(.+?)\//)
-const setup = join(cwd, `src-tauri/target/release/bundle/nsis/TreeMine_${version}_x64-setup.exe`)
+const name = `TreeMine_${version}_x64-setup.exe`
+const setup = join(cwd, 'src-tauri/target/release/bundle/nsis', name)
 const cargo = (...args) => execFileSync('cargo', args, { cwd, stdio: 'inherit' })
 const git = (args, input) => execFileSync('git', args, { cwd, input, encoding: 'utf8' }).trim()
 const blob = content => git(['hash-object', '-w', '--stdin'], content)
+
+// Link tải trong README trỏ tới đúng file này, quên sửa thì người tải gặp trang lỗi.
+if (!readFileSync(join(cwd, 'README.md'), 'utf8').includes(`/raw/releases/${name})`)) throw Error(`README.md chưa có link tải ${name}`)
 
 // File .exe giữ đường dẫn lúc build, trong đó có tên người dùng Windows: thay đi trước khi đưa ra công khai.
 process.env.CARGO_ENCODED_RUSTFLAGS = `--remap-path-prefix=${homedir()}=~`
 cargo('tauri', 'build', '--', '--locked')
 cargo('tauri', 'signer', 'sign', '-f', join(homedir(), '.tauri/treemine.key'), '-p', '', '--app-version', version, setup)
 
-// Tên không kèm số phiên bản để link tải trong README luôn đúng.
-const name = 'TreeMine-setup.exe'
 const platform = { signature: readFileSync(`${setup}.sig`, 'utf8'), url: feed.replace('latest.json', name) }
 const latest = JSON.stringify({ version, platforms: { 'windows-x86_64': platform } }, null, 2)
 const tree = git(['mktree'], `100644 blob ${blob(readFileSync(setup))}\t${name}\n100644 blob ${blob(latest)}\tlatest.json\n`)

@@ -124,6 +124,7 @@ export function App() {
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [drafts, setDrafts] = useState(takeDrafts)
   const [theme, setTheme] = useState<Theme>(readTheme)
+  const [version, setVersion] = useState('')
   const [newer, setNewer] = useState<string | null>(null)
 
   useEffect(() => {
@@ -231,6 +232,7 @@ export function App() {
     }).catch(fail)
   }, [show, fail])
 
+  useEffect(() => { api.version().then(setVersion) }, [])
   // Mất mạng thì thôi, lần mở app sau hỏi lại.
   useEffect(() => { api.newVersion().then(setNewer, () => {}) }, [])
 
@@ -388,16 +390,16 @@ export function App() {
 
   const checkUpdate = async () => {
     // Bấm nhiều lần vẫn chỉ một thông báo.
-    const id = 'update'
+    const id = 'update', job = t.jobs.checkUpdate(version)
     setError(null)
-    toast.loading(t.jobs.checkUpdate.doing, { id })
+    toast.loading(job.doing, { id })
     try {
-      const version = await api.newVersion()
-      setNewer(version)
-      toast.success(version ? t.updateFound(version) : t.jobs.checkUpdate.done, { id })
+      const found = await api.newVersion()
+      setNewer(found)
+      toast.success(found ? t.updateFound(found) : job.done, { id })
     } catch (e) {
       toast.dismiss(id)
-      fail(e, t.jobs.checkUpdate.failed)
+      fail(e, job.failed)
     }
   }
 
@@ -590,7 +592,7 @@ export function App() {
 
   return (
     <TextMenu className="flex h-full flex-col bg-sidebar">
-      <TitleBar repos={tabs} repo={repo} blank={blank} menus={menus} addMenu={addMenu} mergeMenu={mergeMenu} settingsMenu={settingsMenu} newer={newer} onUpdate={() => update(newer!)} busy={busy} status={status ?? null}
+      <TitleBar repos={tabs} repo={repo} blank={blank} menus={menus} addMenu={addMenu} mergeMenu={mergeMenu} settingsMenu={settingsMenu} version={version} newer={newer} onUpdate={() => update(newer!)} busy={busy} status={status ?? null}
         onSelectRepo={r => openRepo(r, true)} onCloseTab={closeTab} onTabMenu={(e, r) => openMenu(e, [closeItem(r), '-', ...repoMenu(r)])} onNewTab={newTab} onCloseNewTab={closeNewTab}
         page={startPage} onPage={setStartPage} onCommit={toCommit}
         onPull={pull} onPush={push} onFetch={fetch} onStash={pushStash} onDiscard={discard} onNewBranch={newBranch} onNewTag={newTag} onFlow={() => setDialog({ kind: loaded?.flow ? 'flowNext' : 'flowInit' })}

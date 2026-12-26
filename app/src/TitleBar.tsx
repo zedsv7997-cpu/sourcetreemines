@@ -50,6 +50,8 @@ export interface Bar {
   addMenu: MenuItem[]
   mergeMenu: MenuItem[]
   settingsMenu: MenuItem[]
+  /** Bản đang chạy. */
+  version: string
   /** Bản mới của app, không có thì `null`. */
   newer: string | null
   onUpdate: () => void
@@ -158,6 +160,7 @@ export function TitleBar(p: Bar) {
             ))}
           </Menubar>
         </fieldset>
+        {p.version && <span className="ml-2 text-[11px] text-muted-foreground">v{p.version}</span>}
         <div className="ml-auto flex h-full items-center">
           {p.newer && <Button size="sm" className="mr-2" disabled={busy} onClick={p.onUpdate}>{t.update(p.newer)}</Button>}
           <WinButtons />

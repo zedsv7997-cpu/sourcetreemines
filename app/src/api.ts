@@ -1,3 +1,4 @@
+import { getVersion } from '@tauri-apps/api/app'
 import { Channel, invoke } from '@tauri-apps/api/core'
 
 /** `nested`: là một kho khác nằm trong kho này. */
@@ -189,6 +190,7 @@ export const api = {
   loginGitlab: () => invoke<void>('login_gitlab'),
   setAccount: (repo: string, username: string) => invoke<void>('set_account', { repo, username }),
   cancel: () => invoke<void>('cancel'),
+  version: getVersion,
   /** Bản mới hơn bản đang chạy, không có thì `null`. */
   newVersion: () => invoke<string | null>('new_version'),
   /** Tải và cài bản mới. Cài được thì app tự tắt rồi mở lại, nên chỉ trả lời khi lỗi. */

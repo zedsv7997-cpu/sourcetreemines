@@ -273,7 +273,7 @@ export const t = {
   jobs: {
     clone: job('clone', 'Cloning', 'Cloned', ' the repo'),
     update: (version: string) => job('update', 'Updating', 'Updated', ` to ${version}`),
-    checkUpdate: job('check for updates', 'Checking for updates', 'You have the newest version'),
+    checkUpdate: (version: string) => job('check for updates', 'Checking for updates', `You have the newest version (${version})`),
     deleteRepo: (name: string) => job('delete', 'Deleting', 'Deleted', ` ${name}`),
     fetch: job('fetch', 'Fetching', 'Fetched'),
     pull: job('pull', 'Pulling', 'Pulled'),

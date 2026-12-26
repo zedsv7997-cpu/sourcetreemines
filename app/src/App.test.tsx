@@ -1661,16 +1661,19 @@ test('không cập nhật được thì nội dung đang gõ vẫn ở đó, l�
 })
 
 test('Check for updates hỏi ngay: chưa có bản mới, có bản mới, hay không hỏi được đều nói rõ', async () => {
+  handlers['plugin:app|version'] = () => '0.3.9'
   render(<App />)
   await button('Push')
+  // Số phiên bản đang chạy luôn hiện trên thanh tiêu đề.
+  await screen.findByText('v0.3.9')
   await bar('Help', 'Check for updates')
-  await screen.findByText('You have the newest version')
+  await screen.findByText('You have the newest version (0.3.9)')
   expect(screen.queryByRole('button', { name: /^Update/ })).toBeNull()
 
   handlers.new_version = () => { throw 'UPDATE_FAILED\tmất mạng' }
   await bar('Help', 'Check for updates')
   await screen.findByText('Could not check for updates')
-  expect(screen.queryByText('You have the newest version')).toBeNull()
+  expect(screen.queryByText(/^You have the newest version/)).toBeNull()
 
   handlers.new_version = () => '0.4.0'
   await bar('Help', 'Check for updates')
