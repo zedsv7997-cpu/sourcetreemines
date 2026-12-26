@@ -711,11 +711,19 @@ pub fn without_secret(url: &str) -> String {
     }
 }
 
-/// Tạo repo mới trong thư mục. Đã là repo rồi thì giữ nguyên.
+/// Nơi đặt repo mới do người dùng gõ: phải ghi đủ từ ổ đĩa. Thư mục tên .git thì cả thư mục chứa nó thành một repo.
+fn check_folder(path: &Path) -> Done {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if path.is_absolute() && !stray(&name) { Ok(()) } else { Err(format!("BAD_FOLDER\t{}", path.display())) }
+}
+
+/// Tạo repo mới trong thư mục, chưa có thư mục thì tạo luôn. Đã là repo rồi thì giữ nguyên.
 pub fn init(path: &Path) -> Done {
     if path.join(".git").exists() {
         return Ok(());
     }
+    check_folder(path)?;
+    fs::create_dir_all(path).map_err(|e| e.to_string())?;
     git(path).args(["init"]).ok().map(drop)
 }
 
@@ -774,22 +782,17 @@ pub fn clone_then(cmd: Cmd, url: &str, dest: &Path, r: &Running, then: impl FnOn
     done
 }
 
-pub fn clone(url: &str, parent: &Path, account: Option<&str>, r: &Running) -> Result<PathBuf, String> {
+pub fn clone(url: &str, dest: &Path, account: Option<&str>, r: &Running) -> Done {
     let url = url.trim();
     check_name(url)?;
     if has_secret(url) {
         return Err("URL_SECRET".into());
     }
-    let name = url.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or_default();
-    let name = name.strip_suffix(".git").unwrap_or(name);
-    if stray(name) {
-        return Err(format!("NO_REPO_NAME\t{url}"));
-    }
-    let dest = parent.join(name);
+    check_folder(dest)?;
     let mut cmd = clone_cmd();
     if let Some(user) = account {
         accounts::check_username(user)?;
         cmd = cmd.args(["-c", &format!("{}={user}", accounts::KEY)]);
     }
-    clone_then(cmd, url, &dest, r, || check_out(&dest, r)).map(|()| dest)
+    clone_then(cmd, url, dest, r, || check_out(dest, r))
 }

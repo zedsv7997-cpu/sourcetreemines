@@ -80,7 +80,8 @@ fn hooks_of_lfs_are_not_asked_about() {
 fn cloning_a_repo_that_uses_lfs_asks_nothing() {
     let up = sent();
     let to = TempDir::new().unwrap();
-    let path = ops::clone(up.git(&["remote", "get-url", "origin"]).trim(), to.path(), None, &Running::default()).unwrap();
+    let path = to.path().join("r");
+    ops::clone(up.git(&["remote", "get-url", "origin"]).trim(), &path, None, &Running::default()).unwrap();
     assert_eq!(fs::read_to_string(path.join("a.png")).unwrap(), "ảnh");
     assert!(ready(&path).unwrap());
     assert_eq!(trust::risks(&path, &BTreeMap::new()).unwrap(), [""; 0]);

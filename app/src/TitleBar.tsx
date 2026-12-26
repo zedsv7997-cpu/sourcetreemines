@@ -1,7 +1,7 @@
 import { Menubar } from '@base-ui/react/menubar'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
-  ChevronDown, CircleArrowDown, CircleArrowUp, CircleFadingArrowUp, CirclePlus, Download, FolderOpen, GitBranch, GitMerge, Globe, Monitor, Plus, RotateCw,
+  ChevronDown, CircleArrowDown, CircleArrowUp, CircleFadingArrowUp, CirclePlus, Cloud, Download, FolderOpen, GitBranch, GitMerge, Globe, Monitor, Plus, RotateCw,
   Settings, SquareTerminal, Tag, Workflow, X,
 } from 'lucide-react'
 import { useEffect, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react'
@@ -12,6 +12,8 @@ import { t } from './text'
 import { AppLogo, folder, MenuItems, useKeys, type MenuItem } from './ui'
 
 export type View = 'changes' | 'history' | 'search' | 'stash'
+/** Các trang của New tab. */
+export type Page = 'local' | 'remote' | 'clone' | 'add' | 'create'
 export type Theme = 'system' | 'light' | 'dark'
 
 const WinIcon = ({ d }: { d: string }) => <svg viewBox="0 0 10 10" className="size-2.5 fill-none stroke-current" aria-hidden><path d={d} /></svg>
@@ -55,9 +57,8 @@ export interface Bar {
   onTabMenu: (e: MouseEvent, path: string) => void
   onNewTab: () => void
   onCloseNewTab: () => void
-  onAdd: () => void
-  onClone: () => void
-  onCreate: () => void
+  page: Page
+  onPage: (page: Page) => void
   onCommit: () => void
   onFetch: () => void
   onPull: () => void
@@ -85,6 +86,11 @@ function ToolBtn({ icon, label, count = 0, className, ...props }: { icon: ReactN
     </button>
   )
 }
+
+/** Các tab của New tab, `null` là vạch ngăn. */
+const PAGES = [
+  ['local', 'local', <Monitor />], ['remote', 'remoteTab', <Cloud />], null, ['clone', 'clone', <Download />], ['add', 'add', <FolderOpen />], ['create', 'create', <Plus />],
+] as const
 
 /** Khoảng hở giữa các nhóm nút, cửa sổ hẹp thì bỏ. */
 const Gap = () => <span className="w-5 shrink max-lg:w-0" aria-hidden />
@@ -185,13 +191,14 @@ export function TitleBar(p: Bar) {
             <ToolBtn icon={<Tag />} label={t.newTag} disabled={!status.oid} onClick={p.onNewTag} />
             <ToolBtn icon={<Workflow />} label={t.flow} disabled={!status.oid} onClick={p.onFlow} />
           </>}
-          {!repo && <>
-            <span className="flex h-full min-w-17 flex-col items-center justify-center gap-1.5 border-b-2 border-primary text-[12px] text-primary"><Monitor className="size-5.5 stroke-[1.4]" aria-hidden />{t.local}</span>
-            <span className="mx-6 h-10 self-center border-l" aria-hidden />
-            <ToolBtn icon={<Download />} label={t.clone} onClick={p.onClone} />
-            <ToolBtn icon={<FolderOpen />} label={t.add} onClick={p.onAdd} />
-            <ToolBtn icon={<Plus />} label={t.create} onClick={p.onCreate} />
-          </>}
+          {!repo && (
+            <div role="tablist" className="-ml-1 flex">
+              {PAGES.map(at => at ? (
+                <ToolBtn key={at[0]} role="tab" aria-selected={p.page === at[0]} icon={at[2]} label={t[at[1]]} onClick={() => p.onPage(at[0])}
+                  className={cn('w-17.5 border-y-2 border-transparent', p.page === at[0] && 'border-b-primary text-primary hover:text-primary')} />
+              ) : <span key="gap" className="mx-8.5 h-10.5 self-center border-l" aria-hidden />)}
+            </div>
+          )}
         </fieldset>
         {status && (
           <div className="flex shrink-0">

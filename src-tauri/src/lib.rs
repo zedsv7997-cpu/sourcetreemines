@@ -24,6 +24,7 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    ptr::null_mut,
     sync::Mutex,
 };
 use submodules::Submodule;
@@ -126,6 +127,17 @@ fn trust_repo(app: AppHandle, repo: PathBuf, shown: Vec<String>) -> Res<()> {
 #[tauri::command(async)]
 fn remove_repo(app: AppHandle, path: String) -> Res<Repos> {
     repos::update(&repos_file(&app)?, |list| list.remove(&path))
+}
+
+/// Xóa cả thư mục trên máy.
+#[tauri::command(async)]
+fn delete_repo(handle: AppHandle, app: State<App>, path: String) -> Res<Repos> {
+    app.write(|_| {
+        // Còn theo dõi thì Windows coi thư mục là đang được dùng.
+        app.watched.lock().unwrap().take_if(|(watched, _)| watched.starts_with(&path));
+        let owner = handle.get_webview_window("main").and_then(|w| w.hwnd().ok()).map_or(null_mut(), |w| w.0);
+        repos::delete(&repos_file(&handle)?, &path, owner)
+    })
 }
 
 /// Mỗi khi tệp của kho đổi thì gửi lúc đổi qua `changed`. Mỗi lúc chỉ theo dõi một kho.
@@ -535,8 +547,8 @@ fn delete_remote_branch(app: State<App>, repo: Trusted, name: String) -> Res<()>
 }
 
 #[tauri::command(async)]
-fn clone_repo(app: State<App>, url: String, parent: PathBuf, account: Option<String>) -> Res<PathBuf> {
-    app.write(|r| ops::clone(&url, &parent, account.as_deref(), r))
+fn clone_repo(app: State<App>, url: String, dest: PathBuf, account: Option<String>) -> Res<()> {
+    app.write(|r| ops::clone(&url, &dest, account.as_deref(), r))
 }
 
 /// Không có `path` thì làm mọi submodule.
@@ -651,6 +663,7 @@ pub fn run() {
             create_repo,
             close_repo,
             remove_repo,
+            delete_repo,
             risks,
             trust_repo,
             watch,

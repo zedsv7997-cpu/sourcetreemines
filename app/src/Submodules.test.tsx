@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import { App } from './App'
 import { bar, branch, button, called, dialog, handlers, menu } from './App.test.helpers'
@@ -106,18 +106,18 @@ test('Add Submodule: tên thư mục tự điền theo địa chỉ, chọn thư
 })
 
 test('Clone lấy luôn các kho con, bỏ đánh dấu thì thôi', async () => {
-  handlers.clone_repo = () => 'C:\\x\\moi'
   handlers.open_repo = ({ path }) => path.replaceAll('\\', '/')
   handlers.submodules = ({ repo }) => repo === 'C:/x/moi' ? [CLOSED] : []
   const clone = async (inside: boolean) => {
     await bar('File', 'Clone repo…')
-    const box = await dialog('Sao chép kho về máy')
+    fireEvent.click(await button('Advanced Options'))
+    const box = within(await screen.findByRole('main'))
     expect(ticked(box, 'Recurse submodules')).toBe(true)
     if (!inside) fireEvent.click(box.getByRole('checkbox', { name: 'Recurse submodules' }))
-    type(box, 'Địa chỉ kho', 'https://example.com/moi')
-    type(box, 'Đặt trong thư mục', 'C:/x')
+    type(box, 'Source Path / URL', 'https://example.com/moi')
+    type(box, 'Destination Path', 'C:\\x\\moi')
     click(box, 'Clone')
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Clone' })).toBeNull())
   }
   render(<App />)
   await clone(false)

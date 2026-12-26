@@ -22,6 +22,8 @@ Tên nút là tiếng Anh như Sourcetree, câu chữ là tiếng Việt. Mục 
 - **Lỗi của Git:** lỗi hay gặp có lời giải thích tiếng Việt, kèm nguyên văn.
 - **Phím tắt** như Sourcetree, ghi ngay trong menu. Trong kho có gì đổi thì app tự làm mới.
 
+Chuột phải vào một kho để mở thư mục, cửa sổ lệnh, trang web của nó, gỡ nó khỏi danh sách hoặc xóa cả thư mục vào Thùng rác.
+
 Việc có thể làm mất dữ liệu đều hỏi lại trước. Giao diện sáng hoặc tối theo Windows. Đổi giao diện hoặc sang tiếng Anh trong nút Settings.
 
 ![Phần Thay đổi: chọn riêng một dòng trong một đoạn](docs/anh/chon-tung-dong.png)
@@ -30,7 +32,7 @@ Chưa có: subtree, pull request, tự kiểm tra định kỳ, tự cập nhậ
 
 ## Tài khoản
 
-Mới cài thì app chưa có tài khoản nào, và phải đăng nhập ít nhất một tài khoản GitHub hoặc GitLab rồi mới thêm được kho. Bạn đăng nhập trên trình duyệt, hoặc tự lấy một tài khoản GitHub có sẵn trong Windows. GitHub dùng được nhiều tài khoản, GitLab (gitlab.com) chỉ một. Gỡ tài khoản khỏi app thì Windows và các app khác vẫn giữ đăng nhập của nó.
+Mới cài thì app chưa có tài khoản nào, và phải đăng nhập ít nhất một tài khoản GitHub hoặc GitLab rồi mới thêm được kho. Thêm và gỡ tài khoản ở New tab, tab Remote. Bạn đăng nhập trên trình duyệt, hoặc tự lấy một tài khoản GitHub có sẵn trong Windows. GitHub dùng được nhiều tài khoản, GitLab (gitlab.com) chỉ một. Gỡ tài khoản khỏi app thì Windows và các app khác vẫn giữ đăng nhập của nó.
 
 Trước khi lấy về hoặc gửi lên, app kiểm tra tài khoản của kho còn đăng nhập trên máy không. Còn thì chạy luôn, không hỏi. Mất thì app báo rõ tên để bạn đăng nhập lại, Git không tự bật cửa sổ hỏi.
 

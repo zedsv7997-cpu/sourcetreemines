@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import { App } from './App'
-import { WHEN, bar, branch, button, called, calls, commit, file, handlers, menu, settings, status, through } from './App.test.helpers'
+import { WHEN, bar, branch, button, called, calls, commit, file, fill, handlers, menu, page, settings, status, through } from './App.test.helpers'
 
 test('đổi repo nhanh không hiện dữ liệu cũ', async () => {
   let release = () => {}
@@ -485,11 +485,17 @@ test('không ở nhánh nào: giao diện tiếng Việt không lộ chữ HEAD,
 
 test('hộp chọn thư mục của Windows có tiêu đề tiếng Việt', async () => {
   render(<App />)
-  for (const [item, then] of [['Add existing repo…'], ['Clone repo…', 'Browse…']]) {
+  await bar('File', 'Add existing repo…')
+  await waitFor(() => expect(picked().length).toBe(1))
+  for (const item of ['Clone repo…', 'Create repo…']) {
     await bar('File', item)
-    if (then) fireEvent.click(await button(then))
+    for (const b of await screen.findAllByRole('button', { name: 'Browse…' })) fireEvent.click(b)
   }
-  await waitFor(() => expect(called('plugin:dialog|open').map(c => c.args.options.title)).toEqual(['Chọn thư mục kho', 'Đặt trong thư mục']))
+  await page('Add')
+  fireEvent.click(await button('Browse…'))
+  await waitFor(() => expect(picked().map(c => c.args.options.title)).toEqual([
+    'Chọn thư mục kho', 'Chọn thư mục của kho cần sao chép', 'Đặt trong thư mục', 'Chọn thư mục để tạo kho mới', 'Chọn thư mục kho',
+  ]))
 })
 
 test('kho đã mất thư mục vẫn mở tới được để gỡ khỏi danh sách', async () => {
@@ -503,7 +509,8 @@ test('kho đã mất thư mục vẫn mở tới được để gỡ khỏi danh
   await screen.findByText('Không mở được b')
   expect((await screen.findByRole('alert')).textContent).toContain('Thư mục này không còn nữa')
   fireEvent.contextMenu(await button('b'))
-  fireEvent.click(await screen.findByRole('menuitem', { name: /^Remove b from the list/ }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete b…' }))
+  fireEvent.click(await button('Remove from the list'))
   await button('a')
   expect(called('remove_repo')[0].args).toEqual({ path: 'C:/b' })
 })
@@ -583,10 +590,63 @@ test('chuột phải vào tab khác để gỡ kho đó, kho đang mở giữ ng
   const before = called('status').length
   fireEvent.contextMenu(await button('b'))
   await screen.findByRole('menuitem', { name: 'Close tab b' })
-  fireEvent.click(await screen.findByRole('menuitem', { name: /^Remove b from the list/ }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete b…' }))
+  fireEvent.click(await button('Remove from the list'))
   await waitFor(() => expect(tab('b')).toBeNull())
   expect(called('remove_repo').map(c => c.args)).toEqual([{ path: 'C:/b' }])
-  expect(called('status').length).toBe(before)
+  // Kho kia chỉ được xem một lần, để đếm tệp chưa ghi.
+  expect(called('status').slice(before).map(c => c.args)).toEqual([{ repo: 'C:/b' }])
+  expect(called('delete_repo')).toEqual([])
+})
+
+test('chuột phải vào kho ở Local: đủ các mục như Sourcetree, mục nào cũng làm với đúng kho đó', async () => {
+  handlers.repos = () => ({ repos: ['C:/a', 'C:/b'], closed: ['C:/a', 'C:/b'], last: null })
+  render(<App />)
+  const items = async () => {
+    fireEvent.contextMenu(await screen.findByRole('option', { name: /C:.b/ }))
+    return within(await screen.findByRole('menu')).getAllByRole('menuitem')
+  }
+  expect((await items()).map(e => e.textContent)).toEqual(['Open', 'Show in Explorer', 'View Remote', 'Open in Terminal', 'Delete b…'])
+  for (const [i, cmd] of [[1, 'open_folder'], [2, 'open_remote'], [3, 'open_terminal']] as const) {
+    fireEvent.click((await items())[i])
+    await waitFor(() => expect(called(cmd).map(c => c.args)).toEqual([{ repo: 'C:/b' }]))
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  }
+  fireEvent.click((await items())[0])
+  await button('Push')
+  expect(called('open_repo').map(c => c.args)).toEqual([{ path: 'C:/b' }])
+})
+
+test('xóa cả thư mục của kho đang mở: nói rõ xóa gì, xong thì sang kho khác', async () => {
+  handlers.status = ({ repo }) => status({ files: repo === 'C:/a' ? [file('x'), file('y')] : [] })
+  handlers.delete_repo = () => ({ repos: ['C:/b'], closed: [], last: null })
+  render(<App />)
+  await button('Push')
+  fireEvent.contextMenu(await button('a'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete a…' }))
+  const box = within(await screen.findByRole('alertdialog', { name: 'Bỏ a?' }))
+  box.getByText('C:\\a')
+  box.getByText(/vào Thùng rác của Windows, kể cả 2 tệp có thay đổi chưa ghi\.$/)
+  expect(called('delete_repo')).toEqual([])
+  fireEvent.click(box.getByRole('button', { name: 'Delete Repository on Disk' }))
+  await screen.findByText('Đã xóa a')
+  expect(called('delete_repo').map(c => c.args)).toEqual([{ path: 'C:/a' }])
+  expect([tab('a'), called('remove_repo')]).toEqual([null, []])
+  expect(called('status').at(-1)!.args.repo).toBe('C:/b')
+})
+
+test('không xóa được thư mục thì kho vẫn mở, vẫn được theo dõi và báo lý do', async () => {
+  handlers.delete_repo = () => { throw 'NOT_DELETED\tC:/a' }
+  // Như thật: tải lại mất một lúc, trong lúc đó màn hình đã vẽ lại.
+  handlers.log = () => new Promise(r => setTimeout(() => r([]), 20))
+  render(<App />)
+  await waitFor(() => expect(called('watch').length).toBe(1))
+  await bar('File', 'Delete a…')
+  fireEvent.click(await button('Delete Repository on Disk'))
+  expect((await screen.findByRole('alert')).textContent).toContain('C:/a vẫn còn trên máy')
+  await button('Push')
+  await waitFor(() => expect(called('watch').length).toBe(2))
+  expect(tab('a')).not.toBeNull()
 })
 
 test('chuột phải vào kho đã đóng ở danh sách để gỡ hẳn', async () => {
@@ -595,7 +655,8 @@ test('chuột phải vào kho đã đóng ở danh sách để gỡ hẳn', asyn
   render(<App />)
   await addMenu()
   fireEvent.contextMenu(await screen.findByRole('menuitem', { name: 'b' }))
-  fireEvent.click(await screen.findByRole('menuitem', { name: /^Remove b from the list/ }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete b…' }))
+  fireEvent.click(await button('Remove from the list'))
   await waitFor(() => expect(called('remove_repo').map(c => c.args)).toEqual([{ path: 'C:/b' }]))
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
   await addMenu()
@@ -1078,26 +1139,23 @@ test('thêm tab khi chưa có tài khoản: phải đăng nhập trước, xong 
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-test('đóng hộp đăng nhập thì không thêm được tab, kể cả bằng cách sao chép về', async () => {
+test('đóng hộp đăng nhập thì không thêm được kho bằng cách nào', async () => {
   noneYet()
   render(<App />)
-  for (const item of ['Add existing repo…', 'Clone repo…']) {
-    await plus(item)
+  const ways: (() => Promise<void>)[] = [
+    () => plus('Add existing repo…'),
+    async () => { await plus('Clone repo…'); await fill('Source Path / URL', 'https://example.com/moi'); await fill('Destination Path', 'C:/moi'); fireEvent.click(await button('Clone')) },
+    async () => { await page('Add'); await fill('Working Copy Path', 'C:/moi'); fireEvent.click(await button('Add')) },
+    async () => { await page('Create'); await fill('Destination Path', 'C:/moi'); fireEvent.click(await button('Create')) },
+  ]
+  for (const way of ways) {
+    await way()
     const box = within(await screen.findByRole('dialog', { name: 'Đăng nhập trước khi thêm kho' }))
     fireEvent.click(box.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   }
   expect(picked()).toEqual([])
-  expect(called('open_repo')).toEqual([])
-})
-
-test('màn hình mở app lần đầu cũng phải đăng nhập trước', async () => {
-  noneYet()
-  handlers.repos = () => ({ repos: [], closed: [], last: null })
-  render(<App />)
-  fireEvent.click(await button('Add'))
-  await screen.findByRole('dialog', { name: 'Đăng nhập trước khi thêm kho' })
-  expect(picked()).toEqual([])
+  for (const cmd of ['open_repo', 'clone_repo', 'create_repo']) expect(called(cmd)).toEqual([])
 })
 
 test('đã có tài khoản thì thêm tab không bị hỏi', async () => {
@@ -1106,7 +1164,8 @@ test('đã có tài khoản thì thêm tab không bị hỏi', async () => {
   await plus('Add existing repo…')
   await waitFor(() => expect(called('open_repo').length).toBe(1))
   await plus('Clone repo…')
-  await screen.findByRole('dialog', { name: 'Sao chép kho về máy' })
+  await screen.findByRole('heading', { name: 'Clone' })
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 test('đăng nhập GitLab cũng đủ để thêm tab', async () => {
@@ -1162,7 +1221,8 @@ test('vừa mở app mà chưa có kho: thấy New tab và Local repositories nh
   render(<App />)
   await screen.findByRole('heading', { name: 'Local repositories' })
   const top = within(screen.getByRole('banner'))
-  for (const name of ['New tab', 'Clone', 'Add', 'Create']) top.getByRole('button', { name })
+  top.getByRole('button', { name: 'New tab' })
+  expect(top.getAllByRole('tab').map(e => [e.textContent, e.getAttribute('aria-selected')])).toEqual([['Local', 'true'], ['Remote', 'false'], ['Clone', 'false'], ['Add', 'false'], ['Create', 'false']])
   expect(top.getAllByRole('menuitem').map(e => e.textContent)).toEqual(['File', 'Edit', 'View', 'Repository', 'Actions', 'Tools', 'Help'])
   expect(top.queryByRole('button', { name: 'Push' })).toBeNull()
   screen.getByText('Thêm kho đầu tiên')
@@ -1211,10 +1271,93 @@ test('Create: chọn thư mục, tạo kho rồi mở', async () => {
   fresh()
   handlers['plugin:dialog|open'] = () => 'C:/moi'
   render(<App />)
+  await page('Create')
+  await screen.findByRole('heading', { name: 'Create a repository' })
+  expect((await button('Create')).disabled).toBe(true)
+  fireEvent.click(await button('Browse…'))
+  await waitFor(async () => expect((await button('Create')).disabled).toBe(false))
+  expect(called('create_repo')).toEqual([])
   fireEvent.click(await button('Create'))
   await waitFor(() => expect(called('open_repo').map(c => c.args)).toEqual([{ path: 'C:/moi' }]))
   expect(called('create_repo').map(c => c.args)).toEqual([{ path: 'C:/moi' }])
-  expect(called('plugin:dialog|open')[0].args.options.title).toBe('Chọn thư mục để tạo kho mới')
+})
+
+test('Add: thư mục không phải kho thì báo lỗi và giữ nguyên chữ đã gõ, đúng thì mở', async () => {
+  fresh()
+  handlers.open_repo = ({ path }) => { if (path === 'C:/sai') throw 'fatal: not a git repository'; return path }
+  render(<App />)
+  await page('Add')
+  await fill('Working Copy Path', ' C:/sai ')
+  fireEvent.click(await button('Add'))
+  await screen.findByRole('alert')
+  expect(screen.getByLabelText<HTMLInputElement>('Working Copy Path').value).toBe(' C:/sai ')
+  await fill('Working Copy Path', 'C:/a')
+  fireEvent.click(await button('Add'))
+  await button('Push')
+  // Mở kho xong thì New tab lần sau lại bắt đầu ở Local.
+  fireEvent.click(await button('Open a new tab'))
+  await screen.findByRole('heading', { name: 'Local repositories' })
+})
+
+test('Clone: chọn thư mục bằng Browse thì tên kho tự nối vào, gõ tay thì giữ đúng chữ đã gõ', async () => {
+  fresh()
+  handlers['plugin:dialog|open'] = () => 'C:\\code\\'
+  render(<App />)
+  await page('Clone')
+  const dest = () => screen.getByLabelText<HTMLInputElement>('Destination Path').value
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Browse…' }))[1])
+  await waitFor(() => expect(dest()).toBe('C:\\code\\'))
+  await fill('Source Path / URL', 'https://example.com/nhom/web.git/')
+  expect(dest()).toBe('C:\\code\\web')
+  await fill('Source Path / URL', 'git@example.com:app')
+  expect(dest()).toBe('C:\\code\\app')
+  await fill('Destination Path', 'D:\\khac')
+  await fill('Source Path / URL', 'https://example.com/web')
+  expect(dest()).toBe('D:\\khac')
+  handlers.clone_repo = () => { throw 'fatal: hỏng' }
+  fireEvent.click(await button('Clone'))
+  expect((await screen.findByRole('alert')).textContent).toContain('Không sao chép kho được')
+  expect(called('clone_repo').map(c => c.args)).toEqual([{ url: 'https://example.com/web', dest: 'D:\\khac', account: null }])
+  expect([dest(), called('open_repo')]).toEqual(['D:\\khac', []])
+})
+
+test('Clone kho GitHub: phải chọn tài khoản rồi mới bấm được', async () => {
+  fresh()
+  render(<App />)
+  await page('Clone')
+  await fill('Source Path / URL', 'https://github.com/a/web')
+  await fill('Destination Path', 'C:/web')
+  expect((await button('Clone')).disabled).toBe(true)
+  fireEvent.click((await screen.findAllByRole('radio'))[1])
+  fireEvent.click(await button('Clone'))
+  await waitFor(() => expect(called('clone_repo').map(c => c.args)).toEqual([{ url: 'https://github.com/a/web', dest: 'C:/web', account: 'khac' }]))
+})
+
+test('Remote: xem các tài khoản, thêm bằng nút dấu cộng, gỡ bằng dấu X', async () => {
+  fresh()
+  let names = ['toi']
+  handlers.list_accounts = () => names.map(name => ({ name, signedIn: name !== 'toi' }))
+  handlers.login = () => { names = [...names, 'moi']; return ['moi'] }
+  handlers.login_gitlab = () => { names = [...names, 'gitlab.com']; return null }
+  handlers.remove_account = ({ name }) => { names = names.filter(n => n !== name); return null }
+  render(<App />)
+  await page('Clone')
+  fireEvent.click(await button('remote account'))
+  const list = within(await screen.findByRole('list', { name: 'Remote accounts' }))
+  const rows = () => list.getAllByRole('listitem').map(li => li.querySelector('div')?.textContent)
+  await waitFor(() => expect(rows()).toEqual(['toiGitHub · đã hết đăng nhập']))
+  fireEvent.click(await button('Add an account…'))
+  fireEvent.click(await button('Sign in to GitHub…'))
+  await waitFor(() => expect(rows()).toEqual(['toiGitHub · đã hết đăng nhập', 'moiGitHub']))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(await button('Add an account…'))
+  await fill('Hosting Service', 'GitLab')
+  expect(screen.queryByRole('button', { name: 'Sign in to GitHub…' })).toBeNull()
+  fireEvent.click(await button('Sign in to GitLab…'))
+  await waitFor(() => expect(rows()).toEqual(['toiGitHub · đã hết đăng nhập', 'moiGitHub', 'GitLabgitlab.com']))
+  await waitFor(async () => expect((await button('Remove toi from the list')).disabled).toBe(false))
+  fireEvent.click(await button('Remove toi from the list'))
+  await waitFor(() => expect(rows()).toEqual(['moiGitHub', 'GitLabgitlab.com']))
 })
 
 test('dòng Uncommitted changes ở History: chọn thì xem và stage được tệp', async () => {

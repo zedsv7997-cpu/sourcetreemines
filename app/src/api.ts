@@ -74,6 +74,7 @@ export const api = {
   createRepo: (path: string) => invoke<void>('create_repo', { path }),
   closeRepo: (path: string) => invoke<void>('close_repo', { path }),
   removeRepo: (path: string) => invoke<Repos>('remove_repo', { path }),
+  deleteRepo: (path: string) => invoke<Repos>('delete_repo', { path }),
   /** Những cài đặt cần hỏi khi một lệnh khác báo lỗi UNTRUSTED. */
   risks: (repo: string) => invoke<string[]>('risks', { repo }),
   trustRepo: (repo: string, shown: string[]) => invoke<void>('trust_repo', { repo, shown }),
@@ -156,7 +157,7 @@ export const api = {
   deleteRemote: (repo: string, name: string) => invoke<void>('delete_remote', { repo, name }),
   pushTag: (repo: string, name: string) => invoke<void>('push_tag', { repo, name }),
   deleteRemoteBranch: (repo: string, name: string) => invoke<void>('delete_remote_branch', { repo, name }),
-  clone: (url: string, parent: string, account: string | null) => invoke<string>('clone_repo', { url, parent, account }),
+  clone: (url: string, dest: string, account: string | null) => invoke<void>('clone_repo', { url, dest, account }),
   /** Đưa submodule tới commit mà kho này ghi, chưa có trên máy thì lấy về. `path` rỗng là mọi submodule. */
   updateSubmodule: (repo: string, path: string | null) => invoke<void>('update_submodule', { repo, path }),
   /** `inside`: mở luôn những submodule nằm trong nó. */

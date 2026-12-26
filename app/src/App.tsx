@@ -6,11 +6,11 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { actions } from './actions'
-import { api, type LogView, PAGE, type Account, type Branch, type Commit, type Flow, type FlowKind, type Remote, type Stash, type Status, type Submodule, type Tag } from './api'
+import { api, type LogView, PAGE, type Account, type Branch, type Commit, type Flow, type FlowKind, type Remote, type Repos, type Stash, type Status, type Submodule, type Tag } from './api'
 import { BlameDialog } from './Blame'
 import { Changes, type Draft } from './Changes'
 import {
-  AccountDialog, BranchDialog, CloneDialog, ConfirmDialog, FetchDialog, GuideDialog, IgnoreDialog, PullDialog, PushDialog, RemoteDialog, ResetDialog, SignInDialog, StashDialog, TagDialog,
+  AccountDialog, BranchDialog, ConfirmDialog, FetchDialog, GuideDialog, IgnoreDialog, PullDialog, PushDialog, RemoteDialog, ResetDialog, SignInDialog, StashDialog, TagDialog,
   type Confirm,
 } from './Dialogs'
 import { branchColors, line, lineName } from './graph'
@@ -22,8 +22,8 @@ import { RearrangeDialog } from './Rearrange'
 import { Sidebar } from './Sidebar'
 import { AddSubmoduleDialog, SourceUrlDialog } from './Submodules'
 import { known, lang, LANGS, speak, t, type Job, type Lang } from './text'
-import { Start } from './Start'
-import { TitleBar, type Theme, type View } from './TitleBar'
+import { ClonePage, FolderPage, RemotePage, Start } from './Start'
+import { TitleBar, type Page, type Theme, type View } from './TitleBar'
 import { editMenu, ErrorBody, folder, menuAt, plain, PointerMenu, rawError, Split, TextMenu, useKeys, type MenuItem, type MenuState } from './ui'
 
 export interface Data {
@@ -40,7 +40,6 @@ export type Ask =
   | { kind: 'account'; then?: () => void; gone?: string | null }
   /** Bắt buộc đăng nhập. `gitlab`: repo đang mở cần đúng tài khoản GitLab. */
   | { kind: 'signIn'; gitlab?: boolean; then?: () => void }
-  | { kind: 'clone' }
   /** `old`: sửa remote này. `then`: việc đang chờ có remote. */
   | { kind: 'remote'; old?: Remote; then?: () => void }
   /** `from`: gửi nhánh này thay cho nhánh đang đứng. */
@@ -69,7 +68,7 @@ export type Ask =
   | { kind: 'guide' }
   | { kind: 'confirm'; confirm: Confirm }
 
-export type Run = (job: Job, action: () => Promise<void>, options?: { quiet?: boolean; done?: (d: Data) => string }) => Promise<boolean>
+export type Run = (job: Job, action: () => Promise<void>, options?: { quiet?: boolean; done?: (d: Data) => string; stoppable?: boolean }) => Promise<boolean>
 
 /** Mặc định như Sourcetree. */
 const ALL: LogView = { all: true, remotes: true, date: true }
@@ -102,6 +101,7 @@ export function App() {
   const [closed, setClosed] = useState<string[]>([])
   const [repo, setRepo] = useState<string | null>(null)
   const [blank, setBlank] = useState(false)
+  const [startPage, setStartPage] = useState<Page>('local')
   const [data, setData] = useState<Data | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ title: string; text: string } | null>(null)
@@ -196,6 +196,7 @@ export function App() {
     loadId.current++
     setClosed(list => list.filter(r => r !== path))
     setRepo(path)
+    if (path) setStartPage('local')
     setData(null)
     setRisks([])
     setError(null)
@@ -244,15 +245,16 @@ export function App() {
   const here = line(colors.get(branch ?? '') ?? 0)
   useEffect(() => document.documentElement.style.setProperty('--here', here), [here])
 
-  const work = async (network: boolean, job: Job, action: () => Promise<void>, { quiet, done }: Parameters<Run>[2] = {}) => {
+  const work = async (network: boolean, job: Job, action: () => Promise<void>, {
+    // Submodule đang mở đi theo kho này, commit mới của nó có khi phải tải về.
+    quiet, done, stoppable = network || loaded?.submodules.some(s => s.open),
+  }: Parameters<Run>[2] = {}) => {
     if (busyRef.current) return false
     busyRef.current = true
     setBusy(true)
     setError(null)
     setDialog(null)
     let note: string | number | undefined
-    // Submodule đang mở đi theo kho này, commit mới của nó có khi phải tải về.
-    const stoppable = network || loaded?.submodules.some(s => s.open)
     // Việc nhanh thì không báo "Đang…", để khỏi nhấp nháy.
     const timer = setTimeout(() => {
       note = toast.loading(job.doing, stoppable ? { action: { label: t.stop, onClick: () => api.cancel() } } : undefined)
@@ -360,9 +362,7 @@ export function App() {
     const path = await open({ directory: true, title: t.pickRepo })
     if (path) await enter(path)
   })
-  const create = () => signedIn(async () => {
-    const path = await open({ directory: true, title: t.pickNew })
-    if (!path) return
+  const create = (path: string) => signedIn(async () => {
     try {
       await api.createRepo(path)
       await enter(path)
@@ -386,6 +386,11 @@ export function App() {
     setBlank(true)
     if (repo) show(null)
   }
+  const toPage = (page: Page) => {
+    if (busyRef.current) return
+    newTab()
+    setStartPage(page)
+  }
   const closeNewTab = () => {
     setBlank(false)
     if (!repo) toTab(tabs.at(-1))
@@ -398,15 +403,29 @@ export function App() {
     else newTab()
   }
 
-  const remove = async (path: string) => {
-    try {
-      const r = await api.removeRepo(path)
-      setRepos(r.repos)
-      setClosed(list => list.filter(p => p !== path))
-      if (path === repo) await show(r.repos.find(p => !closed.includes(p)) ?? null)
-    } catch (e) {
-      fail(e)
+  /** Bỏ kho bằng `how`, rồi sang kho khác nếu nó đang mở. */
+  const drop = async (path: string, how: (path: string) => Promise<Repos>) => {
+    const r = await how(path)
+    setRepos(r.repos)
+    setClosed(list => list.filter(p => p !== path))
+    if (path === repo) await show(r.repos.find(p => !closed.includes(p)) ?? null)
+  }
+  const remove = (path: string) => drop(path, api.removeRepo).catch(fail)
+  const erase = (path: string) => work(false, t.jobs.deleteRepo(folder(path)), async () => {
+    try { await drop(path, api.deleteRepo) } catch (e) {
+      // Phần Rust đã thôi theo dõi kho: mở lại để theo dõi tiếp.
+      if (path === repo) await show(path)
+      throw e
     }
+  }, { stoppable: false })
+  const askDelete = async (path: string) => {
+    // Kho chưa tin hoặc đã mất thư mục thì không đếm được.
+    const files = path === loaded?.repo ? loaded.status.files.length : await api.status(path).then(s => s.files.length, () => 0)
+    if (busyRef.current) return
+    setDialog({ kind: 'confirm', confirm: {
+      title: t.deleteTitle(folder(path)), items: [path.replaceAll('/', '\\')], note: t.deleteHelp(files),
+      action: t.deleteOnDisk, run: () => { erase(path) }, also: { action: t.dropRepo, run: () => { close(); remove(path) } },
+    } })
   }
 
   const trust = async () => {
@@ -427,13 +446,14 @@ export function App() {
   }
 
   const close = () => setDialog(null)
-  const clone = () => signedIn(() => setDialog({ kind: 'clone' }))
-  const cloned = async (path: string, inside: boolean) => {
-    close()
-    await enter(path)
+  const clone = (url: string, dest: string, account: string | null, inside: boolean) => signedIn(async () => {
+    if (!await work(true, t.jobs.clone, () => api.clone(url, dest, account))) return
+    await enter(dest)
     const repo = repoRef.current
     if (inside && repo && (await api.submodules(repo).catch(() => [])).length) await work(true, t.jobs.updateSubmodule(null), () => api.updateSubmodule(repo, null))
-  }
+  })
+  /** Việc với tài khoản ở New tab: khóa cả cửa sổ như thao tác mạng, vì đang đăng nhập thì không chạy được việc khác. */
+  const accountWork = (label: string, action: () => Promise<void>) => { work(true, { doing: label, done: '', failed: t.gitError }, action, { quiet: true }) }
   const chooseAccount = () => setDialog(loaded?.account.gitlab ? { kind: 'signIn', gitlab: true } : { kind: 'account' })
   const status = loaded?.status
   const stash = view === 'stash' ? loaded?.stashes.find(s => s.id === stashId) : undefined
@@ -454,10 +474,16 @@ export function App() {
     ...(otherLocal.length && remoteBranches.length ? ['-' as const] : []),
     ...remoteBranches.map(b => ({ label: b.name, run: () => { run(t.jobs.merge(b.name, status.branch!), () => api.merge(repo!, b.name)) } })),
   ] : []
-  const removeItem = (path: string): MenuItem => ({ label: t.removeRepo(folder(path)), run: () => { remove(path) } })
-  const addItems: MenuItem[] = [{ label: t.addRepo, keys: 'Ctrl+O', run: add }, { label: t.cloneRepo, keys: 'Ctrl+N', run: clone }, { label: t.createRepo, run: create }]
+  const deleteItem = (path: string): MenuItem => ({ label: t.deleteRepo(folder(path)), danger: true, run: () => { askDelete(path) } })
+  /** Menu chuột phải của một kho, như Sourcetree. */
+  const repoMenu = (path: string): MenuItem[] => [
+    { label: t.showFile, run: () => openFolder(path) }, { label: t.viewRemote, run: () => openRemote(path) }, { label: t.terminalHere, run: () => openTerminal(path) },
+    '-', deleteItem(path),
+  ]
+  const listMenu = (path: string): MenuItem[] => [{ label: t.openFile, run: () => { enter(path, true) } }, ...repoMenu(path)]
+  const addItems: MenuItem[] = [{ label: t.addRepo, keys: 'Ctrl+O', run: add }, { label: t.cloneRepo, keys: 'Ctrl+N', run: () => toPage('clone') }, { label: t.createRepo, run: () => toPage('create') }]
   const addMenu: MenuItem[] = [
-    ...repos.filter(r => closed.includes(r)).map(r => ({ label: folder(r), run: () => { enter(r, true) }, onMenu: (e: MouseEvent) => openMenu(e, [removeItem(r)]) })),
+    ...repos.filter(r => closed.includes(r)).map(r => ({ label: folder(r), run: () => { enter(r, true) }, onMenu: (e: MouseEvent) => openMenu(e, listMenu(r)) })),
     ...(closed.length ? ['-' as const] : []),
     ...addItems,
   ]
@@ -469,7 +495,7 @@ export function App() {
   const unstaged = status?.files.filter(f => !f.conflict && f.worktree !== ' ') ?? []
   const loose = unstaged.filter(f => !f.nested)
   const discard = () => act && act.discard(loose)
-  const openFolder = () => { api.openFolder(repo!).catch(fail) }
+  const openFolder = (path = repo!) => { api.openFolder(path).catch(fail) }
   const openTerminal = (path = repo!) => { api.openTerminal(path).catch(fail) }
   const openRemote = (path = repo!) => { api.openRemote(path).catch(fail) }
   const toCommit = () => { setView('changes'); setFocusCommit(n => n + 1) }
@@ -481,7 +507,7 @@ export function App() {
   const menus: [string, MenuItem[]][] = [
     [t.menuFile, [
       { label: t.newTab, keys: 'Ctrl+T', run: newTab }, '-', ...addItems, '-',
-      ...(repo ? [closeItem(repo), removeItem(repo)] : [{ label: t.closeTab(t.newTab), keys: 'Ctrl+W', disabled: !tabs.length, run: closeNewTab }]),
+      ...(repo ? [closeItem(repo), deleteItem(repo)] : [{ label: t.closeTab(t.newTab), keys: 'Ctrl+W', disabled: !tabs.length, run: closeNewTab }]),
       '-', { label: t.exit, keys: 'Alt+F4', run: () => { getCurrentWindow().close() } },
     ]],
     [t.menuEdit, editMenu()],
@@ -505,7 +531,7 @@ export function App() {
       { label: t.stageAll, disabled: !unstaged.length, run: () => { act?.stage(unstaged.map(f => f.path)) } }, { label: t.unstageAll, disabled: !staged.length, run: () => { act?.unstage(staged.map(f => f.path)) } },
       { label: t.discard, keys: 'Shift+Ctrl+R', disabled: !loose.length, run: discard },
       '-', { label: t.createPatch, disabled: off || (empty && !status?.files.length), run: () => setDialog({ kind: 'createPatch' }) }, { label: t.applyPatch, disabled: off, run: () => setDialog({ kind: 'applyPatch' }) },
-      '-', { label: t.openRemote, disabled: off, run: () => openRemote() }, { label: t.openTerminal, keys: 'Shift+Alt+T', disabled: off, run: () => openTerminal() }, { label: t.openFolder, disabled: off, run: openFolder },
+      '-', { label: t.openRemote, disabled: off, run: () => openRemote() }, { label: t.openTerminal, keys: 'Shift+Alt+T', disabled: off, run: () => openTerminal() }, { label: t.openFolder, disabled: off, run: () => openFolder() },
     ]],
     [t.menuTools, [...settingsMenu, ...(loaded?.account.needed ? ['-' as const, { label: t.account, run: chooseAccount }] : [])]],
     [t.menuHelp, [{ label: t.guideBtn, run: guide }]],
@@ -545,10 +571,10 @@ export function App() {
   return (
     <TextMenu key={lang} className="flex h-full flex-col bg-sidebar">
       <TitleBar repos={tabs} repo={repo} blank={blank} menus={menus} addMenu={addMenu} mergeMenu={mergeMenu} settingsMenu={settingsMenu} busy={busy} status={status ?? null}
-        onSelectRepo={r => openRepo(r, true)} onCloseTab={closeTab} onTabMenu={(e, r) => openMenu(e, [closeItem(r), removeItem(r)])} onNewTab={newTab} onCloseNewTab={closeNewTab}
-        onAdd={add} onClone={clone} onCreate={create} onCommit={toCommit}
+        onSelectRepo={r => openRepo(r, true)} onCloseTab={closeTab} onTabMenu={(e, r) => openMenu(e, [closeItem(r), '-', ...repoMenu(r)])} onNewTab={newTab} onCloseNewTab={closeNewTab}
+        page={startPage} onPage={setStartPage} onCommit={toCommit}
         onPull={pull} onPush={push} onFetch={fetch} onStash={pushStash} onDiscard={discard} onNewBranch={newBranch} onNewTag={newTag} onFlow={() => setDialog({ kind: loaded?.flow ? 'flowNext' : 'flowInit' })}
-        onOpenFolder={openFolder} onOpenTerminal={() => openTerminal()} onOpenRemote={() => openRemote()} />
+        onOpenFolder={() => openFolder()} onOpenTerminal={() => openTerminal()} onOpenRemote={() => openRemote()} />
 
       {error && (
         <div role="alert" className="flex shrink-0 items-start gap-2.5 border-b bg-del/10 py-2.5 pr-2.5 pl-4">
@@ -576,8 +602,12 @@ export function App() {
                 <Button size="lg" variant="outline" onClick={trust}>{t.trustRepo}</Button>
               </div>
             </Center>
-          ) : repo ? <Center title={error ? t.notOpened(folder(repo)) : t.opening} /> : (
-            <Start repos={repos} onOpen={r => { enter(r, true) }} onMenu={(e, r) => openMenu(e, [removeItem(r)])} onRemote={openRemote} onTerminal={openTerminal} />
+          ) : repo ? <Center title={error ? t.notOpened(folder(repo)) : t.opening} />
+          : startPage === 'remote' ? <RemotePage busy={busy} start={accountWork} />
+          : startPage === 'clone' ? <ClonePage busy={busy} start={accountWork} onRemote={() => setStartPage('remote')} onRun={clone} />
+          : startPage === 'add' ? <FolderPage key="add" title={t.addTitle} note={t.addHint} label={t.workingPath} picker={t.pickRepo} run={t.add} onRun={path => signedIn(() => enter(path))} />
+          : startPage === 'create' ? <FolderPage key="create" title={t.createTitle} label={t.destPath} picker={t.pickNew} run={t.create} onRun={create} /> : (
+            <Start repos={repos} onOpen={r => { enter(r, true) }} onMenu={(e, r) => openMenu(e, listMenu(r))} onRemote={openRemote} onTerminal={openTerminal} />
           ))}
         </Guard></fieldset>
       </div>
@@ -592,7 +622,6 @@ export function App() {
           onDone={() => { close(); setError(null); refresh(); dialog.then?.() }} />
       )}
       {dialog?.kind === 'guide' && <GuideDialog onClose={close} />}
-      {dialog?.kind === 'clone' && <CloneDialog onClose={close} onDone={cloned} />}
       {dialog?.kind === 'remote' && loaded && (
         <RemoteDialog repo={loaded.repo} old={dialog.old} none={!loaded.remotes.length} onClose={close}
           onDone={async () => { close(); await refresh(); dialog.then?.() }} />

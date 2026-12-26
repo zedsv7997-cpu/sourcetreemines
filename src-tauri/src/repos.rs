@@ -1,7 +1,12 @@
 //! Danh sách repo và tài khoản đã thêm vào app. Chỉ có đường dẫn và tên tài khoản.
 
+use crate::git::CANCELLED;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path, sync::Mutex};
+use std::{collections::BTreeMap, env, fs, io::ErrorKind, path::Path, sync::Mutex};
+use windows_sys::Win32::{
+    Foundation::HWND,
+    UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW},
+};
 
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
 pub struct Repos {
@@ -59,6 +64,49 @@ pub fn update(file: &Path, change: impl FnOnce(&mut Repos)) -> Result<Repos, Str
     change(&mut list);
     save(file, &list)?;
     Ok(list)
+}
+
+/// Có người để cả ổ đĩa hay cả thư mục cá nhân `home` làm repo, những chỗ đó thì không xóa. Cả hai đều là đường dẫn thật,
+/// vì cùng một thư mục có thể viết khác hoa thường, viết tắt hoặc đi qua đường nối.
+pub fn deletable(dir: &Path, home: &Path) -> bool {
+    dir.is_absolute() && dir.parent().is_some() && !home.starts_with(dir)
+}
+
+/// Xóa cả thư mục của repo trên máy rồi gỡ khỏi danh sách. Thư mục đã mất từ trước thì chỉ gỡ.
+/// `owner`: cửa sổ nằm dưới các hộp của Windows, như hộp báo thư mục đang được dùng.
+pub fn delete(file: &Path, path: &str, owner: HWND) -> Result<Repos, String> {
+    let refused = || format!("NOT_DELETED\t{path}");
+    let dir = Path::new(path);
+    if !dir.is_absolute() || !load(file)?.repos.iter().any(|r| r == path) {
+        return Err(refused());
+    }
+    if dir.try_exists().map_err(|_| refused())? {
+        let home = env::var_os("USERPROFILE").and_then(|home| fs::canonicalize(home).ok()).ok_or_else(refused)?;
+        let real = fs::canonicalize(dir).map_err(|_| refused())?;
+        if !deletable(&real, &home) {
+            return Err(refused());
+        }
+        recycle(dir, owner)?;
+    }
+    update(file, |list| list.remove(path))
+}
+
+/// Đưa vào Thùng rác. Thùng rác không chứa được thì Windows hỏi trước khi xóa hẳn.
+fn recycle(dir: &Path, owner: HWND) -> Result<(), String> {
+    let from: Vec<u16> = dir.to_string_lossy().replace('/', "\\").encode_utf16().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: owner,
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING) as u16,
+        ..Default::default()
+    };
+    // SAFETY: `from` còn sống tới hết lời gọi và kết thúc bằng hai số 0 như hàm này đòi.
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if op.fAnyOperationsAborted != 0 {
+        return Err(CANCELLED.into());
+    }
+    if code != 0 || dir.exists() { Err(format!("NOT_DELETED\t{}", dir.display())) } else { Ok(()) }
 }
 
 /// Ghi file tạm rồi đổi tên, để mất điện giữa chừng không làm hỏng danh sách.

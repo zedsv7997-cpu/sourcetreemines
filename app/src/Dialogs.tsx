@@ -1,4 +1,3 @@
-import { open } from '@tauri-apps/plugin-dialog'
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import {
@@ -88,10 +87,10 @@ export const Working = ({ label }: { label: string }) => (
 export const Close = ({ onClose, disabled }: { onClose: () => void; disabled?: boolean }) =>
   <Button type="button" variant="outline" disabled={disabled} onClick={onClose}>{t.cancel}</Button>
 
-type Start = ReturnType<typeof useWork>['start']
+export type Start = (...args: Parameters<ReturnType<typeof useWork>['start']>) => void
 
 /** Tài khoản người dùng đã thêm vào app. `windows` là các tài khoản có sẵn trong Windows, chỉ lấy khi người dùng hỏi tới. */
-function useAccounts(start: Start, current?: string | null, onSignedIn?: () => void) {
+export function useAccounts(start: Start, current?: string | null, onSignedIn?: () => void) {
   const [list, setList] = useState<AddedAccount[] | null>(null)
   const [windows, setWindows] = useState<string[] | null>(null)
   const [name, setName] = useState('')
@@ -102,10 +101,11 @@ function useAccounts(start: Start, current?: string | null, onSignedIn?: () => v
   }
   const askWindows = async () => setWindows(await api.windowsAccounts())
   const added = async (name: string) => { await load(name); onSignedIn?.() }
-  // Tải ngầm: hộp sao chép đang cho gõ địa chỉ thì không được khóa ô nhập.
+  // Tải ngầm: trang Clone đang cho gõ địa chỉ thì không được khóa ô nhập.
   useEffect(() => { load(current).catch(e => start(t.loadingAccounts, () => Promise.reject(e))) }, [])
   return {
     list, name, setName,
+    reload: () => start(t.loadingAccounts, () => load()),
     windows: windows?.filter(n => !list?.some(a => a.name === n)),
     signIn: () => start(t.signIn, async () => {
       const [name] = await api.login()
@@ -122,8 +122,25 @@ function useAccounts(start: Start, current?: string | null, onSignedIn?: () => v
   }
 }
 
+/** Các cách thêm tài khoản. `only`: chỉ của nơi đó. */
+const SignIns = ({ of: a, disabled, only }: { of: ReturnType<typeof useAccounts>; disabled: boolean; only?: 'github' | 'gitlab' }) => (
+  <>
+    {a.windows && (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <p className="w-full text-muted-foreground">{a.windows.length ? t.inWindows : t.noneInWindows}</p>
+        {a.windows.map(n => <Button key={n} type="button" variant="outline" size="sm" disabled={disabled} onClick={() => a.add(n)}>{t.addNamed(n)}</Button>)}
+      </div>
+    )}
+    <div className="flex flex-wrap gap-1.5">
+      {only !== 'gitlab' && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={a.signIn}>{t.signInGitHub}</Button>}
+      {only !== 'github' && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={a.signInGitLab}>{t.signInGitLab}</Button>}
+      {only !== 'gitlab' && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={a.fromWindows}>{t.fromWindows}</Button>}
+    </div>
+  </>
+)
+
 /** `only`: chỉ dùng cho repo ở nơi đó. GitHub thì chọn một trong nhiều tài khoản, GitLab chỉ có một. */
-const Accounts = ({ of: a, current, disabled, only }: {
+export const Accounts = ({ of: a, current, disabled, only }: {
   of: ReturnType<typeof useAccounts>; current?: string | null; disabled: boolean; only?: 'github' | 'gitlab'
 }) => (
   <>
@@ -149,17 +166,7 @@ const Accounts = ({ of: a, current, disabled, only }: {
         })}
       </RadioGroup>
     )}
-    {a.windows && (
-      <div className="flex flex-wrap items-center gap-1.5">
-        <p className="w-full text-muted-foreground">{a.windows.length ? t.inWindows : t.noneInWindows}</p>
-        {a.windows.map(n => <Button key={n} type="button" variant="outline" size="sm" disabled={disabled} onClick={() => a.add(n)}>{t.addNamed(n)}</Button>)}
-      </div>
-    )}
-    <div className="flex flex-wrap gap-1.5">
-      {only !== 'gitlab' && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={a.signIn}>{t.signInGitHub}</Button>}
-      {only !== 'github' && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={a.signInGitLab}>{t.signInGitLab}</Button>}
-      {only !== 'gitlab' && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={a.fromWindows}>{t.fromWindows}</Button>}
-    </div>
+    <SignIns of={a} disabled={disabled} only={only} />
   </>
 )
 
@@ -205,37 +212,18 @@ export function SignInDialog({ gitlab, onDone, onClose }: { gitlab?: boolean; on
   )
 }
 
-/** `inside`: lấy luôn các submodule. */
-export function CloneDialog({ onDone, onClose }: { onDone: (path: string, inside: boolean) => void; onClose: () => void }) {
-  const [url, setUrl] = useState('')
-  const [parent, setParent] = useState('')
-  const [inside, setInside] = useState(true)
+/** Hộp Add an account của trang Remote: chọn nơi rồi đăng nhập. */
+export function AddAccountDialog({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
+  const [host, setHost] = useState('GitHub')
   const { work, failure, start } = useWork()
-  const accounts = useAccounts(start)
-  const github = /^https:\/\/github\.com\//i.test(url.trim())
-  const gitlab = /^https:\/\/gitlab\.com\//i.test(url.trim())
-  const choose = github && accounts.list?.some(a => a.signedIn && a.name !== GITLAB)
-  const ready = url.trim() && parent && (!choose || accounts.name)
+  const accounts = useAccounts(start, null, onDone)
   return (
-    <Modal title={t.cloneTitle} onClose={() => { if (!work) onClose() }}
-      onSubmit={() => { if (ready) start(t.cloning, async () => onDone(await api.clone(url, parent, choose ? accounts.name : null), inside)) }}>
-      <Field>
-        <FieldLabel htmlFor="url">{t.repoUrl}</FieldLabel>
-        <Input id="url" value={url} disabled={!!work} placeholder="https://github.com/…" onChange={e => setUrl(e.target.value)} />
-      </Field>
-      {github && <Field><FieldTitle>{t.accounts}</FieldTitle><Accounts of={accounts} disabled={!!work} only="github" /></Field>}
-      {gitlab && <Field><FieldTitle>GitLab</FieldTitle><Accounts of={accounts} disabled={!!work} only="gitlab" /></Field>}
-      <Field>
-        <FieldLabel htmlFor="parent">{t.intoFolder}</FieldLabel>
-        <div className="flex gap-2">
-          <Input id="parent" value={parent} disabled={!!work} onChange={e => setParent(e.target.value)} />
-          <Button type="button" variant="outline" disabled={!!work} onClick={async () => setParent(await open({ directory: true, title: t.intoFolder }) ?? parent)}>{t.browse}</Button>
-        </div>
-      </Field>
-      <Check checked={inside} disabled={!!work} onChange={setInside}>{t.recurse}</Check>
+    <Modal title={t.addAccountTitle} note={t.addAccountHelp} onClose={() => { if (!work) onClose() }} onSubmit={() => {}}>
+      <Line label={t.hostingService}><Pick label={t.hostingService} value={host} list={['GitHub', 'GitLab']} onChange={setHost} /></Line>
+      <div className="ml-38 flex flex-col gap-2"><SignIns of={accounts} disabled={!!work} only={host === 'GitHub' ? 'github' : 'gitlab'} /></div>
       {work && <Working label={work} />}
       <Err failure={failure} />
-      <DialogFooter><Close onClose={onClose} disabled={!!work} /><Button type="submit" disabled={!ready || !!work}>{t.clone}</Button></DialogFooter>
+      <DialogFooter><Close onClose={onClose} disabled={!!work} /></DialogFooter>
     </Modal>
   )
 }
@@ -494,7 +482,8 @@ export function ResetDialog({ branch, commit, onRun, onClose }: {
 }
 
 /** `safe`: không mất gì, chỉ cần báo trước. */
-export interface Confirm { title: string; items?: string[]; note: string; action: string; safe?: boolean; run: () => void }
+/** `also`: cách làm khác, nhẹ hơn `action`. */
+export interface Confirm { title: string; items?: string[]; note: string; action: string; safe?: boolean; run: () => void; also?: { action: string; run: () => void } }
 
 export function ConfirmDialog({ confirm: c, onClose }: { confirm: Confirm; onClose: () => void }) {
   const cancel = useRef<HTMLButtonElement>(null)
@@ -508,6 +497,7 @@ export function ConfirmDialog({ confirm: c, onClose }: { confirm: Confirm; onClo
         {!!c.items?.length && <ul className="max-h-60 overflow-y-auto rounded-md bg-muted px-3 py-2 break-all">{c.items.map((i, n) => <li key={n}>{plain(i)}</li>)}</ul>}
         <AlertDialogFooter>
           <AlertDialogCancel ref={cancel}>{t.cancel}</AlertDialogCancel>
+          {c.also && <Button variant="outline" onClick={c.also.run}>{c.also.action}</Button>}
           <Button variant={c.safe ? 'default' : 'destructive'} onClick={c.run}>{c.action}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>

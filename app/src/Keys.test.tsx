@@ -64,7 +64,7 @@ test('Ctrl+1, 2, 3 chuyển giữa File Status, History và Search, kể cả kh
 
 test.each([
   ['Shift+Ctrl+P', 'dialog', 'Push'], ['Shift+Ctrl+L', 'dialog', 'Pull'], ['Shift+Ctrl+F', 'dialog', 'OK'], ['Shift+Ctrl+B', 'dialog', 'Create branch'],
-  ['Shift+Ctrl+T', 'dialog', 'Create tag'], ['Shift+Ctrl+S', 'dialog', 'Stash'], ['Shift+Ctrl+R', 'alertdialog', 'Discard'], ['Ctrl+N', 'dialog', 'Clone'],
+  ['Shift+Ctrl+T', 'dialog', 'Create tag'], ['Shift+Ctrl+S', 'dialog', 'Stash'], ['Shift+Ctrl+R', 'alertdialog', 'Discard'],
 ])('%s mở hộp thoại như khi bấm nút', async (keys, role, run) => {
   await open(file('a'))
   press(keys)
@@ -86,6 +86,12 @@ test('Shift+Ctrl+M mở danh sách nhánh để gộp', async () => {
   press('Shift+Ctrl+M')
   fireEvent.click(await screen.findByRole('menuitem', { name: 'feat' }))
   await waitFor(() => expect(called('merge').map(c => c.args.branch)).toEqual(['feat']))
+})
+
+test('Ctrl+N mở trang Clone ở New tab', async () => {
+  await open()
+  press('Ctrl+N')
+  await screen.findByRole('heading', { name: 'Clone' })
 })
 
 test('Ctrl+O chọn thư mục kho để thêm', async () => {

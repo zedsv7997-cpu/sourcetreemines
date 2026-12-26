@@ -42,6 +42,10 @@ export const press = (keys: string, more = {}) => {
   })
 }
 
+/** Bấm một tab của New tab. */
+export const page = async (name: string) => { fireEvent.click(await screen.findByRole('tab', { name })) }
+export const fill = async (label: string, value: string) => { fireEvent.change(await screen.findByLabelText(label), { target: { value } }) }
+
 /** Chọn một mục trên thanh menu. */
 export const bar = async (top: string, item: string) => {
   fireEvent.click(await screen.findByRole('menuitem', { name: top }))

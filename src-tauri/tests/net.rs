@@ -1,6 +1,6 @@
 mod common;
 use common::{Repo, pull_main};
-use std::fs;
+use std::{fs, path::Path};
 use treemine_lib::{accounts::*, git::Running, ops, read::*, repos};
 
 #[test]
@@ -89,8 +89,8 @@ fn clone_saves_account() {
     ops::push(&r.path, false, &Running::default()).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let url = r.path.parent().unwrap().join("r.git");
-    let dest = ops::clone(url.to_str().unwrap(), dir.path(), Some("ten-toi"), &Running::default()).unwrap();
-    assert_eq!(dest, dir.path().join("r"));
+    let dest = dir.path().join("moi/r");
+    ops::clone(url.to_str().unwrap(), &dest, Some("ten-toi"), &Running::default()).unwrap();
     assert!(dest.join("a.txt").exists());
     let saved = treemine_lib::git::git(&dest).args(["config", "--local", "--get", KEY]).ok().unwrap();
     assert_eq!(saved.trim(), "ten-toi");
@@ -103,9 +103,9 @@ fn clone_of_unusual_repos() {
     let r = Repo::with_remote();
     let bare = r.git(&["remote", "get-url", "origin"]);
     let clone = |name: &str| {
-        let parent = dir.path().join(name);
-        fs::create_dir(&parent).unwrap();
-        ops::clone(&bare, &parent, None, &Running::default()).unwrap()
+        let dest = dir.path().join(name);
+        ops::clone(&bare, &dest, None, &Running::default()).unwrap();
+        dest
     };
     assert!(clone("rong").join(".git").exists());
     r.commit("a.txt", "1", "một");
@@ -119,14 +119,15 @@ fn clone_of_unusual_repos() {
 fn clone_bad_input_refused() {
     let dir = tempfile::tempdir().unwrap();
     let run = Running::default();
-    assert!(ops::clone("--upload-pack=x", dir.path(), None, &run).is_err());
-    assert!(ops::clone("https://github.com/a/..", dir.path(), None, &run).is_err());
+    let dest = dir.path().join("b");
+    assert!(ops::clone("--upload-pack=x", &dest, None, &run).unwrap_err().starts_with("BAD_NAME"));
     // Thư mục tên .git thì cả thư mục chứa nó thành một repo, với cài đặt do người khác viết.
-    for name in [".GIT", ".git.", ".Git "] {
-        let error = ops::clone(&format!("C:/khong-co/{name}/"), dir.path(), None, &run).unwrap_err();
-        assert!(error.starts_with("NO_REPO_NAME"), "{error}");
+    for bad in [".GIT", ".git.", ".Git ", ".."].map(|name| dir.path().join(name)).into_iter().chain(["b".into(), "".into()]) {
+        let error = ops::clone("C:/khong-co", &bad, None, &run).unwrap_err();
+        assert!(error.starts_with("BAD_FOLDER"), "{error}");
+        assert!(ops::init(&bad).unwrap_err().starts_with("BAD_FOLDER"));
     }
-    assert!(ops::clone("https://github.com/a/b", dir.path(), Some("x y"), &run).is_err());
+    assert!(ops::clone("https://github.com/a/b", &dest, Some("x y"), &run).unwrap_err().starts_with("BAD_ACCOUNT"));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
 
@@ -147,7 +148,7 @@ fn clone_url_with_secret_refused() {
         "https://glrt-aaaaaaaaaaaaaaaaaaaa@gitlab.com/a/b.git".into(),
         "https://gloas-aaaaaaaaaaaaaaaaaaaa@gitlab.com/a/b.git".into(),
     ] {
-        let error = ops::clone(&url, dir.path(), None, &Running::default()).unwrap_err();
+        let error = ops::clone(&url, &dir.path().join("b"), None, &Running::default()).unwrap_err();
         assert_eq!(error, "URL_SECRET", "{url}");
     }
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -267,6 +268,52 @@ fn closed_tab_stays_listed_until_removed() {
     list.remove("C:/a");
     list.remove("C:/b");
     assert_eq!(list, repos::Repos::default());
+}
+
+/// Chỉ hỏi xem có được xóa không, bằng đường dẫn giả, không gọi tới phần xóa.
+#[test]
+fn drives_and_personal_folders_are_not_deletable() {
+    for (dir, ok) in [
+        (r"\\?\C:\", false),
+        (r"\\?\D:\", false),
+        (r"\\?\C:\Users", false),
+        (r"\\?\C:\Users\toi", false),
+        ("w", false),
+        (r"\\?\C:\Users\toi\code\web", true),
+        (r"\\?\D:\web", true),
+    ] {
+        assert_eq!(repos::deletable(Path::new(dir), Path::new(r"\\?\C:\Users\toi")), ok, "{dir}");
+    }
+}
+
+/// Mọi thư mục ở đây đều nằm trong thư mục tạm của test.
+#[test]
+fn delete_leaves_unlisted_folders_and_forgets_missing_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("repos.json");
+    let kept = dir.path().join("khac");
+    fs::create_dir(&kept).unwrap();
+    let error = repos::delete(&file, kept.to_str().unwrap(), std::ptr::null_mut()).unwrap_err();
+    assert!(error.starts_with("NOT_DELETED\t") && kept.exists());
+    let gone = dir.path().join("da-mat").to_str().unwrap().replace('\\', "/");
+    repos::update(&file, |list| list.open(&gone)).unwrap();
+    assert_eq!(repos::delete(&file, &gone, std::ptr::null_mut()).unwrap(), repos::Repos::default());
+}
+
+/// Repo thử nằm trong thư mục tạm của test.
+#[test]
+#[ignore = "để lại một thư mục trong Thùng rác"]
+fn deleted_repo_goes_to_the_recycle_bin() {
+    let r = Repo::new();
+    r.commit("thư mục/a.txt", "1", "một");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("repos.json");
+    let path = r.path.to_str().unwrap().replace('\\', "/");
+    assert!(r.path.starts_with(std::env::temp_dir()));
+    repos::update(&file, |list| list.open(&path)).unwrap();
+    println!("{path}");
+    assert_eq!(repos::delete(&file, &path, std::ptr::null_mut()).unwrap(), repos::Repos::default());
+    assert!(!r.path.exists());
 }
 
 /// Danh sách do bản cũ ghi chưa có tài khoản và tab đã đóng.
@@ -478,10 +525,11 @@ fn cancelled_clone_leaves_nothing_behind() {
     source.git(&["add", "-A"]);
     source.git(&["commit", "-q", "-m", "nhiều"]);
     let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("w");
     let run = Running::default();
     let url = format!("file:///{}", source.path.to_str().unwrap().replace('\\', "/"));
     let result = std::thread::scope(|s| {
-        let clone = s.spawn(|| ops::clone(&url, dir.path(), None, &run));
+        let clone = s.spawn(|| ops::clone(&url, &dest, None, &run));
         while !dir.path().join("w/.git/config").exists() && !clone.is_finished() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -490,9 +538,9 @@ fn cancelled_clone_leaves_nothing_behind() {
     });
     assert_eq!(result, Err("CANCELLED".into()));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-    ops::clone(&url, dir.path(), None, &run).unwrap();
+    ops::clone(&url, &dest, None, &run).unwrap();
     // Thư mục có sẵn của người dùng thì không đụng tới.
-    assert!(ops::clone(&url, dir.path(), None, &run).unwrap_err().contains("already exists"));
+    assert!(ops::clone(&url, &dest, None, &run).unwrap_err().contains("already exists"));
     assert!(dir.path().join("w/d0/f0.txt").exists());
 }
 

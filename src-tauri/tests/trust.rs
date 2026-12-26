@@ -450,9 +450,9 @@ fn putting_a_commit_on_disk_never_contacts_another_machine() {
         ("sao chép kho", &|r, bad| {
             publish(r, bad);
             let dir = tempfile::tempdir().unwrap();
-            let done = ops::clone(&r.git(&["remote", "get-url", "origin"]), dir.path(), None, &Running::default());
+            let done = ops::clone(&r.git(&["remote", "get-url", "origin"]), &dir.path().join("r"), None, &Running::default());
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-            done.map(drop)
+            done
         }),
     ];
     std::thread::scope(|s| {

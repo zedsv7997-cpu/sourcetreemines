@@ -23,8 +23,10 @@ export const names = {
   menuFile: 'File', menuEdit: 'Edit', menuView: 'View', menuRepo: 'Repository', menuActions: 'Actions', menuTools: 'Tools', menuHelp: 'Help',
   refresh: 'Refresh', nextTab: 'Next Tab', prevTab: 'Previous Tab', exit: 'Exit', settings: 'Settings',
   addRepo: 'Add existing repo…', cloneRepo: 'Clone repo…', createRepo: 'Create repo…', add: 'Add', create: 'Create',
-  newTab: 'New tab', openTab: 'Open a new tab', repoList: 'Repositories', local: 'Local', localRepos: 'Local repositories', viewRemote: 'View Remote', terminalHere: 'Open in Terminal',
-  removeRepo: (name: string) => `Remove ${name} from the list (keeps the files)`, closeTab: (name: string) => `Close tab ${name}`,
+  newTab: 'New tab', openTab: 'Open a new tab', repoList: 'Repositories', local: 'Local', remoteTab: 'Remote', localRepos: 'Local repositories', viewRemote: 'View Remote', terminalHere: 'Open in Terminal',
+  remoteAccounts: 'Remote accounts', addAccount: 'Add an account…', hostingService: 'Hosting Service', remoteAccount: 'remote account',
+  addTitle: 'Add a repository', createTitle: 'Create a repository', workingPath: 'Working Copy Path', destPath: 'Destination Path', advanced: 'Advanced Options',
+  deleteRepo: (name: string) => `Delete ${name}…`, deleteOnDisk: 'Delete Repository on Disk', closeTab: (name: string) => `Close tab ${name}`,
   language: 'Language', theme: 'Appearance', themeSystem: 'Follow Windows', themeLight: 'Light', themeDark: 'Dark',
   trustRepo: 'I trust this repo', dropRepo: 'Remove from the list', switchAccount: 'Switch account', dismiss: 'Dismiss', details: 'What Git said',
 
@@ -118,6 +120,8 @@ const en = {
   opening: 'Opening repo…', notOpened: (name: string) => `Could not open ${name}`,
   firstRepo: 'Add your first repo', firstRepoHelp: 'Click Add for a folder already on this computer, Clone to download one, or Create to start a new one.',
 
+  cloneHint: 'Cloning is even easier if you set up a ', addHint: 'Choose the folder of a repo already on this computer.',
+
   // lỗi
   gitError: 'Git reported an error', halted: 'Stopped, possibly with part of it done', repoNotOpened: 'Could not open the repo', partBroken: 'This part could not be shown',
   askTrust: (name: string) => `Do you trust ${name}?`,
@@ -165,6 +169,8 @@ const en = {
   renameOnly: 'Only renamed, the content is the same.', same: 'No difference in content.',
 
   // hộp thoại
+  deleteTitle: (name: string) => `Remove ${name}?`,
+  deleteHelp: (files: number) => `Remove from the list keeps the files on this computer. Delete Repository on Disk moves the whole folder to the Recycle Bin${files ? `, including ${count(files, 'file')} with changes you have not committed` : ''}.`,
   whichAccount: 'Which GitHub account does this repo use?',
   whichAccountHelp: 'The app tests the connection first and saves the account only if it works. The terminal will use it for this repo too.',
   accounts: 'GitHub accounts', inUse: 'in use', loadingAccounts: 'Loading accounts…',
@@ -173,10 +179,11 @@ const en = {
   signInFirst: 'Sign in before adding a repo', signInFirstHelp: 'One account is enough, and you only sign in once. Repos you add later will not ask again.',
   signInForGitLab: 'This repo needs a GitLab account', signInForGitLabHelp: 'Sign in once. Every GitLab repo on this computer shares the account.',
   forGitLab: 'for GitLab repos',
+  addAccountTitle: 'Add an account', addAccountHelp: 'Your sign-in stays in Windows. The app only keeps the name of the account.', noAccountYet: 'No accounts yet.',
   noAccounts: 'No accounts yet. Sign in, or take a GitHub account that Windows already has.',
   signIn: 'Sign in using the browser window that just opened…', signedOut: 'signed out',
   inWindows: 'Accounts Windows already has', noneInWindows: 'Windows has no other GitHub accounts.',
-  cloneTitle: 'Clone repo', repoUrl: 'Repo URL', intoFolder: 'Put it in folder', cloning: 'Cloning…',
+  pickSource: 'Choose the folder of the repo to clone', intoFolder: 'Put it in folder',
   remoteTitle: (old: string | null) => old ? `Edit ${old}` : 'Add a remote',
   remoteNeeded: 'This repo is not connected to anything yet. Paste the address of a repo on GitHub, GitLab or another server, so that you can push there and pull from there.',
   remoteHelp: 'The address of a repo on GitHub, GitLab or another server, or the folder of another repo.',
@@ -263,6 +270,8 @@ const en = {
   // từng việc
   fetched: (behind: number) => behind ? `Fetched, ${count(behind, 'new commit')} to pull` : 'Fetched, nothing new to pull',
   jobs: {
+    clone: job('clone', 'Cloning', 'Cloned', ' the repo'),
+    deleteRepo: (name: string) => job('delete', 'Deleting', 'Deleted', ` ${name}`),
     fetch: job('fetch', 'Fetching', 'Fetched'),
     pull: job('pull', 'Pulling', 'Pulled'),
     push: (branch: string | null) => job('push', 'Pushing', 'Pushed', branch ? ` ${branch}` : ''),
@@ -340,7 +349,8 @@ const en = {
     NO_REMOTE: () => 'This repo has no remote yet.',
     DETACHED: () => 'You are not on a branch. Check out a branch first.',
     UNKNOWN_REMOTE: (name: string) => `Cannot tell which remote ${name} belongs to.`,
-    NO_REPO_NAME: (url: string) => `Could not work out a repo name from ${url}`,
+    NOT_DELETED: (path: string) => `${path} is still there. Another program may be using it: close it and try again. A whole drive or your personal folder cannot be deleted from here.`,
+    BAD_FOLDER: (path: string) => `Enter the full path of a folder, starting with the drive, such as C:\\code\\web. This one cannot be used: ${path}`,
     NO_WEB: () => 'The remote of this repo has no web page.',
     NOT_GITHUB: () => 'This repo has no remote on https://github.com.',
     URL_SECRET: () => 'This URL contains a password or token, which Git would save on disk as plain text. Remove the part before the @, then sign in with an account instead.',
@@ -407,6 +417,14 @@ const en = {
   /** Bảng Hướng dẫn: từng phần, mỗi dòng là tên nút và cách dùng. */
   guideTitle: 'User guide',
   guide: [
+    ['New tab', [
+      [names.local, 'The repos on this computer. Double-click one to open it, right-click it for more.'],
+      [names.deleteOnDisk, 'Right-click a repo, then Delete. Moves its whole folder to the Recycle Bin.'],
+      [names.remoteTab, 'Your GitHub and GitLab accounts. Click + to add one, X to take one out of the app.'],
+      [names.clone, 'Downloads a repo to this computer.'],
+      [names.add, 'Opens a repo that is already on this computer.'],
+      [names.create, 'Starts a new repo in a folder.'],
+    ]],
     ['Toolbar', [
       [names.commitNav, 'Opens File Status: click + on the files, describe the change, then click Commit at the bottom. The number counts changed files.'],
       [names.pull, 'Brings new commits into the current branch. You choose the remote and the branch first. The number counts commits waiting to be pulled.'],
@@ -502,7 +520,7 @@ const en = {
       [names.addSubmodule, 'In the Repository menu. Puts another repo inside this one. This repo only records which commit of it to use.'],
       [names.openSubmodule, 'Opens it in a tab of its own, downloading it first if it is not on this computer. Double-clicking does the same.'],
       [names.updateSubmodule, 'Moves it to the commit this repo needs. When you switch branches, merge or pull, submodules that were on the right commit move along by themselves.'],
-      [names.recurse, 'In the Clone and Add Submodule windows. Downloads the submodules inside as well.'],
+      [names.recurse, 'On the Clone page, under Advanced Options, and in the Add Submodule window. Downloads the submodules inside as well.'],
       [names.sourceBranch, 'The branch to take when adding. Leave it empty for the default branch.'],
       [names.changeSource, 'For when that repo has moved to another address.'],
       [names.deleteSubmodule, 'Takes it out of this repo and deletes its folder. Commit afterwards.'],
@@ -537,6 +555,7 @@ const vi = (server: string): Text => ({
   noGit: 'Không tìm thấy Git trên máy', noGitHelp: 'Cài Git cho Windows từ git-scm.com rồi mở lại ứng dụng.',
   opening: 'Đang mở kho…', notOpened: name => `Không mở được ${name}`,
   firstRepo: 'Thêm kho đầu tiên', firstRepoHelp: 'Bấm Add để chọn thư mục kho đang có trên máy, Clone để sao chép một kho về, hoặc Create để tạo kho mới.',
+  cloneHint: 'Sao chép dễ hơn nếu bạn đã thêm ', addHint: 'Chọn thư mục của một kho đang có trên máy.',
 
   gitError: 'Git báo lỗi', halted: 'Đã dừng lại, có thể mới xong một phần', repoNotOpened: 'Không mở được kho', partBroken: 'Không hiện được phần này',
   askTrust: name => `Bạn có tin kho ${name} không?`,
@@ -575,18 +594,21 @@ const vi = (server: string): Text => ({
   modeOnly: (from, to) => `Chỉ đổi quyền của tệp, từ ${from} sang ${to}.`,
   renameOnly: 'Chỉ đổi tên, nội dung giữ nguyên.', same: 'Không có khác biệt về nội dung.',
 
+  deleteTitle: name => `Bỏ ${name}?`,
+  deleteHelp: files => `Remove from the list chỉ gỡ khỏi danh sách, tệp vẫn còn trên máy. Delete Repository on Disk đưa cả thư mục này vào Thùng rác của Windows${files ? `, kể cả ${files} tệp có thay đổi chưa ghi` : ''}.`,
   whichAccount: 'Kho này dùng tài khoản GitHub nào?',
   whichAccountHelp: 'Ứng dụng thử kết nối trước, được mới lưu. Cửa sổ lệnh cũng sẽ dùng tài khoản này cho kho.',
   accounts: 'Tài khoản GitHub', inUse: 'đang dùng', loadingAccounts: 'Đang lấy danh sách tài khoản…',
   testing: name => `Đang thử kết nối bằng ${name}…`,
   noAccess: name => `${name} không có quyền vào kho này, hãy chọn tài khoản khác.`,
   signInFirst: 'Đăng nhập trước khi thêm kho', signInFirstHelp: 'Chỉ cần một tài khoản và đăng nhập một lần. Những kho thêm sau không hỏi lại.',
+  addAccountTitle: 'Thêm tài khoản', addAccountHelp: 'Windows giữ đăng nhập của bạn, ứng dụng chỉ ghi lại tên tài khoản.', noAccountYet: 'Chưa có tài khoản nào.',
   signInForGitLab: 'Kho này cần tài khoản GitLab', signInForGitLabHelp: 'Đăng nhập một lần, mọi kho GitLab trên máy này dùng chung.',
   forGitLab: 'dùng cho kho GitLab',
   noAccounts: 'Chưa có tài khoản nào. Hãy đăng nhập, hoặc lấy tài khoản GitHub có sẵn trong Windows.',
   signIn: 'Hãy đăng nhập trên trình duyệt vừa mở…', signedOut: 'đã hết đăng nhập',
   inWindows: 'Tài khoản có sẵn trong Windows', noneInWindows: 'Windows không có tài khoản GitHub nào khác.',
-  cloneTitle: 'Sao chép kho về máy', repoUrl: 'Địa chỉ kho', intoFolder: 'Đặt trong thư mục', cloning: 'Đang sao chép…',
+  pickSource: 'Chọn thư mục của kho cần sao chép', intoFolder: 'Đặt trong thư mục',
   remoteTitle: old => old ? `Sửa ${old}` : 'Thêm nơi chứa kho',
   remoteNeeded: 'Kho này chưa nối đi đâu. Dán địa chỉ của một kho trên GitHub, GitLab… vào đây để gửi lên và lấy về được.',
   remoteHelp: 'Địa chỉ của một kho trên GitHub, GitLab… hoặc thư mục của một kho khác.',
@@ -669,6 +691,8 @@ const vi = (server: string): Text => ({
 
   fetched: behind => behind ? `Đã kiểm tra, có ${behind} bản ghi mới để lấy về` : 'Đã kiểm tra, không có gì mới',
   jobs: {
+    clone: viec('sao chép kho'),
+    deleteRepo: name => viec(`xóa ${name}`),
     fetch: viec('kiểm tra'),
     pull: viec(`lấy từ ${server} về`),
     push: branch => viec(`gửi ${branch ? `${branch} ` : ''}lên ${server}`),
@@ -737,7 +761,8 @@ const vi = (server: string): Text => ({
     NO_REMOTE: () => 'Kho này chưa nối với GitHub hay máy chủ nào khác.',
     DETACHED: () => 'Bạn không ở nhánh nào. Hãy chuyển sang một nhánh (Checkout) trước đã.',
     UNKNOWN_REMOTE: name => `Không rõ ${name} nằm ở đâu.`,
-    NO_REPO_NAME: url => `Không lấy được tên kho từ ${url}`,
+    NOT_DELETED: path => `${path} vẫn còn trên máy. Có thể chương trình khác đang dùng thư mục này, hãy đóng nó rồi thử lại. Cả ổ đĩa hoặc thư mục cá nhân thì không xóa được từ đây.`,
+    BAD_FOLDER: path => `Hãy ghi đủ đường dẫn thư mục, bắt đầu từ ổ đĩa, ví dụ C:\\code\\web. Không dùng được: ${path}`,
     NO_WEB: () => 'Nơi chứa kho này không có trang web.',
     NOT_GITHUB: () => 'Kho này không nối với https://github.com.',
     URL_SECRET: () => 'Địa chỉ này có kèm mật khẩu hoặc mã đăng nhập, Git sẽ lưu nó thành chữ thường trên máy. Hãy xóa phần đứng trước dấu @, rồi đăng nhập bằng tài khoản.',
@@ -802,6 +827,14 @@ const vi = (server: string): Text => ({
 
   guideTitle: 'Hướng dẫn sử dụng',
   guide: [
+    ['Trang New tab', [
+      [names.local, 'Các kho trên máy này. Bấm đúp để mở, chuột phải để có thêm việc.'],
+      [names.deleteOnDisk, 'Chuột phải vào kho rồi bấm Delete. Đưa cả thư mục của kho vào Thùng rác của Windows.'],
+      [names.remoteTab, 'Các tài khoản GitHub và GitLab. Bấm dấu + để thêm, dấu X để gỡ khỏi ứng dụng.'],
+      [names.clone, 'Sao chép một kho về máy.'],
+      [names.add, 'Mở một kho đang có trên máy.'],
+      [names.create, 'Tạo kho mới trong một thư mục.'],
+    ]],
     ['Thanh công cụ', [
       [names.commitNav, 'Mở File Status để ghi thay đổi: bấm dấu + ở các tệp cần ghi, gõ nội dung rồi bấm Commit ở góc dưới. Số trên nút là số tệp đang thay đổi.'],
       [names.pull, `Lấy bản ghi mới trên ${server} về nhánh đang đứng, chọn được lấy ở đâu và nhánh nào. Số trên nút là số bản ghi đang chờ lấy về.`],
@@ -897,7 +930,7 @@ const vi = (server: string): Text => ({
       [names.addSubmodule, 'Trong menu Repository. Đặt một kho khác vào trong kho này. Kho này chỉ ghi lại đang dùng bản ghi nào của kho đó.'],
       [names.openSubmodule, 'Mở kho con trong tab riêng, chưa có trên máy thì lấy về trước. Bấm đúp cũng vậy.'],
       [names.updateSubmodule, 'Đưa kho con tới đúng bản ghi mà kho này cần. Khi chuyển nhánh, gộp hay lấy về, kho con nào đang đúng bản ghi thì tự đi theo.'],
-      [names.recurse, 'Trong hộp Clone và Add Submodule. Lấy luôn các kho con nằm bên trong.'],
+      [names.recurse, 'Ở trang Clone, trong phần Advanced Options, và trong hộp Add Submodule. Lấy luôn các kho con nằm bên trong.'],
       [names.sourceBranch, 'Nhánh cần lấy khi thêm. Để trống thì lấy nhánh chính.'],
       [names.changeSource, 'Dùng khi kho đó đã dời sang địa chỉ khác.'],
       [names.deleteSubmodule, 'Bỏ kho con khỏi kho này và xóa thư mục của nó, xong thì bấm Commit.'],
