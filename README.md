@@ -56,7 +56,7 @@ The app stores no passwords or tokens. Git Credential Manager, which comes with 
 
 ## Install
 
-Download the installer from [treemine-releases](https://github.com/zedsv7997-cpu/treemine-releases). You need [Git for Windows](https://git-scm.com) for the app to work. The installer is not signed, so Windows may show a warning: click More info, then Run anyway.
+Download the [installer](https://github.com/zedsv7997-cpu/sourcetreemine/raw/releases/TreeMine-setup.exe). You need [Git for Windows](https://git-scm.com) for the app to work. The installer is not signed, so Windows may show a warning: click More info, then Run anyway.
 
 To build it yourself, you also need:
 
@@ -86,6 +86,6 @@ The installer ends up in `src-tauri/target/release/bundle/nsis/`.
 
 `cargo test` needs the interface to be built first, with `npm run build` in `app/`.
 
-Before publishing, raise the version in `tauri.conf.json`, `Cargo.toml` and `package.json`, and commit. The script builds and signs the installer, then pushes it to [treemine-releases](https://github.com/zedsv7997-cpu/treemine-releases), where installed copies look for it. It needs the signing key in `~/.tauri/treemine.key`. Keep a backup of that file: without it, installed copies can never update themselves again.
+Before publishing, raise the version in `tauri.conf.json`, `Cargo.toml` and `package.json`, and commit. The script builds and signs the installer, then pushes it to the `releases` branch, where installed copies look for it. It needs the signing key in `~/.tauri/treemine.key`. Keep a backup of that file: without it, installed copies can never update themselves again.
 
 The interface is written in React and TypeScript, and the part that calls Git in Rust on Tauri 2. The scope, the behavior and the reasons behind each choice are in the [design document](docs/superpowers/specs/2026-12-23-git-gui-design.md) (in Vietnamese).
