@@ -22,7 +22,7 @@ Buttons and menus have the same names as in Sourcetree. Guide, in the Help menu,
 - **Conflicts and unfinished work:** a bar shows the next step, and you can abort at any time. Fix a conflicted file by hand, or take one whole side ('Mine' or 'Theirs').
 - **Git errors:** common ones come with an explanation next to Git's own message.
 - **Keyboard shortcuts** match Sourcetree and are shown in the menus. The app refreshes by itself when something in the repo changes.
-- **Updates:** when there is a newer version, an Update button appears at the top right. Click it and the app downloads the new version, installs it over the old one and opens again. Your repos, accounts, settings and the message you are typing stay as they are.
+- **Updates:** when there is a newer version, an Update button appears at the top right. The app looks each time it opens, and when you click Check for updates in the Help menu. Click Update and the app downloads the new version, installs it over the old one and opens again. Your repos, accounts, settings and the message you are typing stay as they are.
 
 Right-click a repo to open its folder, a terminal or its web page, to take it off the list, or to move its whole folder to the Recycle Bin.
 
@@ -52,7 +52,7 @@ The app stores no passwords or tokens. Git Credential Manager, which comes with 
 - Limits: if a hook calls another file in the repo (Husky, for example), the app cannot tell when that file changes. A hook that is stored in the repo and replaced during a pull may still run that one time. A ZIP repo whose pack files were forged on purpose can still hide the file names described below. So only trust repos from people you trust.
 - Commits by others can contain files with names like `\\server\folder`, or a `.lfsconfig` that points to such a computer. When Git writes them to disk, Windows sends your sign-in to that computer. The app checks before it clones, pulls, checks out, merges, applies a patch or restores a stash, and stops with an explanation if it finds one. Git in a terminal does not stop this.
 - The app refuses to clone or add a repo address that contains a password or token, because Git would save it on disk as plain text.
-- Each time it opens, the app reads the number of the newest version from GitHub. It sends nothing about you or your repos. It installs nothing until you click Update, and only a version signed with the developer's key.
+- Each time it opens, and when you click Check for updates, the app reads the number of the newest version from GitHub. It sends nothing about you or your repos. It installs nothing until you click Update, and only a version signed with the developer's key.
 
 ## Install
 

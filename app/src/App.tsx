@@ -386,6 +386,21 @@ export function App() {
     try { await api.updateApp() } finally { localStorage.removeItem('drafts') }
   }, { quiet: true, stoppable: false })
 
+  const checkUpdate = async () => {
+    // Bấm nhiều lần vẫn chỉ một thông báo.
+    const id = 'update'
+    setError(null)
+    toast.loading(t.jobs.checkUpdate.doing, { id })
+    try {
+      const version = await api.newVersion()
+      setNewer(version)
+      toast.success(version ? t.updateFound(version) : t.jobs.checkUpdate.done, { id })
+    } catch (e) {
+      toast.dismiss(id)
+      fail(e, t.jobs.checkUpdate.failed)
+    }
+  }
+
   const tabs = repos.filter(r => !closed.includes(r))
   /** Đi qua `openRepo` để lần sau mở app vẫn ở tab này. */
   const toTab = (path: string | undefined) => path ? openRepo(path, true) : show(null)
@@ -540,7 +555,7 @@ export function App() {
       '-', { label: t.openRemote, disabled: off, run: () => openRemote() }, { label: t.openTerminal, keys: 'Shift+Alt+T', disabled: off, run: () => openTerminal() }, { label: t.openFolder, disabled: off, run: () => openFolder() },
     ]],
     [t.menuTools, [...settingsMenu, ...(loaded?.account.needed ? ['-' as const, { label: t.account, run: chooseAccount }] : [])]],
-    [t.menuHelp, [{ label: t.guideBtn, run: guide }]],
+    [t.menuHelp, [{ label: t.guideBtn, run: guide }, { label: t.checkUpdate, run: checkUpdate }]],
   ]
   // Mục Merge chỉ mở ra danh sách nhánh, phím của nó do nút Merge trên thanh công cụ lo.
   useKeys([...menus.flatMap(([, items]) => items.filter(i => i !== '-' && !i.items)), ...(act?.flowMenu ?? [])])

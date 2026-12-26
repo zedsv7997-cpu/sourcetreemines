@@ -1659,3 +1659,24 @@ test('không cập nhật được thì nội dung đang gõ vẫn ở đó, l�
   render(<App />)
   expect((await screen.findByLabelText<HTMLTextAreaElement>('Commit message')).value).toBe('')
 })
+
+test('Check for updates hỏi ngay: chưa có bản mới, có bản mới, hay không hỏi được đều nói rõ', async () => {
+  render(<App />)
+  await button('Push')
+  await bar('Help', 'Check for updates')
+  await screen.findByText('You have the newest version')
+  expect(screen.queryByRole('button', { name: /^Update/ })).toBeNull()
+
+  handlers.new_version = () => { throw 'UPDATE_FAILED\tmất mạng' }
+  await bar('Help', 'Check for updates')
+  await screen.findByText('Could not check for updates')
+  expect(screen.queryByText('You have the newest version')).toBeNull()
+
+  handlers.new_version = () => '0.4.0'
+  await bar('Help', 'Check for updates')
+  await screen.findByText('Version 0.4.0 is available. Click Update to 0.4.0 at the top right.')
+  await button('Update to 0.4.0')
+  expect(screen.queryByRole('alert')).toBeNull()
+  // Một lần lúc mở app, ba lần bấm.
+  expect(called('new_version').length).toBe(4)
+})

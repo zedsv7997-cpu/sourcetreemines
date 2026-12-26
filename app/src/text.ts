@@ -17,7 +17,7 @@ const FLOW: Record<FlowKind, string> = { feature: 'Feature', release: 'Release',
 /** Tên của mọi chỗ bấm được, đặt như Sourcetree. Bảng Hướng dẫn giải thích từng nút. */
 export const names = {
   // cửa sổ và thanh trên cùng
-  minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', closeWindow: 'Close', update: (version: string) => `Update to ${version}`,
+  minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', closeWindow: 'Close', update: (version: string) => `Update to ${version}`, checkUpdate: 'Check for updates',
   commitNav: 'Commit', pull: 'Pull', push: 'Push', forcePush: 'Force push…', fetch: 'Fetch',
   newBranch: 'Branch', mergeBtn: 'Merge', stash: 'Stash', newTag: 'Tag', openFolder: 'Explorer', openTerminal: 'Terminal', openRemote: 'Remote',
   menuFile: 'File', menuEdit: 'Edit', menuView: 'View', menuRepo: 'Repository', menuActions: 'Actions', menuTools: 'Tools', menuHelp: 'Help',
@@ -269,9 +269,11 @@ export const t = {
 
   // từng việc
   fetched: (behind: number) => behind ? `Fetched, ${count(behind, 'new commit')} to pull` : 'Fetched, nothing new to pull',
+  updateFound: (version: string) => `Version ${version} is available. Click ${names.update(version)} at the top right.`,
   jobs: {
     clone: job('clone', 'Cloning', 'Cloned', ' the repo'),
     update: (version: string) => job('update', 'Updating', 'Updated', ` to ${version}`),
+    checkUpdate: job('check for updates', 'Checking for updates', 'You have the newest version'),
     deleteRepo: (name: string) => job('delete', 'Deleting', 'Deleted', ` ${name}`),
     fetch: job('fetch', 'Fetching', 'Fetched'),
     pull: job('pull', 'Pulling', 'Pulled'),
@@ -443,6 +445,7 @@ export const t = {
       [names.openRemote, 'Opens the web page of the repo.'],
       [names.settings, 'Light or dark.'],
       [names.update('…'), 'At the top right, only when there is a newer version. Downloads it, installs it over this one and opens the app again. Your repos, accounts, settings and the message you are typing stay as they are.'],
+      [names.checkUpdate, 'In the Help menu. Looks for a newer version right away. The app also looks each time it opens.'],
     ]],
     ['Push, Pull and Fetch', [
       [names.remoteBranch, 'What the branch is called on the remote. If a branch with that name is already there, your commits go into it.'],
