@@ -1,6 +1,6 @@
 [package]
 name = "treemine"
-version = "0.3.7"
+version = "0.3.8"
 description = "Git GUI that ties each repo to one account"
 edition = "2024"
 
