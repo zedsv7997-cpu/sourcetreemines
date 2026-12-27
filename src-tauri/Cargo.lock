@@ -3764,7 +3764,7 @@ dependencies = [
 
 [[package]]
 name = "treemine"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "reqwest",
  "semver",
