@@ -26,7 +26,10 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     ptr::null_mut,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use submodules::Submodule;
 use tauri::{
@@ -44,6 +47,8 @@ const DARK: Color = Color(18, 22, 31, 255);
 struct App {
     running: Running,
     busy: Mutex<()>,
+    /// `busy` đang bị giữ. Thử khóa để biết thì có lúc làm hỏng thao tác vừa tới.
+    writing: AtomicBool,
     gate: trust::Gate,
     watched: Mutex<Option<(PathBuf, watch::Watch)>>,
 }
@@ -52,7 +57,10 @@ impl App {
     /// Mỗi lúc chỉ một thao tác ghi.
     fn write<T>(&self, f: impl FnOnce(&Running) -> Res<T>) -> Res<T> {
         let _guard = self.busy.try_lock().map_err(|_| "BUSY")?;
-        f(&self.running)
+        self.writing.store(true, Ordering::SeqCst);
+        let result = f(&self.running);
+        self.writing.store(false, Ordering::SeqCst);
+        result
     }
 
     /// Thao tác làm repo sang commit khác: submodule nào đang khớp thì đi theo.
@@ -141,12 +149,14 @@ fn delete_repo(handle: AppHandle, app: State<App>, path: String) -> Res<Repos> {
     })
 }
 
-/// Mỗi khi tệp của kho đổi thì gửi lúc đổi qua `changed`. Mỗi lúc chỉ theo dõi một kho.
+/// Mỗi khi kho đổi thì gửi qua `changed` như ở `watch::watch`. Mỗi lúc chỉ theo dõi một kho.
 #[tauri::command(async)]
-fn watch(app: AppHandle, repo: Trusted, changed: Channel<u64>) -> Res<()> {
+fn watch(app: AppHandle, repo: Trusted, changed: Channel<(u64, bool)>) -> Res<()> {
     let (repo, here, handle) = (repo.0.clone(), repo.0, app.clone());
     let trusted = move || repos_file(&handle).is_ok_and(|list| handle.state::<App>().gate.check(&list, &here).is_ok());
-    let watch = watch::watch(&repo, trusted, move |at| _ = changed.send(at))?;
+    let handle = app.clone();
+    let writing = move || handle.state::<App>().writing.load(Ordering::SeqCst);
+    let watch = watch::watch(&repo, writing, trusted, move |at, git| _ = changed.send((at, git)))?;
     *app.state::<App>().watched.lock().unwrap() = Some((repo, watch));
     Ok(())
 }
@@ -178,14 +188,20 @@ fn replaced(repo: Trusted) -> Res<(String, Vec<Commit>)> {
     ops::replaced(&repo)
 }
 
-#[tauri::command(async)]
-fn identity(repo: Trusted) -> Res<String> {
-    Ok(read::identity(&repo))
+/// Những gì đọc từ cài đặt của repo, lấy một lượt để chỉ hỏi Git một lần.
+#[derive(serde::Serialize)]
+struct Settings {
+    branches: Vec<Branch>,
+    flow: Option<Flow>,
+    account: Account,
+    identity: String,
 }
 
 #[tauri::command(async)]
-fn branches(repo: Trusted) -> Res<Vec<Branch>> {
-    read::branches(&repo)
+fn settings(app: AppHandle, repo: Trusted) -> Res<Settings> {
+    let (branches, config) = read::branches_and_config(&repo)?;
+    let account = accounts::account(&config, &added(&app)?);
+    Ok(Settings { branches, flow: flow::flow(&config), account, identity: read::identity(&config) })
 }
 
 #[tauri::command(async)]
@@ -224,11 +240,6 @@ fn submodules(repo: Trusted) -> Res<Vec<Submodule>> {
 }
 
 #[tauri::command(async)]
-fn flow(repo: Trusted) -> Res<Option<Flow>> {
-    flow::flow(&repo)
-}
-
-#[tauri::command(async)]
 fn lfs_ready(repo: Trusted) -> Res<bool> {
     lfs::ready(&repo)
 }
@@ -256,6 +267,11 @@ fn diff_file(repo: Trusted, file: FileChange, staged: bool) -> Res<DiffText> {
 #[tauri::command(async)]
 fn diff_commit(repo: Trusted, file: CommitFile) -> Res<DiffText> {
     read::diff_commit(&repo, &file)
+}
+
+#[tauri::command(async)]
+fn first_diff(repo: Trusted, id: String, path: Option<String>, order: String) -> Res<Option<(CommitFile, DiffText)>> {
+    read::first_diff(&repo, &id, path.as_deref(), &order)
 }
 
 /// Trả về nguyên các byte của ảnh, rỗng khi không có bản đó.
@@ -583,11 +599,6 @@ fn added(app: &AppHandle) -> Res<Vec<String>> {
 }
 
 #[tauri::command(async)]
-fn account(app: AppHandle, repo: Trusted) -> Res<Account> {
-    accounts::account(&repo, &added(&app)?)
-}
-
-#[tauri::command(async)]
 fn missing_account(app: AppHandle, repo: Trusted) -> Res<Option<&'static str>> {
     accounts::missing(&repo, &added(&app)?)
 }
@@ -654,6 +665,11 @@ async fn update_app(app: AppHandle) -> Res<()> {
 }
 
 pub fn run() {
+    // Lệnh nào cũng chiếm một luồng trong lúc chờ Git. Mặc định mỗi nhân một luồng, nên máy ít nhân thì các lệnh của một lần làm
+    // mới phải xếp hàng, và lệnh tới sau phải xem lại kho thêm lần nữa.
+    let threads = tokio::runtime::Builder::new_multi_thread().worker_threads(16).enable_all().build();
+    let threads = threads.expect("could not start the worker threads");
+    tauri::async_runtime::set(threads.handle().clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
@@ -688,8 +704,7 @@ pub fn run() {
             log,
             search,
             replaced,
-            identity,
-            branches,
+            settings,
             remotes,
             rebases,
             orphans,
@@ -697,13 +712,13 @@ pub fn run() {
             only_on,
             stashes,
             submodules,
-            flow,
             lfs_ready,
             lfs_patterns,
             stash_files,
             commit_files,
             diff_file,
             diff_commit,
+            first_diff,
             image_file,
             image_commit,
             blame,
@@ -760,7 +775,6 @@ pub fn run() {
             set_submodule_url,
             remove_submodule,
             lfs_content,
-            account,
             missing_account,
             any_signed_in,
             list_accounts,

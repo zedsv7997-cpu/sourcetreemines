@@ -49,7 +49,7 @@ pub struct Status {
     pub ahead: u32,
     pub behind: u32,
     pub files: Vec<FileChange>,
-    /// merge | rebase | cherry-pick | revert đang làm dở
+    /// merge | rebase | am | cherry-pick | revert đang làm dở
     pub state: Option<String>,
     pub merge_msg: Option<String>,
     /// Nhánh đang được rebase (lúc này HEAD tách rời nên `branch` rỗng) và bước hiện tại trên tổng số.
@@ -241,6 +241,7 @@ pub fn status(repo: &Path) -> Result<Status, String> {
     let dir = git_dir(repo);
     let states = [
         ("rebase-merge", "rebase"),
+        ("rebase-apply/applying", "am"),
         ("rebase-apply", "rebase"),
         ("MERGE_HEAD", "merge"),
         ("CHERRY_PICK_HEAD", "cherry-pick"),
@@ -390,27 +391,43 @@ pub fn replaced(repo: &Path, name: &str) -> Result<Vec<Commit>, String> {
     commits(repo, &["--ignore-missing", &format!("refs/remotes/{name}"), "--not", "HEAD", "--"], usize::MAX, |_| true)
 }
 
+/// Mọi cài đặt Git có hiệu lực ở repo này, gồm cả cài đặt chung: (khóa, giá trị).
+pub type Config = Vec<(String, String)>;
+
+pub fn config(repo: &Path) -> Result<Config, String> {
+    let out = read(repo).args(["config", "-z", "--list"]).ok()?;
+    Ok(out.split('\0').filter_map(|entry| entry.split_once('\n')).map(|(key, value)| (key.into(), value.into())).collect())
+}
+
+/// Có ở nhiều nơi thì Git dùng giá trị cuối.
+pub fn value<'a>(config: &'a Config, key: &str) -> Option<&'a str> {
+    config.iter().rev().find(|(k, _)| k == key).map(|(_, value)| value.as_str())
+}
+
 /// Tên và email mà commit tới sẽ mang, để hiện trên ô ghi commit. Chưa đặt thì rỗng.
-pub fn identity(repo: &Path) -> String {
-    let get = |key: &str| read(repo).args(["config", "--get", key]).ok().unwrap_or_default().trim().to_string();
+pub fn identity(config: &Config) -> String {
+    let get = |key: &str| value(config, key).unwrap_or_default().trim();
     match (get("user.name"), get("user.email")) {
-        (name, email) if email.is_empty() => name,
+        (name, "") => name.into(),
         (name, email) => format!("{name} <{email}>").trim_start().into(),
     }
 }
 
 pub fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
+    Ok(branches_and_config(repo)?.0)
+}
+
+/// Kèm các cài đặt đã phải đọc, để chỗ khác khỏi hỏi Git lần nữa.
+pub fn branches_and_config(repo: &Path) -> Result<(Vec<Branch>, Config), String> {
     let format = "--format=%(HEAD)%(objectname)%00%(refname)%00%(push:remotename)%00%(push:remoteref)";
     // Nhánh gắn thẳng với một địa chỉ (`gh pr checkout`) thì Git để trống %(upstream), nên phải đọc từ cài đặt.
     let (out, config) = thread::scope(|s| {
-        let keys = r"^branch\..*\.(remote|merge)$";
-        let config = s.spawn(move || read(repo).args(["config", "-z", "--get-regexp", keys]).run());
+        let config = s.spawn(|| config(repo));
         let out = read(repo).args(["for-each-ref", format, "refs/heads", "refs/remotes"]).ok();
         (out, config.join().unwrap())
     });
-    let (out, config) = (out?, config?.stdout);
-    let config = String::from_utf8_lossy(&config);
-    let config: HashMap<_, _> = config.split('\0').filter_map(|entry| entry.split_once('\n')).collect();
+    let (out, config) = (out?, config?);
+    let set: HashMap<_, _> = config.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect();
     // "." là theo dõi một nhánh khác ngay trên máy. Nhánh cũng có thể gắn với thứ không phải nhánh, như refs/pull/1/head.
     let place = |remote: &str, name: &str| {
         let on_remote = !remote.is_empty() && remote != "." && !name.is_empty();
@@ -419,7 +436,7 @@ pub fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
     let branch = |line: &str| {
         let [id, full, remote, to] = line.get(1..)?.split('\0').collect::<Vec<_>>()[..] else { return None };
         let l = label(full)?;
-        let set = |key: &str| config.get(&*format!("branch.{}.{key}", l.name)).filter(|_| l.kind == "branch").map_or("", |v| v);
+        let set = |key: &str| set.get(&*format!("branch.{}.{key}", l.name)).filter(|_| l.kind == "branch").map_or("", |v| v);
         let (from, upstream) = (set("remote"), set("merge"));
         // Gửi lên một remote khác với nơi lấy về (remote.pushDefault) thì giữ tên nhánh trên máy.
         let to = [to, if remote == from { upstream } else { "" }, full].into_iter().find(|name| !name.is_empty())?;
@@ -432,7 +449,7 @@ pub fn branches(repo: &Path) -> Result<Vec<Branch>, String> {
             name: l.name,
         })
     };
-    Ok(out.lines().filter_map(branch).collect())
+    Ok((out.lines().filter_map(branch).collect(), config))
 }
 
 pub fn remotes(repo: &Path) -> Result<Vec<Remote>, String> {
@@ -592,6 +609,14 @@ pub fn diff_commit(repo: &Path, file: &CommitFile) -> Result<DiffText, String> {
     [Some(&file.path), file.orig.as_ref()].into_iter().flatten().try_for_each(|path| check_name(path))?;
     let cmd = read(repo).args(["--literal-pathspecs", "diff-tree", "-p", "-M"]).args(ONE_COMMIT).args(DIFF);
     clip(cmd.args([&file.id, "--"]).args(&file.orig).args([&file.path]), false)
+}
+
+/// Tệp giao diện hiện trước khi mở commit này, kèm diff: tệp `path` nếu có, không thì tệp đứng đầu danh sách. `order` là thứ tự
+/// các trạng thái, để trống thì chỉ xếp theo tên.
+pub fn first_diff(repo: &Path, id: &str, path: Option<&str>, order: &str) -> Result<Option<(CommitFile, DiffText)>, String> {
+    let rank = |f: &CommitFile| (Some(&*f.path) != path, order.find(f.status), f.path.clone());
+    let first = commit_files(repo, id)?.into_iter().min_by_key(rank);
+    first.map(|file| diff_commit(repo, &file).map(|diff| (file, diff))).transpose()
 }
 
 /// Nội dung tệp ở `place`: một commit, hoặc một ngăn của index. Ở đó không có tệp này thì rỗng.

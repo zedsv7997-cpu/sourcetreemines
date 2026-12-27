@@ -57,21 +57,26 @@ impl Drop for Watch {
     }
 }
 
-/// `trusted` trả lời kho còn được chạy Git không. `changed` nhận lúc của thay đổi cuối cùng, tính như `Change`.
+/// `writing` trả lời có phải chính app đang ghi vào kho, `trusted` trả lời kho còn được chạy Git không. `changed` nhận lúc
+/// của thay đổi cuối cùng, tính như `Change`, và `false` nếu chỉ có tệp với index đổi, còn nhánh, lịch sử và cài đặt thì không.
 pub fn watch(
     repo: &Path,
+    writing: impl Fn() -> bool + Send + 'static,
     trusted: impl Fn() -> bool + Send + 'static,
-    changed: impl Fn(u64) + Send + 'static,
+    changed: impl Fn(u64, bool) + Send + 'static,
 ) -> Result<Watch, String> {
     let (send, changes) = channel();
     let stop = Arc::new(AtomicBool::new(false));
     let mut watch = Watch { stop: stop.clone(), threads: Vec::new() };
     let mut dirs = vec![(repo.to_path_buf(), "")];
+    let mut own = repo.join(".git");
     // Worktree phụ và submodule để dữ liệu Git ở chỗ khác; nhánh của worktree phụ thì nằm chung với kho chính.
-    if repo.join(".git").is_file() {
+    if own.is_file() {
         let dir = git_dir(repo);
-        dirs.push((fs::read_to_string(dir.join("commondir")).map_or(dir.clone(), |common| dir.join(common.trim())), ".git/"));
+        own = fs::read_to_string(dir.join("commondir")).map_or(dir.clone(), |common| dir.join(common.trim()));
+        dirs.push((own.clone(), ".git/"));
     }
+    let config = own.join("config");
     for (dir, at) in dirs {
         let open = OpenOptions::new().access_mode(FILE_LIST_DIRECTORY).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir);
         let dir = Arc::new(open.map_err(|e| e.to_string())?);
@@ -81,8 +86,12 @@ pub fn watch(
     let repo = repo.to_path_buf();
     thread::spawn(move || {
         while let Some(list) = gather(&changes) {
-            if let Some(at) = latest(&repo, &list, &trusted).filter(|_| !stop.load(Ordering::SeqCst)) {
-                changed(at);
+            // App đang ghi thì khỏi xem từng tệp: có khi là hàng nghìn, mà xong việc giao diện cũng đọc lại hết. File tạm của Git
+            // thì vẫn bỏ, vì có việc giữ quyền ghi rất lâu, như đăng nhập, mà giao diện không dừng làm mới.
+            let last = || list.iter().filter(|c| inside(&c.path).is_none_or(|name| tells(&name))).map(|c| (c.at, true)).max();
+            let told = if writing() { last() } else { latest(&repo, &config, &list, &trusted) };
+            if let Some((at, git)) = told.filter(|_| !stop.load(Ordering::SeqCst)) {
+                changed(at, git);
             }
         }
     });
@@ -142,29 +151,48 @@ fn gather(changes: &Receiver<Vec<Change>>) -> Option<Vec<Change>> {
     Some(list)
 }
 
-/// Lúc của thay đổi cuối cùng làm khác thứ app đang hiện, nếu có.
-fn latest(repo: &Path, list: &[Change], trusted: &impl Fn() -> bool) -> Option<u64> {
+/// Phần sau `.git/` của đường dẫn, của chính thư mục đó thì rỗng.
+fn inside(path: &str) -> Option<String> {
+    let path = format!("/{path}/");
+    path.rsplit_once("/.git/").map(|(_, inside)| inside.trim_end_matches('/').into())
+}
+
+/// Lúc của thay đổi cuối cùng làm khác thứ app đang hiện, nếu có, và có phải không chỉ tệp với index đổi. `config` là file cài
+/// đặt của kho.
+fn latest(repo: &Path, config: &Path, list: &[Change], trusted: &impl Fn() -> bool) -> Option<(u64, bool)> {
     // Thêm hay bớt một tệp thì thư mục chứa nó cũng "bị sửa", điều đó không nói thêm gì.
-    let is_dir = |c: &&Change| c.modified && fs::symlink_metadata(repo.join(&c.path)).is_ok_and(|m| m.is_dir());
-    let (mut told, mut files) = (None, Vec::new());
-    for c in list.iter().filter(|c| !is_dir(c)) {
-        match format!("/{}", c.path).rsplit_once("/.git/") {
-            Some((_, inside)) if tells(inside) => told = told.max(Some(c.at)),
-            Some(_) => {}
-            None if c.path.is_empty() => told = told.max(Some(c.at)),
-            None => files.push(c),
+    let is_dir = |c: &Change| c.modified && fs::symlink_metadata(repo.join(&c.path)).is_ok_and(|m| m.is_dir());
+    let (mut told, mut git_changed, mut files) = (None, false, Vec::new());
+    for c in list {
+        match inside(&c.path) {
+            Some(name) if tells(&name) && !is_dir(c) => {
+                told = told.max(Some(c.at));
+                // Index của worktree phụ nằm ở worktrees/<tên>/index.
+                let own = name.strip_prefix("worktrees/").and_then(|rest| rest.split_once('/')).map_or(&*name, |(_, own)| own);
+                git_changed |= own != "index";
+            }
+            Some(name) if !name.is_empty() => {}
+            None if c.path.is_empty() => {
+                told = told.max(Some(c.at));
+                git_changed = true;
+            }
+            _ => files.push(c),
         }
     }
-    files.retain(|c| Some(c.at) > told);
+    // Có kèm file khác thì file đó có khi nằm trong thư mục làm việc, nên tệp đổi cũng có thể là cài đặt đổi.
+    let includes = || fs::read(config).is_ok_and(|text| String::from_utf8_lossy(&text).to_lowercase().contains("include"));
+    git_changed = git_changed || (!files.is_empty() && includes());
+    files.retain(|c| Some(c.at) > told && !is_dir(c));
     if files.is_empty() {
-        return told;
+        return told.map(|at| (at, git_changed));
     }
     // Không hỏi Git được thì coi như không tệp nào bị bỏ qua.
     let paths = files.iter().map(|c| c.path.as_str()).collect::<Vec<_>>().join("\0");
     let ask = || git(repo).read_only().args(["check-ignore", "-z", "--stdin"]).stdin(paths.into_bytes()).run().ok();
     let ignored = trusted().then(ask).flatten().map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
     let ignored: HashSet<&str> = ignored.split('\0').collect();
-    told.max(files.iter().filter(|c| !ignored.contains(c.path.as_str())).map(|c| c.at).max())
+    told = told.max(files.iter().filter(|c| !ignored.contains(c.path.as_str())).map(|c| c.at).max());
+    told.map(|at| (at, git_changed))
 }
 
 /// Tệp trong .git cho biết nhánh, index hay cài đặt đã khác. Còn lại là dữ liệu và file tạm: fsmonitor và LFS ghi vào đó cả khi

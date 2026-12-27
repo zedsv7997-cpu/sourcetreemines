@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import type { DiffText } from './api'
 import { gutters, parseDiff, type DiffLine, type Hunk, type LineKind } from './diff'
 import { t } from './text'
-import { errorText, plain } from './ui'
+import { errorText, plain, useSettled } from './ui'
 import { cn } from '@/lib/utils'
 
 const STYLE: Record<LineKind, string> = {
@@ -72,6 +72,13 @@ function Images({ sides: { path, names = [t.before, t.after], load } }: { sides:
   return <div className="flex h-full">{shown.list.map(p => <Picture key={p.name} {...p} />)}</div>
 }
 
+/** Trình duyệt chỉ xếp chỗ và vẽ những khối gần chỗ đang xem, khối khác thì tin cỡ ghi sẵn. Không bỏ hẳn chúng, để vẫn bôi đen và chép được cả đoạn. */
+const BLOCK = 50
+const LINE_HEIGHT = 16
+const HEADER = 30
+/** Phần quanh chữ của mỗi dòng: lề, vạch ngăn. */
+const AROUND = 51
+
 /** Các dòng của một đoạn. Tách riêng để lúc chọn dòng chỉ vẽ lại đúng đoạn đó. */
 const Lines = memo(function Lines({ id, hunk, gutter, picked, onPick }: {
   id: string; hunk: Hunk; gutter: (l: DiffLine) => string; picked: Set<number> | null; onPick: ((id: string, lines: number[]) => void) | null
@@ -92,10 +99,17 @@ const Lines = memo(function Lines({ id, hunk, gutter, picked, onPick }: {
       onPick(id, hunk.lines.flatMap((l, i) => i >= from && i <= to && changed(l) ? [i] : []))
     }, { once: true })
   }
+  // Khối chưa vẽ vẫn phải giữ chỗ cho dòng dài nhất, không thì thanh cuộn ngang đổi cỡ trong lúc cuộn dọc.
+  const width = useMemo(() => hunk.lines.reduce((w, l) => Math.max(w, gutter(l).length + l.text.length + 3 * (l.text.split('\t').length - 1)), 0), [hunk, gutter])
+  const blocks = Array.from({ length: Math.ceil(hunk.lines.length / BLOCK) }, (_, n) => hunk.lines.slice(n * BLOCK, (n + 1) * BLOCK))
   return (
     <div className="font-mono text-[12px] leading-4 whitespace-pre select-text [tab-size:4]" onPointerDown={press}>
-      {hunk.lines.map((l, i) => (
-        <div key={i} data-n={gutter(l)} data-on={picked?.has(i) || undefined} className={cn(LINE, STYLE[l.kind], onPick && changed(l) && PICK)}>{plain(l.text)}</div>
+      {blocks.map((lines, n) => (
+        <div key={n} className="[content-visibility:auto]" style={{ containIntrinsicSize: `calc(${width}ch + ${AROUND}px) ${lines.length * LINE_HEIGHT}px` }}>
+          {lines.map((l, i) => (
+            <div key={i} data-n={gutter(l)} data-on={picked?.has(n * BLOCK + i) || undefined} className={cn(LINE, STYLE[l.kind], onPick && changed(l) && PICK)}>{plain(l.text)}</div>
+          ))}
+        </div>
       ))}
     </div>
   )
@@ -110,11 +124,14 @@ export function DiffView({ id, load, sides, actions }: {
 }) {
   const [shown, setShown] = useState<{ id: string; sides: Sides; diff?: DiffText; error?: string } | null>(null)
   const [picked, setPicked] = useState<{ hunk: string; lines: Set<number> } | null>(null)
+  const settled = useSettled()
   useEffect(() => {
     if (id === null) return
     let current = true
-    load().then(diff => { if (current) setShown({ id, sides, diff }) }, e => { if (current) setShown({ id, sides, error: errorText(e) }) })
-    return () => { current = false }
+    const stop = settled(() => {
+      load().then(diff => { if (current) setShown({ id, sides, diff }) }, e => { if (current) setShown({ id, sides, error: errorText(e) }) })
+    })
+    return () => { current = false; stop() }
   }, [id, load])
   useEffect(() => setPicked(null), [id])
   const diff = shown?.diff
@@ -144,7 +161,7 @@ export function DiffView({ id, load, sides, actions }: {
         const hunk = actions && diff.hunks[n]
         const lines = hunk && picked?.hunk === hunk ? picked.lines : null
         return (
-          <section key={n} className="border-b">
+          <section key={n} className="border-b [content-visibility:auto]" style={{ containIntrinsicSize: `auto ${HEADER + h.lines.length * LINE_HEIGHT}px` }}>
             <header className="flex h-7.5 items-center gap-2.5 border-b bg-surface-2 pr-1.5 pl-2.5 text-muted-foreground">
               <span className="min-w-0 flex-1 truncate tabular-nums">{h.title}</span>
               {hunk && <span className="flex shrink-0 items-center gap-1.5">

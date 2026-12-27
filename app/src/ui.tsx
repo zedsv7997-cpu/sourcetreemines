@@ -1,5 +1,5 @@
 import { ArrowRight, ChevronDown, CircleAlert, Copy, FileQuestion, GitBranch, Minus, Pencil, Plus, Search, Tag, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { usePanelRef } from 'react-resizable-panels'
 import { Button } from '@/components/ui/button'
 import {
@@ -93,6 +93,53 @@ export function List(props: ComponentProps<'div'>) {
   return <div role="listbox" tabIndex={0} onKeyDown={move} {...props} />
 }
 
+/** Các hàm này giữ nguyên qua mọi lần vẽ mà vẫn chạy bản mới nhất, để phần nhận chúng (`memo`) khỏi vẽ lại theo. */
+export function useSteady<T extends object>(latest: T): T {
+  const ref = useRef(latest)
+  useLayoutEffect(() => { ref.current = latest })
+  const [steady] = useState(() => Object.fromEntries(Object.keys(latest).map(name => [name, (...args: unknown[]) => (ref.current as Record<string, (...args: unknown[]) => unknown>)[name](...args)])))
+  return steady as T
+}
+
+/** Giữ phím mũi tên là lướt qua vài chục dòng mỗi giây: đang lướt thì dừng lại mới chạy `run`, không thì chạy ngay. Trả về cách hủy. */
+export function useSettled() {
+  const last = useRef(-Infinity)
+  return (run: () => void) => {
+    const rushed = performance.now() - last.current < 100
+    last.current = performance.now()
+    if (!rushed) run()
+    const timer = rushed ? setTimeout(run, 100) : undefined
+    return () => clearTimeout(timer)
+  }
+}
+
+const ROW = 24
+const CHUNK = 30
+
+/** Các dòng tệp trong một khung cuộn. Có khi tới hàng nghìn tệp nên chỉ vẽ quanh chỗ đang xem, như danh sách commit ở History.
+ * Dòng đang xem, hai dòng cạnh nó và hai đầu danh sách thì luôn vẽ, vì `List` tìm dòng kế tiếp trong số các dòng đã vẽ. */
+export function Rows<T>({ items, at, children }: { items: T[]; at: number; children: (item: T, style: CSSProperties) => ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [chunk, setChunk] = useState(0)
+  const sync = () => {
+    const above = box.current!.parentElement!.getBoundingClientRect().top - box.current!.getBoundingClientRect().top
+    setChunk(Math.max(0, Math.floor(above / ROW / CHUNK)))
+  }
+  // Phần đứng trên danh sách này dài ra hay ngắn lại thì chỗ đang thấy cũng đổi.
+  useLayoutEffect(sync)
+  useEffect(() => {
+    const scroller = box.current!.parentElement!
+    scroller.addEventListener('scroll', sync)
+    return () => scroller.removeEventListener('scroll', sync)
+  }, [])
+  const from = (chunk - 1) * CHUNK, to = (chunk + 6) * CHUNK, always = [0, at - 1, at, at + 1, items.length - 1]
+  return (
+    <div ref={box} className="relative" style={{ height: items.length * ROW }}>
+      {items.flatMap((item, i) => (i >= from && i < to) || always.includes(i) ? [children(item, { position: 'absolute', top: i * ROW, width: '100%', height: ROW })] : [])}
+    </div>
+  )
+}
+
 /** `onMenu`: chuột phải vào chính mục này. `keys`: phím tắt, viết như Sourcetree, ví dụ "Shift+Ctrl+P". */
 export type MenuItem = { label: string; keys?: string; run?: () => void; danger?: boolean; disabled?: boolean; checked?: boolean; items?: MenuItem[]; onMenu?: (e: MouseEvent) => void } | '-'
 export interface MenuState { x: number; y: number; items: MenuItem[] }
@@ -171,13 +218,14 @@ const ORDER = 'UAMTDRC?'
 export function useSort([status, path]: [string, string]) {
   const [sort, set] = useState<Sort>(() => localStorage.getItem('sort') === 'path' ? 'path' : 'status')
   const change = (s: Sort) => { localStorage.setItem('sort', s); set(s) }
+  const order = sort === 'status' ? ORDER : ''
   return {
-    sort,
+    sort, order,
     menu: <Drop label={sort === 'status' ? status : path} items={[
       { label: status, checked: sort === 'status', run: () => change('status') }, { label: path, checked: sort === 'path', run: () => change('path') },
     ]} />,
     sorted: <T extends { path: string }>(files: T[], code: (f: T) => string) =>
-      [...files].sort((a, b) => (sort === 'status' ? ORDER.indexOf(code(a)) - ORDER.indexOf(code(b)) : 0) || (a.path < b.path ? -1 : 1)),
+      [...files].sort((a, b) => order.indexOf(code(a)) - order.indexOf(code(b)) || (a.path < b.path ? -1 : 1)),
   }
 }
 

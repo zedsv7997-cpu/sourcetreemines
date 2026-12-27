@@ -1,9 +1,14 @@
 //! Git-flow: đặt tên nhánh theo loại việc, và gộp theo một thứ tự định sẵn khi xong. Cài đặt ghi giống chương trình git-flow để
 //! dùng xen kẽ với nó được. Git cho Windows bản mới không còn kèm chương trình đó nên app tự làm bằng lệnh Git thường.
 
-use crate::{git::git, ops, read, trust::Again};
+use crate::{
+    git::git,
+    ops,
+    read::{self, Config},
+    trust::Again,
+};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
 type Done = Result<(), String>;
 
@@ -36,22 +41,16 @@ pub struct Finish {
 }
 
 /// Chưa bật thì không có.
-pub fn flow(repo: &Path) -> Result<Option<Flow>, String> {
-    let out = git(repo).read_only().args(["config", "-z", "--get-regexp", r"^gitflow\."]).run()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let all: HashMap<_, _> = text.split('\0').filter_map(|entry| entry.split_once('\n')).collect();
-    let get = |key: &str| all.get(&*format!("gitflow.{key}")).map(|value| value.to_string());
-    let read = || {
-        Some(Flow {
-            production: get("branch.master")?,
-            develop: get("branch.develop")?,
-            feature: get("prefix.feature")?,
-            release: get("prefix.release")?,
-            hotfix: get("prefix.hotfix")?,
-            tag: get("prefix.versiontag").unwrap_or_default(),
-        })
-    };
-    Ok(read())
+pub fn flow(config: &Config) -> Option<Flow> {
+    let get = |key: &str| read::value(config, &format!("gitflow.{key}")).map(String::from);
+    Some(Flow {
+        production: get("branch.master")?,
+        develop: get("branch.develop")?,
+        feature: get("prefix.feature")?,
+        release: get("prefix.release")?,
+        hotfix: get("prefix.hotfix")?,
+        tag: get("prefix.versiontag").unwrap_or_default(),
+    })
 }
 
 /// Chưa có nhánh `develop` thì lấy ở remote, không có nữa thì tách ra từ nhánh chính, rồi chuyển sang đó.

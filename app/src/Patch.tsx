@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils'
 import { api, PAGE, type Commit, type FileChange, type PatchUse } from './api'
 import { Check, Close, Err, Line, Modal, Pick, useWork } from './Dialogs'
 import { t } from './text'
-import { gitDate } from './ui'
+import { gitDate, Rows } from './ui'
 
 const FILTERS = [{ name: 'Patch', extensions: ['patch', 'diff'] }]
 
@@ -18,7 +18,7 @@ const PathLine = ({ label, path, onBrowse }: { label: string; path: string; onBr
 )
 
 const ROW = 'flex h-6 items-center gap-2 px-2'
-const toggle = (list: string[], one: string, on: boolean) => on ? [...list, one] : list.filter(x => x !== one)
+const toggle = (list: Set<string>, one: string, on: boolean) => { const next = new Set(list); if (on) next.add(one); else next.delete(one); return next }
 
 /** `commits` xếp mới nhất trước. `commit`: mở ở phần bản ghi và chọn sẵn bản ghi này. */
 export function CreatePatchDialog({ repo, files, commits, commit, onDone, onClose }: {
@@ -27,12 +27,12 @@ export function CreatePatchDialog({ repo, files, commits, commit, onDone, onClos
   const able = files.filter(f => !f.untracked || !f.nested)
   const shown = commits.slice(0, PAGE), log = commit && !shown.includes(commit) ? [...shown, commit] : shown
   const [byCommit, setByCommit] = useState(!!commit)
-  const [paths, setPaths] = useState(able.map(f => f.path))
-  const [ids, setIds] = useState(commit ? [commit.id] : [])
+  const [paths, setPaths] = useState(() => new Set(able.map(f => f.path)))
+  const [ids, setIds] = useState(() => new Set(commit && [commit.id]))
   const [each, setEach] = useState(false)
   const [file, setFile] = useState('')
   const { work, failure, start } = useWork()
-  const what = byCommit ? log.map(c => c.id).filter(id => ids.includes(id)).reverse() : paths
+  const what = byCommit ? log.map(c => c.id).filter(id => ids.has(id)).reverse() : able.map(f => f.path).filter(path => paths.has(path))
   const ready = what.length > 0 && file && !work
   const create = async () => {
     await api.createPatch(repo, file, { from: byCommit ? 'commits' : 'files', what }, byCommit && each)
@@ -47,16 +47,16 @@ export function CreatePatchDialog({ repo, files, commits, commit, onDone, onClos
       <div>
         <div role="tablist" className="flex">{tab(false, t.workingChanges)}{tab(true, t.logTab)}</div>
         <div role="group" aria-label={byCommit ? t.commitList : t.filesToPick} className="h-[45vh] overflow-y-auto border">
-          {byCommit ? log.map(c => (
-            <label key={c.id} className={cn(ROW, 'hover:bg-hover', c.parents.length > 1 && 'opacity-50')}>
-              <Checkbox checked={ids.includes(c.id)} disabled={c.parents.length > 1} onCheckedChange={on => setIds(all => toggle(all, c.id, on))} />
+          {byCommit ? <Rows key="commits" items={log} at={-1}>{(c, style) => (
+            <label key={c.id} className={cn(ROW, 'hover:bg-hover', c.parents.length > 1 && 'opacity-50')} style={style}>
+              <Checkbox checked={ids.has(c.id)} disabled={c.parents.length > 1} onCheckedChange={on => setIds(all => toggle(all, c.id, on))} />
               <span className="min-w-0 flex-1 truncate" title={c.subject}>{c.subject}</span><span className="text-muted-foreground">{gitDate(c.date)}</span><span className="w-15">{c.id.slice(0, 7)}</span>
             </label>
-          )) : able.map(f => (
-            <label key={f.path} className={cn(ROW, 'hover:bg-hover')}>
-              <Checkbox checked={paths.includes(f.path)} onCheckedChange={on => setPaths(all => toggle(all, f.path, on))} /><span className="truncate" title={f.path}>{f.path}</span>
+          )}</Rows> : <Rows key="files" items={able} at={-1}>{(f, style) => (
+            <label key={f.path} className={cn(ROW, 'hover:bg-hover')} style={style}>
+              <Checkbox checked={paths.has(f.path)} onCheckedChange={on => setPaths(all => toggle(all, f.path, on))} /><span className="truncate" title={f.path}>{f.path}</span>
             </label>
-          ))}
+          )}</Rows>}
         </div>
       </div>
       {byCommit && <Check checked={each} onChange={setEach}>{t.eachCommit}</Check>}

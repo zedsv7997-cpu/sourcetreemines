@@ -46,3 +46,11 @@ fn reading_never_opens_a_login_window() {
     assert_eq!(git(&r.path).read_only().args(show).ok().unwrap().trim(), "never");
     assert_eq!(git(&r.path).args(show).ok().unwrap().trim(), "");
 }
+
+/// App chạy hàng chục lệnh chỉ đọc mỗi lần làm mới, gọi qua vỏ thì tốn gấp đôi số tiến trình.
+#[test]
+fn reading_skips_the_launcher_in_path() {
+    let r = Repo::new();
+    let out = git(&r.path).read_only().env("GIT_TRACE2_EVENT", "1").args(["rev-parse", "--git-dir"]).run().unwrap();
+    assert!(out.stderr.contains("bin/git.exe"), "{}", out.stderr);
+}

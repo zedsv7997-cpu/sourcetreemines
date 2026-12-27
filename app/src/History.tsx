@@ -3,11 +3,11 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { cn } from '@/lib/utils'
-import { api, PAGE, type Commit, type CommitFile, type LogView, type RefLabel, type Stash, type StashOp } from './api'
+import { api, PAGE, type Commit, type CommitFile, type DiffText, type LogView, type RefLabel, type Stash, type StashOp } from './api'
 import { DiffView } from './DiffView'
 import { commitColors, edgePath, laneCount, layout, line, lineName } from './graph'
 import { t } from './text'
-import { BranchLabel, Drop, errorText, FilePath, formatDate, gitDate, Kind, List, longDate, Ring, SearchBox, Split, stashName, useKeys, useSort, type MenuItem } from './ui'
+import { BranchLabel, Drop, errorText, FilePath, formatDate, gitDate, Kind, List, longDate, Ring, Rows, SearchBox, Split, stashName, useKeys, useSettled, useSort, useSteady, type MenuItem } from './ui'
 
 const ROW = 19
 const LANE = 12
@@ -24,10 +24,12 @@ const isHead = (c: Commit) => c.refs.some(r => r.kind === 'head')
 interface GraphData { colors: Map<string, number>; width: number; rows: ReturnType<typeof layout> }
 
 /** Mỗi nhánh một màu, một nét liền. Phần chưa commit là chấm rỗng. Chỉ vẽ các hàng `from`…`to`. */
-function Graph({ commits, colors, width, rows, from, to }: GraphData & { commits: Commit[]; from: number; to: number }) {
+const Graph = memo(function Graph({ commits, colors, width, rows, from, to }: GraphData & { commits: Commit[]; from: number; to: number }) {
   const straight: string[] = [], turns: string[] = [], bridges: string[] = []
   // Đường tới hàng đầu bắt đầu từ hàng ngay trên nó.
   for (let i = Math.max(0, from - 1); i < to; i++) for (const e of rows[i].edges) {
+    // Kho nhiều nhánh có tới hàng trăm làn, phần vượt mép phải không thấy được.
+    if (Math.min(e.from, e.to) > MAX_LANES) continue
     const d = edgePath(e, i, LANE, ROW)
     const group = e.from === e.to ? straight : turns
     group[e.color] = (group[e.color] ?? '') + d
@@ -49,7 +51,7 @@ function Graph({ commits, colors, width, rows, from, to }: GraphData & { commits
       })}
     </svg>
   )
-}
+})
 
 /** Không ở nhánh nào thì Git ghi trơ chữ HEAD. */
 const refName = (r: RefLabel) => r.name === 'HEAD' ? t.headHere : r.name
@@ -138,21 +140,31 @@ function Detail({ repo, id, files: read, menuOf, onMenu, children }: {
 }) {
   const [files, setFiles] = useState<{ list: CommitFile[]; error?: string }>({ list: [] })
   const [path, setPath] = useState<string | null>(null)
+  const { menu, sorted, order } = useSort([t.sortedStatus, t.sortedPath])
+  /** Tệp hiện trước và diff của nó, hỏi cùng lúc với danh sách để chỉ phải xem lại kho một lần. Người dùng chọn tệp khác thì bỏ. */
+  const first = useRef<Promise<[CommitFile, DiffText] | null>>(undefined)
+  const pick = (path: string) => { first.current = undefined; setPath(path) }
+  const settled = useSettled()
   useEffect(() => {
-    // Thường đọc xong ngay, nên giữ danh sách cũ tới lúc đó để phần bên dưới không nhảy lên xuống; lâu quá mới bỏ.
-    const slow = setTimeout(() => setFiles({ list: [] }), 200)
-    let current = true
+    let current = true, slow: ReturnType<typeof setTimeout>
     const show = (f: typeof files) => { if (current) { clearTimeout(slow); setFiles(f) } }
-    read(repo, id).then(list => show({ list }), e => show({ list: [], error: errorText(e) }))
-    return () => { current = false; clearTimeout(slow) }
+    const stop = settled(() => {
+      // Thường đọc xong ngay, nên giữ danh sách cũ tới lúc đó để phần bên dưới không nhảy lên xuống; lâu quá mới bỏ.
+      slow = setTimeout(() => setFiles({ list: [] }), 400)
+      first.current = read === api.commitFiles ? api.firstDiff(repo, id, path, order).catch(() => null) : undefined
+      read(repo, id).then(list => show({ list }), e => show({ list: [], error: errorText(e) }))
+    })
+    return () => { current = false; clearTimeout(slow); stop() }
   }, [repo, id, read])
 
   const { error } = files
-  const { menu, sorted } = useSort([t.sortedStatus, t.sortedPath])
   const list = sorted(files.list, f => f.status)
   const file = list.find(f => f.path === path) ?? list[0]
   useKeys(file && menuOf ? menuOf(file) : [])
-  const load = useCallback(() => api.diffCommit(repo, file!), [repo, file?.id, file?.path])
+  const load = useCallback(async () => {
+    const [at, diff] = await first.current ?? []
+    return diff && at?.id === file!.id && at.path === file!.path ? diff : api.diffCommit(repo, file!)
+  }, [repo, file?.id, file?.path])
   const image = useCallback((old: boolean) => api.imageCommit(repo, file!, old), [load])
   const left = (
     <div className="flex h-full flex-col bg-background">
@@ -160,12 +172,12 @@ function Detail({ repo, id, files: read, menuOf, onMenu, children }: {
       <div className="max-h-[50%] shrink-0 overflow-y-auto border-b px-0.75 py-1 select-text">{children}</div>
       {error && <p className="px-1.5 py-2 text-del">{error}</p>}
       <List className="min-h-0 flex-1 overflow-y-auto" aria-label={t.commitFiles}>
-        {list.map(f => (
-          <div key={f.path} role="option" className="row" aria-selected={f === file} onClick={() => setPath(f.path)}
-            onContextMenu={menuOf && (e => { setPath(f.path); onMenu!(e, menuOf(f)) })}>
+        <Rows items={list} at={list.indexOf(file)}>{(f, style) => (
+          <div key={f.path} role="option" className="row" style={style} aria-selected={f === file} onClick={() => pick(f.path)}
+            onContextMenu={menuOf && (e => { pick(f.path); onMenu!(e, menuOf(f)) })}>
             <Kind code={f.status} /><FilePath path={f.path} orig={f.orig} />
           </div>
-        ))}
+        )}</Rows>
       </List>
     </div>
   )
@@ -222,10 +234,10 @@ export function History({ repo, commits, more, names, selected, jump, view, work
 
   const shown = results?.list ?? all
   const commit = shown.find(c => c.id === selected) ?? all.find(c => c.id === selected) ?? shown.find(isHead) ?? shown.find(c => c.id !== WORK) ?? commits[0]
-  const openMenuFor = useCallback((e: MouseEvent, c: Commit) => {
+  const { openMenuFor } = useSteady({ openMenuFor: (e: MouseEvent, c: Commit) => {
     onSelect(c.id)
     onMenu(e, c)
-  }, [onSelect, onMenu])
+  } })
   if (!commit) return (
     <div className="grid h-full place-content-center gap-1 bg-background p-6 text-center">
       <p className="text-base">{t.noCommits}</p>

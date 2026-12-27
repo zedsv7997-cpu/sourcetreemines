@@ -173,6 +173,29 @@ fn merge_diff_uses_first_parent() {
 }
 
 #[test]
+fn first_diff_follows_the_list() {
+    let r = Repo::new();
+    for name in ["b.txt", "c.txt"] {
+        r.write(name, "1\n");
+    }
+    r.commit("d.txt", "1\n", "một");
+    r.write("a.txt", "mới\n");
+    r.write("b.txt", "2\n");
+    let id = r.commit("c.txt", "2\n", "hai");
+    let first = |path, order| first_diff(&r.path, &id, path, order).unwrap().unwrap();
+    // Như giao diện: xếp theo trạng thái rồi tới tên, hoặc chỉ theo tên.
+    assert_eq!(first(None, "UMA").0.path, "b.txt");
+    assert_eq!(first(None, "").0.path, "a.txt");
+    assert_eq!(first(Some("không có"), "UMA").0.path, "b.txt");
+    let (file, diff) = first(Some("c.txt"), "");
+    assert_eq!((file.path.as_str(), file.id.as_str()), ("c.txt", id.as_str()));
+    assert_eq!(diff.text, diff_commit(&r.path, &file).unwrap().text);
+    r.git(&["commit", "-q", "--allow-empty", "-m", "rỗng"]);
+    assert!(first_diff(&r.path, &r.git(&["rev-parse", "HEAD"]), None, "").unwrap().is_none());
+    assert!(first_diff(&r.path, "--output=x", None, "").is_err());
+}
+
+#[test]
 fn root_commit_diff() {
     let r = Repo::new();
     let id = r.commit("a.txt", "đầu\n", "một");
@@ -284,7 +307,7 @@ fn author_email_and_identity() {
     let r = Repo::new();
     r.commit("a.txt", "1", "một");
     assert_eq!(log(&r.path, 1, LogView::ALL).unwrap()[0].email, "t@example.com");
-    assert_eq!(identity(&r.path), "Người Thử <t@example.com>");
+    assert_eq!(identity(&config(&r.path).unwrap()), "Người Thử <t@example.com>");
 }
 
 /// Kho cũ hay do công cụ khác tạo có thể mang ngày Git không đọc được: khi đó Git coi là 1970.

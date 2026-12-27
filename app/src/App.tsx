@@ -24,7 +24,7 @@ import { AddSubmoduleDialog, SourceUrlDialog } from './Submodules'
 import { known, t, type Job } from './text'
 import { ClonePage, FolderPage, RemotePage, Start } from './Start'
 import { TitleBar, type Page, type Theme, type View } from './TitleBar'
-import { editMenu, ErrorBody, folder, menuAt, plain, PointerMenu, rawError, Split, TextMenu, useKeys, type MenuItem, type MenuState } from './ui'
+import { editMenu, ErrorBody, folder, menuAt, plain, PointerMenu, rawError, Split, TextMenu, useKeys, useSteady, type MenuItem, type MenuState } from './ui'
 
 export interface Data {
   repo: string; status: Status; branches: Branch[]; remotes: Remote[]; tags: Tag[]; stashes: Stash[]; submodules: Submodule[]; commits: Commit[]; account: Account; identity: string
@@ -68,7 +68,15 @@ export type Ask =
   | { kind: 'guide' }
   | { kind: 'confirm'; confirm: Confirm }
 
-export type Run = (job: Job, action: () => Promise<void>, options?: { quiet?: boolean; done?: (d: Data) => string; stoppable?: boolean }) => Promise<boolean>
+export type Run = (job: Job, action: () => Promise<void>, options?: { quiet?: boolean; done?: (d: Data) => string; stoppable?: boolean; to?: Branch; files?: boolean }) => Promise<boolean>
+
+/** Phần của kho không đổi theo tệp và index. */
+const loadRest = async (repo: string, count: number, view: LogView) => {
+  const [settings, remotes, tags, stashes, lfs, commits] = await Promise.all([
+    api.settings(repo), api.remotes(repo), api.tags(repo), api.stashes(repo), api.lfsReady(repo), api.log(repo, count, view),
+  ])
+  return { ...settings, remotes, tags, stashes, lfs, commits, more: commits.length === count }
+}
 
 /** Mặc định như Sourcetree. */
 const ALL: LogView = { all: true, remotes: true, date: true }
@@ -111,6 +119,8 @@ export function App() {
   const [startPage, setStartPage] = useState<Page>('local')
   const [data, setData] = useState<Data | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Nhánh đang chuyển tới. */
+  const [going, setGoing] = useState<Branch>()
   const [error, setError] = useState<{ title: string; text: string } | null>(null)
   const [noGit, setNoGit] = useState(false)
   const [risks, setRisks] = useState<string[]>([])
@@ -147,10 +157,18 @@ export function App() {
   const loadId = useRef(0)
   const pages = useRef(1)
   const viewRef = useRef(ALL)
-  /** Lúc tệp đổi gần nhất, lúc bắt đầu lần tải gần nhất, và lần tải đó đã xong chưa. */
+  /** Lúc kho đổi gần nhất, lúc bắt đầu lần tải gần nhất, và lần tải đó đã xong chưa. */
   const changedAt = useRef(0)
   const loadedAt = useRef(0)
   const loading = useRef(false)
+  /** Riêng cho phần không theo tệp: lúc đổi, lúc bắt đầu tải, và kết quả nếu đã tải xong. */
+  const gitAt = useRef(0)
+  const restAt = useRef(0)
+  const rest = useRef<Awaited<ReturnType<typeof loadRest>> | null>(null)
+  /** Danh sách submodule lần trước. Không đổi thì dùng lại đúng nó, để cột trái khỏi vẽ lại mỗi lần lưu tệp. */
+  const subs = useRef<Submodule[]>([])
+  /** Đã có lần phần Rust báo tệp của kho này đổi, tức là theo dõi được. */
+  const heard = useRef(false)
 
   const fail = useCallback((e: unknown, title = t.gitError) => {
     const text = rawError(e)
@@ -161,21 +179,29 @@ export function App() {
   }, [])
 
   /** Tệp đổi sau lần tải gần nhất thì tải lại. Đang tải hay đang làm việc khác thì xong việc đó mới xét, nên tệp đổi liên tục vẫn có lần tải xong. */
-  const catchUp = () => { if (changedAt.current > loadedAt.current && !loading.current && !busyRef.current && !document.hidden) refresh() }
+  const catchUp = () => {
+    const late = changedAt.current > loadedAt.current || gitAt.current > restAt.current
+    if (late && !loading.current && !busyRef.current && !document.hidden) refresh(true)
+  }
 
-  /** Lần tải sau luôn thắng lần trước, và chỉ nhận dữ liệu của repo đang mở. */
-  const refresh = useCallback(async (): Promise<Data | null> => {
+  /** Lần tải sau luôn thắng lần trước, và chỉ nhận dữ liệu của repo đang mở. `files`: phần không theo tệp mà chắc chắn chưa đổi thì dùng lại. */
+  const refresh = useCallback(async (files = false): Promise<Data | null> => {
     const repo = repoRef.current
     if (!repo) return null
-    const id = ++loadId.current, count = pages.current * PAGE
+    const id = ++loadId.current
+    const known = files && heard.current && gitAt.current <= restAt.current ? rest.current : null
     loadedAt.current = Date.now()
     loading.current = true
+    if (!known) {
+      restAt.current = loadedAt.current
+      rest.current = null
+    }
     try {
-      const [status, branches, remotes, tags, stashes, submodules, lfs, flow, account, identity, commits] = await Promise.all([
-        api.status(repo), api.branches(repo), api.remotes(repo), api.tags(repo), api.stashes(repo), api.submodules(repo), api.lfsReady(repo), api.flow(repo), api.account(repo), api.identity(repo), api.log(repo, count, viewRef.current),
-      ])
+      const [status, submodules, others] = await Promise.all([api.status(repo), api.submodules(repo), known ?? loadRest(repo, pages.current * PAGE, viewRef.current)])
       if (id !== loadId.current) return null
-      const data = { repo, status, branches, remotes, tags, stashes, submodules, lfs, flow, account, identity, commits, more: commits.length === count }
+      rest.current = others
+      if (JSON.stringify(submodules) !== JSON.stringify(subs.current)) subs.current = submodules
+      const data = { repo, status, submodules: subs.current, ...others }
       setData(data)
       setRisks([])
       return data
@@ -237,7 +263,9 @@ export function App() {
   useEffect(() => { api.newVersion().then(setNewer, () => {}) }, [])
 
   useEffect(() => {
-    const again = () => { if (!busyRef.current) refresh() }
+    // Không phải gì cũng được báo: cài đặt chung của máy nằm ngoài kho, và có khi không còn theo dõi được nữa.
+    // Đang làm việc khác thì xong việc đó mới đọc lại hết.
+    const again = () => { if (busyRef.current) gitAt.current = Date.now(); else refresh() }
     addEventListener('focus', again)
     document.addEventListener('visibilitychange', catchUp)
     return () => { removeEventListener('focus', again); document.removeEventListener('visibilitychange', catchUp) }
@@ -248,8 +276,16 @@ export function App() {
   useEffect(() => {
     if (!watched) return
     // Có ổ mạng không báo được, khi đó vẫn còn F5 và lúc quay lại cửa sổ.
-    api.watch(watched, at => { changedAt.current = at; catchUp() }).catch(() => {})
-    return () => { api.unwatch(watched).catch(() => {}) }
+    let current = true
+    api.watch(watched, (at, git) => {
+      if (!current) return
+      changedAt.current = at
+      // Thứ đổi trước khi kịp theo dõi thì không được báo, nên lần báo đầu tiên coi như gì cũng đổi.
+      if (git || !heard.current) gitAt.current = at
+      heard.current = true
+      catchUp()
+    }).catch(() => {})
+    return () => { current = false; heard.current = false; api.unwatch(watched).catch(() => {}) }
   }, [watched])
   const branch = loaded?.status.branch ?? loaded?.status.rebasing
   const colors = useMemo(() => branchColors((loaded?.branches ?? []).map(b => lineName(b.name, b.remote))), [loaded?.branches])
@@ -258,25 +294,27 @@ export function App() {
 
   const work = async (network: boolean, job: Job, action: () => Promise<void>, {
     // Submodule đang mở đi theo kho này, commit mới của nó có khi phải tải về.
-    quiet, done, stoppable = network || loaded?.submodules.some(s => s.open),
+    quiet, done, stoppable = network || loaded?.submodules.some(s => s.open), to, files,
   }: Parameters<Run>[2] = {}) => {
     if (busyRef.current) return false
     busyRef.current = true
     setBusy(true)
+    setGoing(to)
     setError(null)
     setDialog(null)
     let note: string | number | undefined
     // Việc nhanh thì không báo "Đang…", để khỏi nhấp nháy.
     const timer = setTimeout(() => {
       note = toast.loading(job.doing, stoppable ? { action: { label: t.stop, onClick: () => api.cancel() } } : undefined)
-    }, network ? 0 : 400)
+    }, network ? 0 : 800)
     let error: unknown
     try { await action() } catch (e) { error = rawError(e) }
-    const data = await refresh()
+    const data = await refresh(files)
     clearTimeout(timer)
     toast.dismiss(note)
     busyRef.current = false
     setBusy(false)
+    setGoing(undefined)
     catchUp()
     if (error === undefined) {
       if (!quiet) toast.success(data && done ? done(data) : job.done)
@@ -562,6 +600,15 @@ export function App() {
   // Mục Merge chỉ mở ra danh sách nhánh, phím của nó do nút Merge trên thanh công cụ lo.
   useKeys([...menus.flatMap(([, items]) => items.filter(i => i !== '-' && !i.items)), ...(act?.flowMenu ?? [])])
 
+  const side = useSteady({
+    onGoto: goto, onCheckout: (b: Branch) => act!.checkout(b), onAccount: chooseAccount,
+    onStash: (s: Stash) => { setView('stash'); setStashId(s.id) }, onSubmodule: (s: Submodule) => act!.openSubmodule(s),
+    onRemotesMenu: (e: MouseEvent) => openMenu(e, [{ label: t.newRemote, run: () => setDialog({ kind: 'remote' }) }]), onRemoteMenu: (e: MouseEvent, r: Remote) => openMenu(e, act!.remoteMenu(r)),
+    onBranchMenu: (e: MouseEvent, b: Branch) => openMenu(e, act!.branchMenu(b)), onTagMenu: (e: MouseEvent, t: Tag) => openMenu(e, act!.tagMenu(t)),
+    onStashMenu: (e: MouseEvent, s: Stash) => openMenu(e, act!.stashMenu(s)),
+    onSubmodulesMenu: (e: MouseEvent) => openMenu(e, [{ label: t.newSubmodule, run: () => setDialog({ kind: 'addSubmodule' }) }]), onSubmoduleMenu: (e: MouseEvent, s: Submodule) => openMenu(e, act!.submoduleMenu(s)),
+  })
+
   const changes = (bare: boolean) => loaded && act && status && repo && (
     <Changes key={repo} repo={repo} status={status} draft={draft} focusCommit={focusCommit} identity={loaded.identity} target={loaded.branches.find(b => b.current)?.target?.join('/') ?? status.upstream} recent={loaded.commits.slice(0, 10).filter(c => !c.cut)} bare={bare}
       onDraft={setDraft} onAmend={setAmend} onStage={act.stage} onUnstage={act.unstage} onMenu={openMenu} menuOf={act.fileMenu}
@@ -569,14 +616,9 @@ export function App() {
   )
   const page = loaded && act && status && repo && (
     <Split id="main" fixed={0} size={212} min={170}>
-      <Sidebar status={status} view={activeView} onView={setView} account={loaded.account}
+      <Sidebar branch={status.branch} rebasing={status.rebasing} view={activeView} onView={setView} account={loaded.account}
         branches={loaded.branches} remotes={loaded.remotes} tags={loaded.tags} stashes={loaded.stashes} submodules={loaded.submodules} stash={stash?.id ?? null}
-        onGoto={goto} onCheckout={act.checkout} onAccount={chooseAccount}
-        onStash={s => { setView('stash'); setStashId(s.id) }} onSubmodule={act.openSubmodule}
-        onRemotesMenu={e => openMenu(e, [{ label: t.newRemote, run: () => setDialog({ kind: 'remote' }) }])} onRemoteMenu={(e, r) => openMenu(e, act.remoteMenu(r))}
-        onBranchMenu={(e, b) => openMenu(e, act.branchMenu(b))} onTagMenu={(e, t) => openMenu(e, act.tagMenu(t))}
-        onStashMenu={(e, s) => openMenu(e, act.stashMenu(s))}
-        onSubmodulesMenu={e => openMenu(e, [{ label: t.newSubmodule, run: () => setDialog({ kind: 'addSubmodule' }) }])} onSubmoduleMenu={(e, s) => openMenu(e, act.submoduleMenu(s))} />
+        going={going} {...side} />
       <div className="h-full bg-background">
         <Guard key={`${repo} ${view}`}>
           {view === 'history' || view === 'search'

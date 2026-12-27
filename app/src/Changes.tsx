@@ -1,5 +1,5 @@
 import { AlertTriangle, Clock, Ellipsis, Minus, Plus, UserRound } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -8,7 +8,7 @@ import { api, type Commit, type FileChange, type HunkOp, type Status, type Step 
 import type { Hunk } from './diff'
 import { DiffView, Note } from './DiffView'
 import { t } from './text'
-import { FilePath, Kind, List, MenuItems, SearchBox, Split, useKeys, useSort, type MenuItem } from './ui'
+import { FilePath, Kind, List, MenuItems, Rows, SearchBox, Split, useKeys, useSort, type MenuItem } from './ui'
 
 /** `oid` và `message` là của commit đang được amend. */
 export interface Draft { text: string; amend: boolean; pushed: boolean; oid?: string | null; message?: string }
@@ -118,13 +118,16 @@ export function Changes(p: Props) {
   const ready = !status.files.some(f => f.conflict) && (status.state === 'merge' || status.files.some(f => f.index !== ' '))
   // Đang lọc thì các nút "All" cũng chỉ làm với những tệp đang thấy.
   const text = query.trim().toLowerCase()
-  const seen = status.files.filter(f => f.path.toLowerCase().includes(text))
-  const conflicts = seen.filter(f => f.conflict)
-  const staged = sorted(seen.filter(f => !f.conflict && f.index !== ' '), f => f.index)
-  const unstaged = sorted(seen.filter(f => !f.conflict && f.worktree !== ' '), f => f.worktree)
+  const { conflicts, staged, unstaged, rows } = useMemo(() => {
+    const seen = status.files.filter(f => f.path.toLowerCase().includes(text))
+    const conflicts = seen.filter(f => f.conflict)
+    const staged = sorted(seen.filter(f => !f.conflict && f.index !== ' '), f => f.index)
+    const unstaged = sorted(seen.filter(f => !f.conflict && f.worktree !== ' '), f => f.worktree)
+    const rows: Row[] = [...conflicts.map(file => ({ file, staged: false })), ...staged.map(file => ({ file, staged: true })), ...unstaged.map(file => ({ file, staged: false }))]
+    return { conflicts, staged, unstaged, rows }
+  }, [status, sort, text])
 
   // File vừa stage/bỏ stage thì theo nó sang danh sách kia; hết hẳn thì về file đầu.
-  const rows: Row[] = [...conflicts.map(file => ({ file, staged: false })), ...staged.map(file => ({ file, staged: true })), ...unstaged.map(file => ({ file, staged: false }))]
   const same = rows.filter(r => r.file.path === sel?.path)
   const shown = same.find(r => r.staged === sel?.staged) ?? same[0] ?? rows[0]
   const file = shown?.file
@@ -160,10 +163,10 @@ export function Changes(p: Props) {
 
   const click = (run: () => void) => (e: { stopPropagation: () => void }) => { e.stopPropagation(); run() }
   const marked = new Set(picked)
-  const row = (f: FileChange, isStaged: boolean, buttons?: ReactNode) => {
+  const row = (f: FileChange, style: CSSProperties, isStaged: boolean, buttons?: ReactNode) => {
     const r = { file: f, staged: isStaged }, on = alike(r, shown) && marked.has(f)
     return (
-      <div key={f.path} role="option" className="row group scroll-mt-8 pr-1.5" aria-selected={on} data-at={(on && f === file) || undefined}
+      <div key={f.path} role="option" className="row group scroll-mt-8 pr-1.5" style={style} aria-selected={on} data-at={(on && f === file) || undefined}
         onClick={e => pick(r, e)} onContextMenu={e => { if (!on) pick(r); p.onMenu(e, p.menuOf(on ? picked : [f], isStaged)) }}>
         <Kind code={f.conflict ? 'U' : isStaged ? f.index : f.worktree} />
         <FilePath path={f.path} orig={isStaged ? f.orig : null} />
@@ -186,21 +189,21 @@ export function Changes(p: Props) {
               <Button variant="outline" size="sm" disabled={!staged.length} onClick={() => p.onUnstage(paths(staged))}>{t.unstageAll}</Button>
               <Button variant="outline" size="sm" disabled={at !== 'staged'} onClick={() => p.onUnstage(paths(picked))}>{t.unstageSelected}</Button>
             </Head>
-            {staged.map(f => row(f, true))}
+            <Rows items={staged} at={staged.indexOf(file)}>{(f, style) => row(f, style, true)}</Rows>
           </div>
           <div className="h-full overflow-y-auto">
             {conflicts.length > 0 && <>
               <Head title={t.conflicts} count={conflicts.length} accent="text-del" />
-              {conflicts.map(f => row(f, false, <>
+              <Rows items={conflicts} at={conflicts.indexOf(file)}>{(f, style) => row(f, style, false, <>
                 <Button variant="ghost" size="sm" className="h-5" onClick={click(() => p.onEdit(f.path))}>{t.openFile}</Button>
                 <Button variant="outline" size="sm" className="h-5" onClick={click(() => p.onStage([f.path]))}>{t.resolved}</Button>
-              </>))}
+              </>)}</Rows>
             </>}
             <Head title={t.unstaged} count={unstaged.length}>
               <Button variant="outline" size="sm" disabled={!unstaged.length} onClick={() => p.onStage(paths(unstaged))}>{t.stageAll}</Button>
               <Button variant="outline" size="sm" disabled={at !== 'unstaged'} onClick={() => p.onStage(paths(picked))}>{t.stageSelected}</Button>
             </Head>
-            {unstaged.map(f => row(f, false))}
+            <Rows items={unstaged} at={unstaged.indexOf(file)}>{(f, style) => row(f, style, false)}</Rows>
           </div>
         </Split>
       </List>

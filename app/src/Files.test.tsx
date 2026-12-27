@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import { App } from './App'
-import { button, called, dialog, file, handlers, status } from './App.test.helpers'
+import { button, called, commit, dialog, file, handlers, status } from './App.test.helpers'
 
 const list = () => within(screen.getByRole('listbox', { name: 'Changed files' }))
 const rows = () => list().getAllByRole('option')
@@ -100,6 +100,105 @@ test('bỏ thay đổi ở nhiều tệp đã chọn thì hỏi một lần cho 
   const box = within(await screen.findByRole('alertdialog', { name: 'Discard changes in 2 files?' }))
   fireEvent.click(box.getByRole('button', { name: 'Discard' }))
   await waitFor(() => expect(args('discard')).toEqual([{ repo: 'C:/a', paths: ['a', 'b'] }]))
+})
+
+// ---- danh sách dài
+
+const many = (n: number, first: string, over = {}) => Array.from({ length: n }, (_, i) => file(`${first}${String(i).padStart(4, '0')}`, over))
+/** Mọi dòng đang được vẽ, theo tên tệp. Không tìm bằng vai trò như ở trên vì nhiều dòng thì rất chậm. */
+const drawn = () => new Map([...document.querySelectorAll<HTMLElement>('[role=option]')].map(r => [r.querySelector('[title] span')!.textContent, r]))
+const chosen = () => [...drawn()].filter(([, r]) => r.ariaSelected === 'true').map(([path]) => path)
+/** jsdom không có bố cục, nên tự đặt chỗ đã cuộn tới: `n` dòng của danh sách có `path` nằm phía trên khung nhìn. */
+const scroll = (path: string, n: number) => {
+  const box = drawn().get(path)!.parentElement!
+  box.getBoundingClientRect = () => new DOMRect(0, -24 * n, 100, 0)
+  fireEvent.scroll(box.parentElement!)
+}
+
+test('hàng nghìn tệp chỉ vẽ phần đang thấy, phím và nút vẫn làm với mọi tệp', async () => {
+  handlers.status = () => status({ files: [...many(3000, 'x', staged), ...many(3000, 'a')] })
+  render(<App />)
+  await waitFor(() => expect(drawn().has('a0000')).toBe(true))
+  expect(drawn().size).toBeLessThan(500)
+  scroll('a0000', 2000)
+  expect([drawn().has('a1000'), drawn().has('a2000'), drawn().has('a2060')]).toEqual([false, true, true])
+  expect(drawn().size).toBeLessThan(500)
+  // Dòng nào cũng nằm đúng chỗ của nó dù các dòng trước không được vẽ.
+  const at = drawn().get('a2010')!
+  expect([at.parentElement!.style.height, at.style.top]).toEqual([`${24 * 3000}px`, `${24 * 2010}px`])
+  // Mũi tên đi từ tệp đang xem dù đã cuộn đi chỗ khác, và qua được danh sách kia.
+  const list = screen.getByLabelText('Changed files'), press = (key: string) => { fireEvent.keyDown(list, { key }); return chosen() }
+  fireEvent.click(at)
+  scroll('a2010', 0)
+  expect(drawn().has('a0100')).toBe(true)
+  expect(press('ArrowDown')).toEqual(['a2011'])
+  fireEvent.click(drawn().get('a0000')!)
+  expect(press('ArrowUp')).toEqual(['x2999'])
+  expect(press('ArrowDown')).toEqual(['a0000'])
+  fireEvent.keyDown(list, { key: 'a', ctrlKey: true })
+  fireEvent.click(screen.getByText('Stage Selected'))
+  await waitFor(() => expect(args('stage')[0].paths.length).toBe(3000))
+})
+
+test('bản ghi có hàng nghìn tệp cũng chỉ vẽ phần đang thấy', async () => {
+  handlers.log = () => [commit('aaaa')]
+  handlers.commit_files = () => many(3000, 'a').map(({ path }) => ({ status: 'M', path, orig: null, id: 'aaaa' }))
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
+  const list = await screen.findByRole('listbox', { name: 'Files in this commit' })
+  const names = () => [...list.querySelectorAll('[role=option]')].map(r => r.textContent)
+  await waitFor(() => expect(names()).toContain('a0000'))
+  expect(names().length).toBeLessThan(500)
+  list.firstElementChild!.getBoundingClientRect = () => new DOMRect(0, -24 * 2900, 100, 0)
+  fireEvent.scroll(list)
+  expect(names()).toContain('a2950')
+  expect(names()).not.toContain('a1000')
+  fireEvent.keyDown(list, { key: 'ArrowDown' })
+  await waitFor(() => expect(called('diff_commit').at(-1)!.args.file.path).toBe('a0001'))
+})
+
+// ---- đọc commit
+
+const history = async () => {
+  handlers.log = () => Array.from({ length: 30 }, (_, i) => commit(`id${i}`, [`id${i + 1}`]))
+  handlers.commit_files = ({ id }) => ['a', 'b'].map(path => ({ status: 'M', path, orig: null, id }))
+  const diff = (text: string) => ({ text: `@@ -0,0 +1 @@\n+${text}\n`, cut: false, hunks: [] })
+  handlers.first_diff = ({ id, path }) => [{ status: 'M', path: path ?? 'a', orig: null, id }, diff(`${id} ${path ?? 'a'} sẵn`)]
+  handlers.diff_commit = ({ file }) => diff(`${file.id} ${file.path} hỏi riêng`)
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
+  await screen.findByText('id0 a sẵn')
+}
+/** Quá ngưỡng coi là đang lướt. */
+const pause = () => new Promise(r => setTimeout(r, 120))
+
+test('mở commit thì diff của tệp hiện trước tới cùng danh sách, tệp khác mới phải hỏi', async () => {
+  await history()
+  expect(called('diff_commit')).toEqual([])
+  expect(called('first_diff').at(-1)!.args).toEqual({ repo: 'C:/a', id: 'id0', path: null, order: 'UAMTDRC?' })
+  await pause()
+  fireEvent.click(await screen.findByRole('option', { name: /b$/ }))
+  await screen.findByText('id0 b hỏi riêng')
+  await pause()
+  // Sang commit khác vẫn xem đúng tệp đó.
+  fireEvent.click(screen.getByRole('option', { name: /tiêu đề id5/ }))
+  await screen.findByText('id5 b sẵn')
+  expect(called('diff_commit').length).toBe(1)
+  // Không đọc trước được thì hỏi riêng, để có lỗi thì còn hiện ra.
+  handlers.first_diff = () => { throw 'hỏng' }
+  await pause()
+  fireEvent.click(screen.getByRole('option', { name: /tiêu đề id7/ }))
+  await screen.findByText('id7 b hỏi riêng')
+})
+
+test('giữ mũi tên lướt qua nhiều commit thì chỉ đọc commit dừng lại', async () => {
+  await history()
+  await pause()
+  const before = called('commit_files').length
+  const list = screen.getByRole('listbox', { name: 'Commit history' })
+  for (let i = 0; i < 12; i++) fireEvent.keyDown(list, { key: 'ArrowDown' })
+  await screen.findByText('id12 a sẵn')
+  expect(called('commit_files').slice(before).map(c => c.args.id)).toEqual(['id1', 'id12'])
 })
 
 // ---- menu của tệp

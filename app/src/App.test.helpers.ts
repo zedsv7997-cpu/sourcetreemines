@@ -73,6 +73,8 @@ beforeEach(() => {
     missing_account: () => null,
     any_signed_in: () => true,
     risks: () => [], identity: () => 'toi <toi@example.com>',
+    // Phần Rust trả bốn thứ này một lượt, test thì đổi riêng từng thứ.
+    settings: args => Object.fromEntries(['branches', 'flow', 'account', 'identity'].map(name => [name, handlers[name](args)])),
   }
   mockWindows('main')
   mockIPC((cmd, args) => {

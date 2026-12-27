@@ -20,7 +20,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           <OctagonXIcon className="size-4" />
         ),
         loading: (
-          <Loader2Icon className="size-4 animate-spin" />
+          <span className="block animate-spin"><Loader2Icon className="size-4" /></span>
         ),
       }}
       style={

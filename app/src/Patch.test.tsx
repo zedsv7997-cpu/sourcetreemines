@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import { App } from './App'
 import { bar, called, commit, dialog, file, handlers, menu, status } from './App.test.helpers'
+import { CreatePatchDialog } from './Patch'
 
 const args = (cmd: string) => called(cmd).map(c => c.args)
 type Box = Awaited<ReturnType<typeof dialog>>
@@ -35,6 +36,21 @@ test('tạo bản vá từ các tệp đang thay đổi: chọn sẵn mọi tệ
   await waitFor(() => expect(args('create_patch')).toEqual([{ repo: 'C:/a', file: 'C:/x.patch', source: { from: 'files', what: ['a.txt', 'b.txt'] }, each: false }]))
   await screen.findByText('Created the patch')
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('tạo bản vá khi có hàng nghìn tệp: chỉ vẽ phần đang thấy mà vẫn gồm mọi tệp đã chọn', async () => {
+  const all = Array.from({ length: 1000 }, (_, i) => `f${i}`)
+  render(<CreatePatchDialog repo="C:/a" files={all.map(path => file(path))} commits={[]} onDone={() => {}} onClose={() => {}} />)
+  const boxes = document.querySelectorAll('[role=checkbox]')
+  // Nhiều dòng thì tìm theo vai trò rất chậm.
+  const press = (name: string) => fireEvent.click(screen.getByText(name, { selector: 'button' }))
+  expect(boxes.length).toBeLessThan(500)
+  fireEvent.click(boxes[0])
+  handlers['plugin:dialog|save'] = () => 'C:/x.patch'
+  press('Browse…')
+  await screen.findByTitle('C:/x.patch')
+  press('Create Patch')
+  await waitFor(() => expect(args('create_patch')[0].source).toEqual({ from: 'files', what: all.slice(1) }))
 })
 
 test('tạo bản vá từ bản ghi: chuột phải là chọn sẵn, gửi đi thì cũ nhất đứng trước, bản ghi gộp không chọn được', async () => {

@@ -28,6 +28,22 @@ test('chuyển sang một bản ghi: báo trước là sẽ không ở nhánh n�
   expect(called('orphans')).toEqual([])
 })
 
+test('chuyển nhánh: dòng của nhánh sẽ tới có vòng xoay ngay, xong thì thôi', async () => {
+  let done = () => {}
+  handlers.branches = () => [HERE, branch('feat', 'bbbb'), branch('origin/feat', 'bbbb', { remote: true })]
+  handlers.checkout = () => new Promise<void>(r => { done = r })
+  render(<App />)
+  const row = await screen.findByRole('button', { name: 'feat' })
+  expect(screen.queryByRole('status')).toBeNull()
+  fireEvent.doubleClick(row)
+  expect((await screen.findByRole('status')).closest('.row')).toBe(row.closest('.row'))
+  await waitFor(() => expect(called('checkout').length).toBe(1))
+  handlers.branches = () => [branch('main', 'aaaa'), branch('feat', 'bbbb', { current: true })]
+  done()
+  await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+  expect(screen.getByRole('button', { name: 'feat' }).closest('[aria-current=location]')).not.toBeNull()
+})
+
 test('chuyển sang một thẻ', async () => {
   handlers.tags = () => [{ name: 'v1', id: 'bbbb' }]
   render(<App />)

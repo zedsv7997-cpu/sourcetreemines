@@ -12,6 +12,8 @@ const job = (base: string, ing: string, ed: string, rest = ''): Job =>
 
 /** Hai bên của một xung đột, gọi như trong menu Resolve Conflicts. */
 const SIDE: Record<Side, string> = { mine: "'Mine'", theirs: "'Theirs'" }
+/** Tên của việc đang dở. Git gọi việc áp dụng bản vá là "am". */
+const doing = (state: State) => state === 'am' ? 'patch' : state
 const FLOW: Record<FlowKind, string> = { feature: 'Feature', release: 'Release', hotfix: 'Hotfix' }
 
 /** Tên của mọi chỗ bấm được, đặt như Sourcetree. Bảng Hướng dẫn giải thích từng nút. */
@@ -47,7 +49,7 @@ export const names = {
   discardPart: (lines: number) => lines ? `Discard ${count(lines, 'line')}…` : 'Discard hunk…',
   clearPicked: 'Clear selection', amend: 'Amend latest commit', pushNow: (target: string) => `Push changes immediately to ${target}`, recent: 'Recent commit messages',
   commitTo: (branch: string | null) => branch ? `Commit to ${branch}` : 'Commit',
-  abort: (state: State) => `Abort ${state}…`, skip: 'Skip this commit', resume: 'Continue',
+  abort: (state: State) => `Abort ${doing(state)}…`, skip: 'Skip this commit', resume: 'Continue',
 
   // History và Stashes
   allBranches: 'All Branches', currentBranch: 'Current Branch', showRemotes: 'Show Remote Branches', dateOrder: 'Date Order', ancestorOrder: 'Ancestor Order',
@@ -106,7 +108,7 @@ export const names = {
   softRun: 'Soft reset', mixedRun: 'Mixed reset', hardRun: 'Hard reset',
   squash: 'Squash', drop: 'Drop', rearrangeRun: 'Rebase', rebase: 'Rebase',
   deleteBranchRun: 'Delete branch', deleteTagRun: 'Delete tag', dropStashRun: 'Delete stash', discardRun: 'Discard',
-  abortRun: (state: State) => `Abort ${state}`, skipRun: 'Skip', forceRun: 'Force push',
+  abortRun: (state: State) => `Abort ${doing(state)}`, skipRun: 'Skip', forceRun: 'Force push',
 }
 
 export const t = {
@@ -143,7 +145,7 @@ export const t = {
   // việc đang dở
   inProgress: (state: State, branch: string | null, step: [number, number] | null) => state === 'rebase'
     ? `Rebasing${branch ? ` ${branch}` : ''}${step ? ` (step ${step[0]} of ${step[1]})` : ''}.`
-    : `${{ merge: 'Merge', 'cherry-pick': 'Cherry-pick', revert: 'Revert' }[state]} in progress.`,
+    : `${{ merge: 'Merge', am: 'Patch', 'cherry-pick': 'Cherry-pick', revert: 'Revert' }[state]} in progress.`,
   conflictsLeft: (n: number) => `${count(n, 'conflicted file')} left: open ${n === 1 ? 'it' : 'each one'} to fix it, then click Mark resolved. Or right-click to take one whole side.`,
   mergeReady: 'All conflicts are resolved. Commit to finish.', resumeReady: 'All conflicts are resolved. Click Continue.',
   nothingToAdd: 'This commit has nothing left to add. Click Skip this commit.',
@@ -246,8 +248,8 @@ export const t = {
   discardHelp: (gone: number) => gone ? `This cannot be undone. ${count(gone, 'untracked file')} will be deleted from the disk.` : 'This cannot be undone.',
   discardPartTitle: (lines: number) => lines ? `Discard ${lines === 1 ? 'this line' : `these ${lines} lines`}?` : 'Discard this hunk?',
   discardPartHelp: 'This cannot be undone.',
-  abortTitle: (state: State) => `Abort the ${state}?`,
-  abortHelp: (state: State) => `Everything goes back to how it was before the ${state}. Conflicts you already fixed will be lost.`,
+  abortTitle: (state: State) => `Abort the ${doing(state)}?`,
+  abortHelp: (state: State) => `Everything goes back to how it was before the ${doing(state)}. Conflicts you already fixed will be lost.`,
   skipTitle: 'Skip this commit?',
   skipHelp: (state: State): string => state === 'rebase' ? 'The commit will no longer be on the branch when the rebase is done.' : 'What you fixed for this commit will be lost.',
   detachTitle: (what: string) => `Check out ${what}?`, detachHelp: 'You will not be on any branch. To commit from there, first create a branch with Branch.',
@@ -260,7 +262,7 @@ export const t = {
   stopHelp: 'The files stay on this computer. Once you commit and push, the repo no longer has them, and other computers lose them when they pull.',
   takeTitle: (side: Side, files: number) => `Take ${SIDE[side]} for ${count(files, 'file')}?`,
   takeHelp: (state: State | null, here: string | null) => {
-    const theirs = { merge: 'the branch being merged', rebase: 'your own commit that is being rewritten', 'cherry-pick': 'the commit being copied', revert: 'the version before the reverted commit' }
+    const theirs = { merge: 'the branch being merged', rebase: 'your own commit that is being rewritten', am: 'the patch being applied', 'cherry-pick': 'the commit being copied', revert: 'the version before the reverted commit' }
     return `${SIDE.mine} is ${state === 'rebase' ? 'the branch you are rebasing onto' : `the current branch${here ? `, ${here}` : ''}`}. ${SIDE.theirs} is ${state ? theirs[state] : 'the stash'}. The other side and everything you edited in these files will be lost.`
   },
   forceTitle: (branch: string) => `Force push ${branch}?`,
@@ -297,9 +299,9 @@ export const t = {
     revert: (id: string) => job('revert', 'Reverting', 'Reverted', ` ${id}`),
     reset: (branch: string, id: string) => job('reset', 'Resetting', 'Reset', ` ${branch} to ${id}`),
     resume: (step: Step, state: State): Job => ({
-      continue: { doing: `Continuing the ${state}…`, done: `Finished the ${state}`, failed: `Could not continue the ${state}` },
+      continue: { doing: `Continuing the ${doing(state)}…`, done: `Finished the ${doing(state)}`, failed: `Could not continue the ${doing(state)}` },
       skip: job('skip', 'Skipping', 'Skipped', ' this commit'),
-      abort: job('abort', 'Aborting', 'Aborted', ` the ${state}`),
+      abort: job('abort', 'Aborting', 'Aborted', ` the ${doing(state)}`),
     })[step],
     createBranch: (name: string) => job('create', 'Creating', 'Created', ` branch ${name}`),
     renameBranch: (name: string, to: string) => job('rename', 'Renaming', 'Renamed', ` ${name} to ${to}`),
@@ -347,6 +349,7 @@ export const t = {
     BIG_IMAGE: () => 'This image is larger than 20 MB, so it is not shown.',
     LONG_MESSAGE: () => 'This commit, or one after it, is too long for this app to edit without losing part of it. Use Git in a terminal instead.',
     CANT_DISCARD: (path: string) => `Could not discard ${path}. Press F5 and try again.`,
+    IN_THE_WAY: (path: string) => `${path} is now a folder, and bringing the file back would delete everything in it. Move the folder away, or discard the files in it too.`,
     CHANGED: (path: string) => `${path} has changed. Look at it again, then retry.`,
     NO_STATE: () => 'Nothing is in progress any more.',
     STASH_CHANGED: () => 'The stash list has changed. Look at it again, then retry.',

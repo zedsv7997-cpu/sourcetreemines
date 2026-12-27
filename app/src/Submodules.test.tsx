@@ -147,7 +147,8 @@ test('đang có kho con mở thì việc trên máy cũng có thể phải tải
   handlers.checkout = () => new Promise<null>(resolve => { done = () => resolve(null) })
   render(<App />)
   fireEvent.doubleClick(await screen.findByText('feat'))
-  fireEvent.click(await button('Cancel'))
+  // Việc chưa xong sau 800ms mới có nút này, sát với thời gian chờ mặc định.
+  fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }, { timeout: 3000 }))
   expect(called('cancel').length).toBe(1)
   done()
   await screen.findByText('Switched to feat')

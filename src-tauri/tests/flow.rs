@@ -7,7 +7,7 @@ use treemine_lib::{
     flow::{self, *},
     git::git,
     ops::{self, ResetMode, Step},
-    read::{branches, status, tags},
+    read::{branches, config, status, tags},
 };
 
 fn names() -> Flow {
@@ -65,9 +65,9 @@ fn titles(r: &Repo, rev: &str) -> Vec<String> {
 fn turning_it_on() {
     let r = Repo::new();
     r.commit("a.txt", "1\n", "gốc");
-    assert_eq!(flow(&r.path).unwrap(), None);
+    assert_eq!(flow(&config(&r.path).unwrap()), None);
     init(&r.path, &names()).unwrap();
-    assert_eq!(flow(&r.path).unwrap(), Some(names()));
+    assert_eq!(flow(&config(&r.path).unwrap()), Some(names()));
     assert_eq!((local(&r), here(&r)), (vec!["develop".into(), "main".into()], "develop".into()));
     // Chương trình git-flow coi là chưa bật nếu thiếu một trong các cài đặt này.
     for (key, value) in
@@ -79,10 +79,10 @@ fn turning_it_on() {
     r.git(&["switch", "-q", "main"]);
     let other = Flow { feature: "viec/".into(), tag: "".into(), ..names() };
     init(&r.path, &other).unwrap();
-    assert_eq!((flow(&r.path).unwrap(), here(&r)), (Some(other), "main".into()));
+    assert_eq!((flow(&config(&r.path).unwrap()), here(&r)), (Some(other), "main".into()));
     // Thiếu một cái thì coi như chưa bật.
     r.git(&["config", "--unset", "gitflow.prefix.hotfix"]);
-    assert_eq!(flow(&r.path).unwrap(), None);
+    assert_eq!(flow(&config(&r.path).unwrap()), None);
 }
 
 /// Kho vừa clone chỉ có nhánh chính, còn `develop` thì ở remote.

@@ -5,7 +5,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 export interface FileChange { path: string; orig: string | null; index: string; worktree: string; untracked: boolean; conflict: boolean; nested: boolean }
 export interface Status {
   branch: string | null; oid: string | null; upstream: string | null; ahead: number; behind: number
-  files: FileChange[]; state: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | null; mergeMsg: string | null
+  files: FileChange[]; state: 'merge' | 'rebase' | 'am' | 'cherry-pick' | 'revert' | null; mergeMsg: string | null
   /** Nhánh đang được rebase và bước hiện tại trên tổng số. */
   rebasing: string | null; step: [number, number] | null
 }
@@ -79,8 +79,8 @@ export const api = {
   /** Những cài đặt cần hỏi khi một lệnh khác báo lỗi UNTRUSTED. */
   risks: (repo: string) => invoke<string[]>('risks', { repo }),
   trustRepo: (repo: string, shown: string[]) => invoke<void>('trust_repo', { repo, shown }),
-  /** Tệp của kho đổi thì gọi `changed` với lúc đổi, tính bằng mili giây từ 1970. Mỗi lúc chỉ theo dõi một kho. */
-  watch: (repo: string, changed: (at: number) => void) => invoke<void>('watch', { repo, changed: new Channel(changed) }),
+  /** Kho đổi thì gọi `changed` với lúc đổi, tính bằng mili giây từ 1970; `git` là false nếu chỉ có tệp với index đổi. Mỗi lúc chỉ theo dõi một kho. */
+  watch: (repo: string, changed: (at: number, git: boolean) => void) => invoke<void>('watch', { repo, changed: new Channel<[number, boolean]>(told => changed(...told)) }),
   unwatch: (repo: string) => invoke<void>('unwatch', { repo }),
 
   status: (repo: string) => invoke<Status>('status', { repo }),
@@ -89,8 +89,8 @@ export const api = {
   search: (repo: string, view: LogView, text: string, count: number) => invoke<Commit[]>('search', { repo, view, text, count }),
   /** Nhánh trên remote mà gửi đè sẽ đụng tới, và những commit sẽ bị thay ở đó. */
   replaced: (repo: string) => invoke<[string, Commit[]]>('replaced', { repo }),
-  identity: (repo: string) => invoke<string>('identity', { repo }),
-  branches: (repo: string) => invoke<Branch[]>('branches', { repo }),
+  /** Đọc từ cài đặt của kho. Chưa bật Git-flow thì `flow` là `null`. */
+  settings: (repo: string) => invoke<{ branches: Branch[]; flow: Flow | null; account: Account; identity: string }>('settings', { repo }),
   remotes: (repo: string) => invoke<Remote[]>('remotes', { repo }),
   /** Người dùng đã cài sẵn là lấy về nhánh này thì rebase. */
   rebases: (repo: string, branch: string) => invoke<boolean>('rebases', { repo, branch }),
@@ -104,6 +104,8 @@ export const api = {
   stashFiles: (repo: string, id: string) => invoke<CommitFile[]>('stash_files', { repo, id }),
   diffFile: (repo: string, file: FileChange, staged: boolean) => invoke<DiffText>('diff_file', { repo, file, staged }),
   diffCommit: (repo: string, file: CommitFile) => invoke<DiffText>('diff_commit', { repo, file }),
+  /** Tệp hiện trước khi mở commit này, kèm diff: tệp `path` nếu có, không thì tệp đứng đầu danh sách xếp theo `order`. */
+  firstDiff: (repo: string, id: string, path: string | null, order: string) => invoke<[CommitFile, DiffText] | null>('first_diff', { repo, id, path, order }),
   /** Các byte của bản cũ hoặc bản mới, rỗng khi không có bản đó. Tệp xung đột thì là của bên này và của bên kia. */
   imageFile: (repo: string, file: FileChange, staged: boolean, old: boolean) => invoke<ArrayBuffer>('image_file', { repo, file, staged, old }),
   imageCommit: (repo: string, file: CommitFile, old: boolean) => invoke<ArrayBuffer>('image_commit', { repo, file, old }),
@@ -174,11 +176,8 @@ export const api = {
   lfsUntrack: (repo: string, pattern: string) => invoke<void>('lfs_untrack', { repo, pattern }),
   /** `remote` rỗng thì Git LFS tự chọn. */
   lfsContent: (repo: string, what: LfsContent, remote: string | null) => invoke<void>('lfs_content', { repo, what, remote }),
-  /** Chưa bật Git-flow thì `null`. */
-  flow: (repo: string) => invoke<Flow | null>('flow', { repo }),
   initFlow: (repo: string, flow: Flow) => invoke<void>('init_flow', { repo, flow }),
   finishFlow: (repo: string, how: Finish) => invoke<void>('finish_flow', { repo, how }),
-  account: (repo: string) => invoke<Account>('account', { repo }),
   /** Nơi repo cần mà chưa đăng nhập được. */
   missingAccount: (repo: string) => invoke<'github' | 'gitlab' | null>('missing_account', { repo }),
   anySignedIn: () => invoke<boolean>('any_signed_in'),

@@ -1,7 +1,8 @@
 import { ArrowRightLeft, ChevronRight, Cloud, Ellipsis, FolderGit2, GitBranch, Monitor, Tag as TagIcon, UserRound } from 'lucide-react'
-import { useState, type MouseEvent, type ReactNode } from 'react'
+import { memo, useState, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
 import type { Account, Branch, Remote, Stash, Status, Submodule, Tag } from './api'
 import { t } from './text'
@@ -9,7 +10,8 @@ import { StashIcon, type View } from './TitleBar'
 import { formatDate, Ring, SearchBox, stashName } from './ui'
 
 interface Props {
-  status: Status
+  branch: Status['branch']
+  rebasing: Status['rebasing']
   view: View
   onView: (v: View) => void
   branches: Branch[]
@@ -20,6 +22,8 @@ interface Props {
   /** Bản cất đang xem. */
   stash: string | null
   account: Account
+  /** Nhánh đang chuyển tới. */
+  going?: Branch
   /** Nhảy tới commit trong lịch sử. */
   onGoto: (id: string) => void
   onCheckout: (b: Branch) => void
@@ -73,26 +77,26 @@ function Group({ id, title, icon, filtering, onMenu, children }: { id: string; t
 const Here = () => <span className="absolute left-8.5 grid h-full place-items-center"><Ring /></span>
 
 /** `short`: chữ hiện thay cho `label` khi dòng nằm dưới tên remote. */
-function Item({ label, short, title, here, dim, selected, extra, onClick, onDouble, onMenu }: {
-  label: string; short?: string; title: string; here?: boolean; dim?: boolean; selected?: boolean; extra?: ReactNode
+function Item({ label, short, title, here, going, dim, selected, extra, onClick, onDouble, onMenu }: {
+  label: string; short?: string; title: string; here?: boolean; going?: boolean; dim?: boolean; selected?: boolean; extra?: ReactNode
   onClick?: () => void; onDouble?: () => void; onMenu: (e: MouseEvent) => void
 }) {
   return (
     <div className={cn('row group relative p-0', 'h-6.25', here && 'font-semibold', dim && 'text-muted-foreground')} aria-current={here ? 'location' : selected} onContextMenu={onMenu}>
-      {here && <Here />}
+      {here ? <Here /> : going && <span className="absolute left-8 grid h-full place-items-center"><Spinner className="size-3.25" /></span>}
       <button type="button" aria-label={short && label} className={cn('flex h-full min-w-0 flex-1 items-center pr-2 text-left', short ? 'pl-17.5' : INDENT)} title={title} onClick={onClick} onDoubleClick={onDouble}><span className="truncate">{short ?? label}</span></button>
       <div className={MORE}>{extra}<More of={label} onMenu={onMenu} /></div>
     </div>
   )
 }
 
-export function Sidebar(p: Props) {
-  const { status } = p
+/** Có khi tới hàng trăm nhánh nên chỉ vẽ lại khi nhánh, thẻ… đổi, không theo từng phím gõ, từng commit được chọn hay từng lần lưu tệp. */
+export const Sidebar = memo(function Sidebar(p: Props) {
   const [query, setQuery] = useState('')
   const text = query.trim().toLowerCase(), filtering = !!text
   const has = (name: string) => name.toLowerCase().includes(text)
   const branch = (b: Branch, short?: string) => (
-    <Item key={b.name} label={b.name} short={short} here={b.current} title={b.name}
+    <Item key={b.name} label={b.name} short={short} here={b.current} going={b.name === p.going?.name && b.remote === p.going.remote} title={b.name}
       extra={!b.current && (
         <Button variant="ghost" size="icon-sm" className="disabled:opacity-0" aria-label={t.switchTo(b.name)} title={t.switchTo(b.name)} onClick={() => p.onCheckout(b)}>
           <ArrowRightLeft />
@@ -120,7 +124,7 @@ export function Sidebar(p: Props) {
 
       <div className="min-h-0 flex-1 overflow-y-auto pt-1 pb-4">
         <Group id="branches" title={t.branches} filtering={filtering} icon={<GitBranch aria-hidden />}>
-          {!status.branch && <p className={cn('relative flex h-6 items-center font-semibold', INDENT)}><Here /><span className="truncate">{status.rebasing ?? t.detached}</span></p>}
+          {!p.branch && <p className={cn('relative flex h-6 items-center font-semibold', INDENT)}><Here /><span className="truncate">{p.rebasing ?? t.detached}</span></p>}
           {local.map(b => branch(b))}
         </Group>
         <Group id="tags" title={t.tags} filtering={filtering} icon={<TagIcon aria-hidden />}>
@@ -152,4 +156,4 @@ export function Sidebar(p: Props) {
       )}
     </nav>
   )
-}
+})

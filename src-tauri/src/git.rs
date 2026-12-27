@@ -3,10 +3,10 @@
 use std::{
     io::{BufReader, Read, Write},
     os::windows::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{ChildStdout, Command, Stdio},
     sync::{
-        Mutex,
+        Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -83,6 +83,16 @@ pub fn git<'a>(repo: &Path) -> Cmd<'a> {
     c
 }
 
+/// `git` trong PATH thường chỉ là vỏ mở tiếp git thật, thành ra mỗi lệnh tốn hai tiến trình. Đây là git thật, không tìm ra thì thôi.
+fn real() -> Option<&'static Path> {
+    static REAL: OnceLock<Option<PathBuf>> = OnceLock::new();
+    // Các chương trình con của nó nằm ở <gốc>/libexec/git-core.
+    let find =
+        || Some(Path::new(git_global().args(["--exec-path"]).ok().ok()?.trim_end()).ancestors().nth(2)?.join("bin/git.exe"));
+    // Git có thể được cập nhật sang thư mục khác trong lúc app đang mở.
+    REAL.get_or_init(find).as_deref().filter(|exe| exe.is_file())
+}
+
 impl<'a> Cmd<'a> {
     pub fn args<S: AsRef<std::ffi::OsStr>>(mut self, args: impl IntoIterator<Item = S>) -> Self {
         self.cmd.args(args);
@@ -95,8 +105,14 @@ impl<'a> Cmd<'a> {
     }
 
     /// Lệnh chỉ đọc: không giành khóa index với Git ở terminal, và không bật cửa sổ đăng nhập khi repo thiếu file phải hỏi
-    /// máy chủ.
-    pub fn read_only(self) -> Self {
+    /// máy chủ. App chạy chúng liên tục nên gọi thẳng git thật.
+    pub fn read_only(mut self) -> Self {
+        if let Some(exe) = real() {
+            let mut cmd = Command::new(exe);
+            cmd.args(self.cmd.get_args()).envs(self.cmd.get_envs().filter_map(|(key, value)| Some((key, value?))));
+            cmd.current_dir(self.cmd.get_current_dir().unwrap()).creation_flags(CREATE_NO_WINDOW);
+            self.cmd = cmd;
+        }
         self.env("GIT_OPTIONAL_LOCKS", "0").env("GCM_INTERACTIVE", "never")
     }
 

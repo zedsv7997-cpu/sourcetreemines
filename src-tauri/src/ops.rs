@@ -8,6 +8,7 @@ use crate::{
 };
 use serde::Deserialize;
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
@@ -168,12 +169,17 @@ pub fn stage(repo: &Path, paths: &[String]) -> Done {
 /// Kèm tên cũ của những file đã đổi tên.
 pub fn with_old_names(repo: &Path, paths: &[String]) -> Result<Vec<String>, String> {
     let files = read::status(repo)?.files;
-    let orig = files.into_iter().filter(|f| paths.contains(&f.path)).filter_map(|f| f.orig);
+    // Có khi hàng nghìn file, nên không dò từng cái trong danh sách.
+    let asked: HashSet<_> = paths.iter().collect();
+    let orig = files.into_iter().filter(|f| asked.contains(&f.path)).filter_map(|f| f.orig);
     Ok(paths.iter().cloned().chain(orig).collect())
 }
 
 pub fn unstage(repo: &Path, paths: &[String]) -> Done {
-    with_paths(repo, &["reset", "-q"], &with_old_names(repo, paths)?)
+    let paths = with_old_names(repo, paths)?;
+    // Hàng nghìn file thì `restore` nhanh hơn `reset` nhiều lần, nhưng nó đòi phải có commit và không gỡ được
+    // file xung đột mà nhánh này đã xóa. Nó từ chối thì chưa đụng file nào.
+    with_paths(repo, &["restore", "--staged"], &paths).or_else(|_| with_paths(repo, &["reset", "-q"], &paths))
 }
 
 /// Đường dẫn đi qua một thư mục nối (junction, symlink) nên file thật nằm ngoài kho.
@@ -185,21 +191,42 @@ pub fn linked(repo: &Path, path: &str) -> bool {
 /// Kiểm hết danh sách trước, có một file không bỏ được thì không đụng file nào.
 pub fn discard(repo: &Path, paths: &[String]) -> Done {
     let files = read::status(repo)?.files;
+    // Vừa bỏ theo dõi thì cùng đường dẫn có hai dòng: một đã stage là xóa, một chưa được theo dõi.
+    let files: HashMap<_, _> = files.iter().filter(|f| f.worktree != ' ').map(|f| (&f.path, f)).collect();
+    // Lấy lại một file mà nay là thư mục thì Git xóa cả thư mục đó, nên mọi thứ trong đó cũng phải được chọn.
+    let asked: HashSet<_> = paths.iter().collect();
+    let in_the_way = |path: &str| {
+        let inside = format!("{path}/");
+        repo.join(path).is_dir() && files.keys().any(|other| other.starts_with(&inside) && !asked.contains(other))
+    };
     let mut tracked = Vec::new();
+    let mut named = Vec::new();
     let mut untracked = Vec::new();
     for path in paths {
-        // Vừa bỏ theo dõi thì cùng đường dẫn có hai dòng: một đã stage là xóa, một chưa được theo dõi.
-        match files.iter().find(|f| f.path == *path && f.worktree != ' ') {
+        match files.get(path) {
             Some(f) if f.nested => return Err(format!("NESTED\t{path}")),
             Some(_) if linked(repo, path) => return Err(format!("LINKED\t{path}")),
             Some(f) if f.untracked => untracked.push(repo.join(path)),
-            Some(f) if !f.conflict => tracked.push(path.clone()),
-            _ => return Err(format!("CANT_DISCARD\t{path}")),
+            Some(f) if f.conflict => return Err(format!("CANT_DISCARD\t{path}")),
+            // `git add -N`: Git mới chỉ biết tên, lấy lại từ index thì được một file rỗng.
+            Some(f) if ['A', 'R', 'C'].contains(&f.worktree) => {
+                named.push(path.clone());
+                untracked.push(repo.join(path));
+                tracked.extend(f.orig.clone().filter(|_| f.worktree == 'R'));
+            }
+            Some(_) if in_the_way(path) => return Err(format!("IN_THE_WAY\t{path}")),
+            Some(_) => tracked.push(path.clone()),
+            None => return Err(format!("CANT_DISCARD\t{path}")),
         }
     }
     with_paths(repo, &["restore", "--worktree"], &tracked)?;
+    with_paths(repo, &["rm", "-q", "--cached"], &named)?;
     for file in untracked {
-        fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        match fs::remove_file(&file) {
+            // Có thể đã mất cùng thư mục chứa nó ở lệnh trên.
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(format!("{}: {e}", file.display())),
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -207,10 +234,11 @@ pub fn discard(repo: &Path, paths: &[String]) -> Done {
 /// Lấy nguyên một bên cho các file đang xung đột, rồi stage. Bên đó không có file thì file bị xóa.
 pub fn resolve(repo: &Path, paths: &[String], side: Side) -> Done {
     let files = read::status(repo)?.files;
+    let files: HashMap<_, _> = files.iter().filter(|f| f.conflict).map(|f| (&f.path, f)).collect();
     let mut kept = Vec::new();
     let mut gone = Vec::new();
     for path in paths {
-        let file = files.iter().find(|f| f.conflict && f.path == *path).ok_or(format!("RESOLVED\t{path}"))?;
+        let file = files.get(path).ok_or(format!("RESOLVED\t{path}"))?;
         if file.nested {
             return Err(format!("NESTED\t{path}"));
         }
@@ -303,7 +331,8 @@ pub fn commit(repo: &Path, message: &str, amend: bool) -> Done {
 /// Không có -q thì chuyển xong Git chạy `git status` trong từng submodule của nhánh mới, trước khi kịp xem cài đặt của chúng.
 fn switch<'a>(repo: &Path, to: &str) -> Result<Cmd<'a>, String> {
     check_trees(repo, [to])?;
-    Ok(git(repo).no_graph().args(["switch", "-q"]))
+    // Git ghi từng tệp một, hai nhánh khác nhau hàng nghìn tệp thì mất nhiều giây, nên cho ghi nhiều tệp cùng lúc.
+    Ok(git(repo).no_graph().args(["-c", "checkout.workers=8", "switch", "-q"]))
 }
 
 pub fn create_branch(repo: &Path, name: &str, start: &str) -> Done {

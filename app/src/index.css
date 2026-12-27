@@ -12,6 +12,8 @@
   /* Chữ 12px, dòng sát nhau như Sourcetree. */
   --text-xs: 0.75rem;
   --text-xs--line-height: 1rem;
+  /* 30 nấc mỗi giây: xoay theo tần số màn hình thì tiến trình đồ họa tốn CPU gấp mấy lần mà mắt không thấy khác. */
+  --animate-spin: spin 1s steps(30) infinite;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -141,4 +143,4 @@
 .font-mono { font-variant-ligatures: none; }
 
 /* Trễ một nhịp để thao tác nhanh không làm nút nhấp nháy. */
-fieldset:disabled :disabled { transition: opacity .15s .3s; }
+fieldset:disabled :disabled { transition: opacity .15s .8s; }

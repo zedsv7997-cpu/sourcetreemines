@@ -4,7 +4,9 @@
 
 use crate::{
     git::{Cmd, Running, git, git_global},
-    ops, repos,
+    ops,
+    read::{Config, config, value},
+    repos,
 };
 use serde::Serialize;
 use std::path::Path;
@@ -46,15 +48,6 @@ pub fn check_username(name: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err("BAD_ACCOUNT".into()) }
 }
 
-/// Tài khoản đã lưu và mọi địa chỉ remote của repo, kể cả địa chỉ riêng để push: (khóa trong cấu hình, giá trị).
-fn config(repo: &Path) -> Result<Vec<(String, String)>, String> {
-    let keys = format!(r"^({}|remote\..*\.(push)?url)$", KEY.replace('.', r"\."));
-    // Mã thoát 1 nghĩa là không có khóa nào.
-    let out = git(repo).read_only().args(["config", "-z", "--get-regexp", &keys]).run()?;
-    let out = String::from_utf8_lossy(&out.stdout);
-    Ok(out.split('\0').filter_map(|rec| rec.split_once('\n')).map(|(key, url)| (key.into(), url.into())).collect())
-}
-
 /// Phần tài-khoản@máy-chủ của địa chỉ. Có dấu mà Git coi là hết tên máy chủ thì bỏ trống: Git sẽ nối tới "evil" trong
 /// https://evil#@github.com.
 fn authority(rest: &str) -> &str {
@@ -73,7 +66,7 @@ pub fn on_github(url: &str) -> bool {
 }
 
 /// Các remote https của máy chủ `at` trong đó: (tên remote, phần tài khoản ghi sẵn trong URL).
-fn remotes_at(at: &str, urls: &[(String, String)]) -> Vec<(String, Option<String>)> {
+fn remotes_at(at: &str, config: &Config) -> Vec<(String, Option<String>)> {
     let remote = |(key, url): &(String, String)| {
         let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
         let (scheme, rest) = url.split_once("://")?;
@@ -83,12 +76,12 @@ fn remotes_at(at: &str, urls: &[(String, String)]) -> Vec<(String, Option<String
         let user = user.map(|u| u.split(':').next().unwrap_or_default().to_string());
         here.then(|| (name.to_string(), user))
     };
-    urls.iter().filter_map(remote).collect()
+    config.iter().filter_map(remote).collect()
 }
 
 /// Có remote https://gitlab.com mà URL không chứa sẵn token.
-fn needs_gitlab(urls: &[(String, String)]) -> bool {
-    let bare: Vec<_> = urls.iter().filter(|(_, url)| !ops::has_secret(url)).cloned().collect();
+fn needs_gitlab(config: &Config) -> bool {
+    let bare: Vec<_> = config.iter().filter(|(_, url)| !ops::has_secret(url)).cloned().collect();
     !remotes_at(GITLAB, &bare).is_empty()
 }
 
@@ -98,21 +91,19 @@ fn has(names: &[String], name: &str) -> bool {
 }
 
 /// Tên ghi trong cấu hình mà người dùng chưa thêm vào app thì coi như chưa chọn.
-pub fn account(repo: &Path, added: &[String]) -> Result<Account, String> {
-    let (saved, urls): (Vec<_>, Vec<_>) = config(repo)?.into_iter().partition(|(key, _)| key == KEY);
-    let remotes = remotes_at("github.com", &urls);
+pub fn account(config: &Config, added: &[String]) -> Account {
+    let remotes = remotes_at("github.com", config);
     if remotes.is_empty() {
-        let gitlab = needs_gitlab(&urls);
+        let gitlab = needs_gitlab(config);
         let username = (gitlab && has(added, GITLAB)).then(|| "GitLab".into());
-        return Ok(Account { needed: gitlab, username, gitlab });
+        return Account { needed: gitlab, username, gitlab };
     }
     let in_url = remotes.into_iter().find_map(|(_, user)| user).map(|user| match check_username(&user) {
         Ok(()) => user,
         Err(_) => "(URL)".into(),
     });
-    // Có ở nhiều nơi thì Git dùng giá trị cuối.
-    let saved = saved.into_iter().next_back().map(|(_, name)| name).filter(|name| has(added, name));
-    Ok(Account { needed: true, username: in_url.or(saved), gitlab: false })
+    let saved = value(config, KEY).filter(|name| has(added, name)).map(String::from);
+    Account { needed: true, username: in_url.or(saved), gitlab: false }
 }
 
 /// Mọi tài khoản GitHub mà Windows đang giữ đăng nhập.
@@ -143,7 +134,8 @@ pub fn any_signed_in(added: &[String]) -> Result<bool, String> {
 
 /// Nơi repo cần mà chưa đăng nhập được: "github", "gitlab", hoặc None nếu dùng mạng được ngay.
 pub fn missing(repo: &Path, added: &[String]) -> Result<Option<&'static str>, String> {
-    let Account { needed, username, gitlab, .. } = account(repo, added)?;
+    let config = config(repo)?;
+    let Account { needed, username, gitlab, .. } = account(&config, added);
     if needed && !gitlab {
         let ok = match username {
             None => false,
@@ -155,7 +147,7 @@ pub fn missing(repo: &Path, added: &[String]) -> Result<Option<&'static str>, St
             return Ok(Some("github"));
         }
     }
-    let lacking = needs_gitlab(&config(repo)?) && !(has(added, GITLAB) && gitlab_signed_in()?);
+    let lacking = needs_gitlab(&config) && !(has(added, GITLAB) && gitlab_signed_in()?);
     Ok(lacking.then_some("gitlab"))
 }
 

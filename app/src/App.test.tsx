@@ -268,6 +268,21 @@ test('đang rebase dở: không có ô commit, hết xung đột mới tiếp t�
   await waitFor(() => expect(called('resume')[0].args.step).toBe('continue'))
 })
 
+test('git am đang dở: gọi đúng là patch, và có đủ cách đi tiếp', async () => {
+  handlers.status = () => status({ state: 'am', files: [file('x.txt', { conflict: true })] })
+  render(<App />)
+  await screen.findByText(/Patch in progress\./)
+  expect(screen.queryByLabelText('Commit message')).toBeNull()
+  fireEvent.click(await button('Abort patch…'))
+  const box = within(await screen.findByRole('alertdialog', { name: 'Abort the patch?' }))
+  fireEvent.click(box.getByRole('button', { name: 'Abort patch' }))
+  await waitFor(() => expect(called('resume')[0].args.step).toBe('abort'))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  fireEvent.contextMenu(screen.getByRole('option', { name: /x\.txt/ }))
+  for (const name of ['Resolve Conflicts', "Resolve Using 'Theirs'"]) fireEvent.click(await screen.findByRole('menuitem', { name }))
+  await screen.findByText(/'Theirs' is the patch being applied/)
+})
+
 test('merge gặp xung đột thì về phần Thay đổi, không hiện lỗi đỏ', async () => {
   let state: string | null = null
   handlers.status = () => status(state ? { state, files: [file('x.txt', { conflict: true })] } : {})
@@ -799,8 +814,8 @@ const LINES = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n giữ\n-c
 
 /** jsdom không xếp chỗ, nên cho mỗi dòng cao 20px kể từ mép trên của đoạn. */
 const drag = (text: string, from: number, to = from, shiftKey = false) => {
-  const box = screen.getByText(text).parentElement!
-  box.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20 * box.childElementCount)
+  const box = screen.getByText(text).closest('.font-mono')!
+  box.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20 * box.querySelectorAll('[data-n]').length)
   fireEvent.pointerDown(screen.getByText(text), { button: 0, clientY: 20 * from + 5, shiftKey })
   fireEvent.pointerUp(window, { clientY: 20 * to + 5 })
 }
@@ -840,6 +855,19 @@ test('chọn từng dòng trong một đoạn', async () => {
   // Git giả nên đoạn này vẫn còn nguyên: dòng vẫn đang chọn, Esc thì bỏ.
   fireEvent.keyDown(screen.getByText('xa'), { key: 'Escape' })
   await waitFor(() => expect(screen.getAllByText('Stage hunk').length).toBe(2))
+})
+
+test('đoạn dài được chia khối để vẽ mà dòng nào vẫn đúng số của dòng đó', async () => {
+  handlers.status = () => status({ files: [file('x')] })
+  handlers.diff_file = () => ({ text: `@@ -0,0 +1,200 @@\n${Array.from({ length: 200 }, (_, i) => `+dòng ${i}\n`).join('')}`, cut: false, hunks: ['h1'] })
+  render(<App />)
+  await screen.findByText('dòng 199')
+  drag('dòng 120', 49, 120)
+  await button('Stage 72 lines')
+  expect([49, 120].map(i => screen.getByText(`dòng ${i}`).dataset.on)).toEqual(['true', 'true'])
+  expect([48, 121].map(i => screen.getByText(`dòng ${i}`).dataset.on)).toEqual([undefined, undefined])
+  fireEvent.click(await button('Stage 72 lines'))
+  await waitFor(() => expect(called('hunk')[0].args.lines).toEqual(Array.from({ length: 72 }, (_, i) => 49 + i)))
 })
 
 const chain = () => {
@@ -1015,6 +1043,15 @@ test('Discard trên thanh công cụ hỏi lại, chỉ gồm tệp chưa stage'
   expect(box.queryByText('y.txt')).toBeNull()
   fireEvent.click(box.getByRole('button', { name: 'Discard' }))
   await waitFor(() => expect(called('discard').map(c => c.args)).toEqual([{ repo: 'C:/a', paths: ['x.txt'] }]))
+})
+
+test('bỏ thay đổi ở tệp mới chỉ có tên trong Git (git add -N): nói rõ là tệp sẽ bị xóa', async () => {
+  handlers.status = () => status({ files: [file('moi.txt', { worktree: 'A' }), file('doi.txt', { worktree: 'R', orig: 'cu.txt' }), file('x.txt')] })
+  render(<App />)
+  fireEvent.click(await within(await screen.findByRole('banner')).findByRole('button', { name: 'Discard' }))
+  const box = within(await screen.findByRole('alertdialog'))
+  expect(box.getAllByRole('listitem').map(li => li.textContent)).toEqual(['moi.txt (the file is deleted)', 'doi.txt (the file is deleted)', 'x.txt'])
+  box.getByText(/2 untracked files will be deleted from the disk/)
 })
 
 test('dấu + và − ở cuối dòng để stage và bỏ stage', async () => {
@@ -1483,6 +1520,17 @@ test('lịch sử dài chỉ vẽ phần đang thấy, mũi tên vẫn đi đư�
   // Hàng nào cũng nằm đúng chỗ của nó dù các hàng trước không được vẽ.
   const first = shownCommits()[0]!
   expect(list.querySelector<HTMLElement>(`[data-id=${first}]`)!.parentElement!.style.top).toBe(`${19 * Number(first.slice(1))}px`)
+})
+
+test('hàng trăm nhánh song song: sơ đồ không vẽ những làn nằm ngoài khung', async () => {
+  handlers.log = () => [...Array.from({ length: 100 }, (_, i) => commit(`c${i}`, [`p${i}`])), ...Array.from({ length: 100 }, (_, i) => commit(`p${i}`))]
+  render(<App />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'History' }))
+  await waitFor(() => expect(document.querySelector('[data-id=c0]')).not.toBeNull())
+  const svg = [...document.querySelectorAll('svg')].find(s => s.querySelector('path[stroke-width="6"]'))!
+  const starts = [...svg.querySelectorAll('path[stroke^="var(--line"]')].flatMap(p => [...p.getAttribute('d')!.matchAll(/M(\d+)/g)].map(m => Number(m[1])))
+  // Mỗi làn rộng 12px, làn đầu ở 12px.
+  expect(Math.max(...starts)).toBe(Number(svg.getAttribute('width')))
 })
 
 test('cột trái: lần đầu chỉ mở Branches, gõ vào ô lọc thì mở hết và chỉ còn tên khớp', async () => {

@@ -104,6 +104,7 @@ test('chuyển từ ảnh sang tệp khác thì giữ ảnh tới lúc đọc xo
   let done = () => {}
   handlers.diff_file = () => new Promise(r => { done = () => r({ text: '@@ -0,0 +1 @@\n+chữ\n', cut: false, hunks: ['m'] }) })
   fireEvent.click(screen.getByRole('option', { name: /b.txt/ }))
+  await waitFor(() => expect(called('diff_file').at(-1)!.args.file.path).toBe('b.txt'))
   await new Promise(r => setTimeout(r, 30))
   expect(screen.getAllByRole('figure').length).toBe(2)
   expect(screen.queryByText('Binary file, its changes cannot be shown.')).toBeNull()

@@ -64,6 +64,40 @@ fn discard_untracked_deletes() {
     assert!(!r.exists("mới.txt") && r.exists("giữ.txt"));
 }
 
+/// `git add -N` mới chỉ cho Git biết tên, chưa có bản nào để trở về: bỏ thay đổi là xóa tệp, không phải để lại một tệp rỗng.
+#[test]
+fn discard_a_file_git_only_knows_by_name_deletes_it() {
+    let r = Repo::new();
+    r.commit("cũ.txt", "một nội dung đủ dài để Git nhận ra là đổi tên\n", "một");
+    r.write("mới.txt", "quý\n");
+    r.git(&["add", "-N", "mới.txt"]);
+    assert_eq!(st(&r), [" A mới.txt"]);
+    discard(&r.path, &p(&["mới.txt"])).unwrap();
+    assert!(st(&r).is_empty() && !r.exists("mới.txt"));
+
+    // Tên cũ đã mất thì Git coi là đổi tên: tệp cũ trở lại.
+    fs::rename(r.path.join("cũ.txt"), r.path.join("mới.txt")).unwrap();
+    r.git(&["add", "-N", "mới.txt"]);
+    assert_eq!(st(&r), [" R mới.txt"]);
+    discard(&r.path, &p(&["mới.txt"])).unwrap();
+    assert!(st(&r).is_empty() && !r.exists("mới.txt") && r.exists("cũ.txt"));
+}
+
+/// Tệp thành thư mục: lấy lại tệp là Git xóa luôn thư mục. Không chọn hết những gì trong đó thì không được đụng tới.
+#[test]
+fn discard_a_folder_that_replaced_a_file() {
+    let r = Repo::new();
+    r.commit("a", "gốc", "một");
+    fs::remove_file(r.path.join("a")).unwrap();
+    r.write("a/b", "1");
+    r.write("c", "1");
+    assert_eq!(discard(&r.path, &p(&["a", "c"])).unwrap_err(), "IN_THE_WAY\ta");
+    assert!(r.exists("a/b") && r.exists("c"));
+    discard(&r.path, &p(&["a", "a/b", "c"])).unwrap();
+    assert!(st(&r).is_empty());
+    assert_eq!(r.read("a"), "gốc");
+}
+
 #[test]
 fn discard_unknown_path_changes_nothing() {
     let r = Repo::new();
@@ -327,6 +361,29 @@ fn rebase_skip_and_abort() {
     assert_eq!(r.read("a.txt"), "từ b lần 2\n");
     assert_eq!(status(&r.path).unwrap().branch.as_deref(), Some("b"));
     assert!(resume(&r.path, Step::Abort).unwrap_err().starts_with("NO_STATE"));
+}
+
+/// `git am` ở terminal dừng giữa chừng thì cũng để lại thư mục rebase-apply, nhưng `git rebase` không làm tiếp được nó.
+#[test]
+fn applying_patches_can_be_finished_too() {
+    let applying = || {
+        let r = Repo::conflict();
+        let patch = r.git(&["format-patch", "-1", "--stdout", "b"]) + "\n";
+        assert!(git(&r.path).args(["am", "-3"]).stdin(patch.into_bytes()).ok().is_err());
+        assert_eq!(status(&r.path).unwrap().state.as_deref(), Some("am"));
+        r
+    };
+    let before = names(&Repo::conflict());
+    for step in [Step::Abort, Step::Skip] {
+        let r = applying();
+        resume(&r.path, step).unwrap();
+        assert_eq!((names(&r), status(&r.path).unwrap().state), (before.clone(), None));
+    }
+    let r = applying();
+    r.write("a.txt", "đã sửa\n");
+    stage(&r.path, &p(&["a.txt"])).unwrap();
+    resume(&r.path, Step::Continue).unwrap();
+    assert_eq!((names(&r).len(), status(&r.path).unwrap().state), (before.len() + 1, None));
 }
 
 #[test]
@@ -781,4 +838,21 @@ fn file_is_opened_only_from_the_repo() {
     for path in ["xóa.txt", "../ngoài/quý.txt", ".git/config"] {
         assert_eq!(file(&r.path, path), Err(format!("GONE\t{path}")));
     }
+}
+
+/// Từ 100 tệp trở lên thì Git ghi bằng nhiều tiến trình cùng lúc, một đường khác với các test ở trên.
+#[test]
+fn checkout_of_many_files_writes_every_one() {
+    let r = Repo::new();
+    r.commit("gốc.txt", "1\n", "gốc");
+    r.git(&["switch", "-q", "-c", "nhiều"]);
+    let name = |i: usize| format!("thư mục {}/tệp {i}.txt", i % 7);
+    (0..300).for_each(|i| r.write(&name(i), &format!("dòng {i}\n")));
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-q", "-m", "nhiều tệp"]);
+    checkout(&r.path, "main", false).unwrap();
+    assert!(!r.exists(&name(0)));
+    checkout(&r.path, "nhiều", false).unwrap();
+    assert!((0..300).all(|i| r.read(&name(i)) == format!("dòng {i}\n")));
+    assert!(status(&r.path).unwrap().files.is_empty());
 }

@@ -29,7 +29,7 @@ export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void
   }
 
   const checkout = (b: Branch) => {
-    if (!b.current) leave(t.checkout, () => run(t.jobs.checkout(lineName(b.name, b.remote)), () => api.checkout(repo, b.name, b.remote)))
+    if (!b.current) leave(t.checkout, () => run(t.jobs.checkout(lineName(b.name, b.remote)), () => api.checkout(repo, b.name, b.remote), { to: b }))
   }
 
   /** `what` nói rõ bản ghi hay thẻ, `name` là tên ngắn của nó. */
@@ -216,15 +216,17 @@ export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void
     return { label: t.trackType, disabled: !data.lfs || !types.every(Boolean), run: () => { run(t.jobs.trackType(patterns.join(', ')), () => api.lfsTrack(repo, patterns)) } }
   }
 
+  /** Git chưa có bản nào của tệp này, nên bỏ thay đổi là xóa nó. Sau `git add -N` thì Git mới chỉ biết tên. */
+  const fresh = (f: FileChange) => f.untracked || 'ARC'.includes(f.worktree)
   const discard = (files: FileChange[]) => confirm({
     title: t.discardTitle(files.length),
-    items: files.map(f => f.untracked ? t.discardUntracked(f.path) : f.path),
-    note: t.discardHelp(files.filter(f => f.untracked).length),
+    items: files.map(f => fresh(f) ? t.discardUntracked(f.path) : f.path),
+    note: t.discardHelp(files.filter(fresh).length),
     action: t.discardRun,
-  }, () => run(t.jobs.discard, () => api.discard(repo, files.map(f => f.path))))
+  }, () => run(t.jobs.discard, () => api.discard(repo, files.map(f => f.path)), { files: true }))
 
-  const stage = (paths: string[]) => run(t.jobs.stage, () => api.stage(repo, paths), { quiet: true })
-  const unstage = (paths: string[]) => run(t.jobs.unstage, () => api.unstage(repo, paths), { quiet: true })
+  const stage = (paths: string[]) => run(t.jobs.stage, () => api.stage(repo, paths), { quiet: true, files: true })
+  const unstage = (paths: string[]) => run(t.jobs.unstage, () => api.unstage(repo, paths), { quiet: true, files: true })
 
   const take = (files: FileChange[], side: Side): MenuItem => {
     // D: bên này đã xóa. Bên kia là A mà bên này không phải A: chỉ bên kia mới có tệp.
@@ -271,7 +273,7 @@ export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void
   /** `lines` rỗng là cả đoạn. */
   const hunk = (path: string, id: string, h: Hunk, lines: number[], op: HunkOp) => {
     const n = lines.length
-    const go = () => run(t.jobs.part(op, n), () => api.hunk(repo, path, id, n ? lines : null, op), { quiet: op !== 'discard' })
+    const go = () => run(t.jobs.part(op, n), () => api.hunk(repo, path, id, n ? lines : null, op), { quiet: op !== 'discard', files: true })
     if (op !== 'discard') go()
     else confirm({
       title: t.discardPartTitle(n), note: t.discardPartHelp, action: t.discardRun,

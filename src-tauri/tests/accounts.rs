@@ -5,6 +5,7 @@ use common::Repo;
 use treemine_lib::{
     accounts::*,
     git::{Running, git_global},
+    read::config,
     repos,
 };
 
@@ -56,7 +57,7 @@ fn none_one_many_and_gone() {
     sign_in("thu-mot");
     r.git(&["config", KEY, "thu-mot"]);
     assert_eq!(listed(), []);
-    assert_eq!(account(&r.path, &added()).unwrap().username, None);
+    assert_eq!(account(&config(&r.path).unwrap(), &added()).username, None);
     assert_eq!(missing(&r.path, &added()).unwrap(), Some("github"));
     assert!(!any_signed_in(&added()).unwrap());
 
@@ -64,7 +65,7 @@ fn none_one_many_and_gone() {
     add(&file, "thu-mot").unwrap();
     add(&file, "thu-mot").unwrap();
     assert_eq!(listed(), [("thu-mot".into(), true)]);
-    assert_eq!(account(&r.path, &added()).unwrap().username.as_deref(), Some("thu-mot"));
+    assert_eq!(account(&config(&r.path).unwrap(), &added()).username.as_deref(), Some("thu-mot"));
     assert_eq!(missing(&r.path, &added()).unwrap(), None);
     assert!(any_signed_in(&added()).unwrap());
 
@@ -73,7 +74,7 @@ fn none_one_many_and_gone() {
     assert_eq!(listed(), [("thu-mot".into(), true)]);
     add(&file, "thu-hai").unwrap();
     assert_eq!(listed(), [("thu-mot".into(), true), ("thu-hai".into(), true)]);
-    assert_eq!(account(&r.path, &added()).unwrap().username.as_deref(), Some("thu-mot"));
+    assert_eq!(account(&config(&r.path).unwrap(), &added()).username.as_deref(), Some("thu-mot"));
 
     // Tên ghi sẵn trong URL thì theo URL, không phân biệt hoa thường.
     assert_eq!(missing(&on("https://Thu-Hai@github.com/a/b.git").path, &added()).unwrap(), None);
@@ -92,7 +93,7 @@ fn none_one_many_and_gone() {
     // Gỡ khỏi app: Windows vẫn giữ đăng nhập.
     remove(&file, "thu-mot").unwrap();
     assert_eq!(listed(), [("thu-hai".into(), true)]);
-    assert_eq!(account(&r.path, &added()).unwrap().username, None);
+    assert_eq!(account(&config(&r.path).unwrap(), &added()).username, None);
     assert!(in_windows().unwrap().contains(&"thu-mot".to_string()));
 
     // Repo không dùng tài khoản GitHub thì luôn sẵn sàng.
@@ -103,20 +104,20 @@ fn none_one_many_and_gone() {
     assert!(!any_signed_in(&added()).unwrap());
     let lab = on("https://gitlab.com/a/b.git");
     gitlab("store");
-    let shown = account(&lab.path, &added()).unwrap();
+    let shown = account(&config(&lab.path).unwrap(), &added());
     assert_eq!((shown.needed, shown.gitlab, shown.username), (true, true, None));
     assert_eq!(missing(&lab.path, &added()).unwrap(), Some("gitlab"));
     login_gitlab(&file, &Running::default()).unwrap();
     login_gitlab(&file, &Running::default()).unwrap();
     assert_eq!(listed(), [("thu-hai".into(), false), (GITLAB.into(), true)]);
-    assert_eq!(account(&lab.path, &added()).unwrap().username.as_deref(), Some("GitLab"));
+    assert_eq!(account(&config(&lab.path).unwrap(), &added()).username.as_deref(), Some("GitLab"));
     assert_eq!(missing(&lab.path, &added()).unwrap(), None);
     assert!(any_signed_in(&added()).unwrap(), "chỉ có GitLab cũng đủ để thêm repo");
 
     // Repo có cả hai nơi thì cần cả hai. Có GitLab không thay được cho GitHub.
     let both = on("https://github.com/a/b.git");
     both.git(&["remote", "add", "ban-sao", "https://gitlab.com/a/b.git"]);
-    assert!(!account(&both.path, &added()).unwrap().gitlab);
+    assert!(!account(&config(&both.path).unwrap(), &added()).gitlab);
     assert_eq!(missing(&both.path, &added()).unwrap(), Some("github"));
     sign_in("thu-hai");
     both.git(&["config", KEY, "thu-hai"]);

@@ -171,7 +171,7 @@ fn clone_url_with_only_a_username_is_fine() {
 fn account_of(url: &str) -> Account {
     let r = Repo::new();
     r.git(&["remote", "add", "origin", url]);
-    account(&r.path, &[]).unwrap()
+    account(&config(&r.path).unwrap(), &[])
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn account_needed_only_for_github_https() {
     for end in ["#", "?", "\\"] {
         assert!(!account_of(&format!("https://evil{end}@github.com/a/b")).needed, "{end}");
     }
-    assert!(!account(&Repo::new().path, &[]).unwrap().needed);
+    assert!(!account(&config(&Repo::new().path).unwrap(), &[]).needed);
 }
 
 #[test]
@@ -223,9 +223,9 @@ fn account_from_url_userinfo() {
 fn account_from_config() {
     let r = Repo::new();
     r.git(&["remote", "add", "origin", "https://github.com/a/b.git"]);
-    assert_eq!(account(&r.path, &[]).unwrap(), Account { needed: true, username: None, gitlab: false });
+    assert_eq!(account(&config(&r.path).unwrap(), &[]), Account { needed: true, username: None, gitlab: false });
     r.git(&["config", KEY, "ten-toi"]);
-    assert_eq!(account(&r.path, &["ten-toi".into()]).unwrap().username.as_deref(), Some("ten-toi"));
+    assert_eq!(account(&config(&r.path).unwrap(), &["ten-toi".into()]).username.as_deref(), Some("ten-toi"));
 }
 
 #[test]
