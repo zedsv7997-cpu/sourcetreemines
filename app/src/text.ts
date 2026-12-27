@@ -243,6 +243,8 @@ export const t = {
       + (remote ? ' Nobody who shares this repo will see this branch any more.' : ''),
   deleteTagTitle: (name: string) => `Delete tag ${name}?`, deleteTagHelp: 'Only on this computer. If the tag was pushed, it stays on the remote.',
   dropStashTitle: 'Delete this stash?', dropStashHelp: 'The changes in it will be lost.',
+  exitTitle: 'Exit TreeMine?', exitHelp: 'Your tabs and the commit message you are typing will be here next time.',
+  exitBusy: 'TreeMine is still working, for example on a push, pull or clone. If you exit now, it may stop halfway.',
   discardTitle: (files: number) => files > 1 ? `Discard changes in ${files} files?` : 'Discard changes in this file?',
   discardUntracked: (path: string) => `${path} (the file is deleted)`,
   discardHelp: (gone: number) => gone ? `This cannot be undone. ${count(gone, 'untracked file')} will be deleted from the disk.` : 'This cannot be undone.',

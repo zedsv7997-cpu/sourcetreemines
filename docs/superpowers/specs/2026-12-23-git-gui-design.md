@@ -208,6 +208,7 @@ src-tauri/src/  Rust
 - **Lỗi:** lỗi hay gặp thì giải thích bằng tiếng đang dùng, nguyên văn của Git nằm ngay bên dưới; lỗi khác hiện thẳng nguyên văn. Riêng lỗi do sai tài khoản thì nói rõ là không có quyền và có nút đổi tài khoản. Dừng vì xung đột thì thanh báo thay cho câu của Git.
 - **Thao tác mạng:** có nút Hủy. Clone bị hủy hoặc hỏng thì dọn thư mục do chính nó tạo ra.
 - **Có bản mới:** hỏi một lần lúc mở app, mất mạng thì im lặng. Bấm Check for updates thì hỏi ngay và luôn trả lời: đang là bản mới nhất, có bản mới, hay không hỏi được. Bấm Update thì khóa cửa sổ, tải (chưa tới 2 MB, quá 60 giây thì thôi, nên không có nút Hủy), cài đè rồi mở lại. **[Bạn chốt]** Mọi thứ giữ nguyên: danh sách repo, tab, tài khoản, cài đặt, cả nội dung commit đang gõ dở. Đang chạy lệnh Git thì không cài.
+- **Tắt app [Bạn chốt]:** luôn hỏi lại, kể cả khi bấm Alt+F4 hay đóng từ thanh taskbar. Đang push, pull, clone hay chạy lệnh Git khác thì hộp hỏi có thêm cảnh báo. Nội dung commit đang gõ dở vẫn còn khi mở lại, tới khi commit; ô trống và nội dung cũ chưa sửa thì không nhớ.
 - **Không tìm thấy Git:** hiện màn hình báo cần cài Git.
 - **Repo chưa có commit nào:** mở được và commit lần đầu được.
 

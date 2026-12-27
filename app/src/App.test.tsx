@@ -1,3 +1,4 @@
+import { emit } from '@tauri-apps/api/event'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import { App } from './App'
@@ -1700,7 +1701,74 @@ test('đang chạy lệnh Git thì chưa cập nhật được', async () => {
   await waitFor(async () => expect((await button('Update to 0.4.0')).matches(':disabled')).toBe(true))
 })
 
-test('nội dung commit đang gõ dở còn nguyên sau khi cập nhật, và chỉ trả lại một lần', async () => {
+/** Windows báo có người muốn đóng cửa sổ: nút X, Alt+F4, Exit hay từ thanh taskbar đều tới đây. */
+const askClose = async () => {
+  await emit('tauri://close-requested')
+  return within(await screen.findByRole('alertdialog', { name: 'Exit TreeMine?' }))
+}
+
+test('đóng cửa sổ thì hỏi lại: Cancel thì ở lại, Exit mới tắt', async () => {
+  render(<App />)
+  await button('Push')
+  let ask = await askClose()
+  expect(ask.queryByText(/still working/)).toBeNull()
+  fireEvent.click(ask.getByText('Cancel'))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  ask = await askClose()
+  expect(called('plugin:window|destroy')).toEqual([])
+  fireEvent.click(ask.getByText('Exit'))
+  await waitFor(() => expect(called('plugin:window|destroy').length).toBe(1))
+})
+
+test('đang push mà đóng cửa sổ thì hộp hỏi có thêm cảnh báo, push xong thì hết', async () => {
+  let finish = () => {}
+  handlers.push_to = () => new Promise<void>(done => { finish = done })
+  render(<App />)
+  await through('Push')
+  await waitFor(() => expect(called('push_to').length).toBe(1))
+  const ask = await askClose()
+  ask.getByText(/still working/)
+  expect(ask.getByText<HTMLButtonElement>('Exit').disabled).toBe(false)
+  finish()
+  await waitFor(() => expect(ask.queryByText(/still working/)).toBeNull())
+})
+
+test('nội dung commit đang gõ dở còn nguyên sau khi tắt app, tới khi commit', async () => {
+  handlers.status = () => status({ files: [file('x', { index: 'M', worktree: ' ' })] })
+  const box = () => screen.findByLabelText<HTMLTextAreaElement>('Commit message')
+  render(<App />)
+  fireEvent.change(await box(), { target: { value: 'sửa x' } })
+  for (let i = 0; i < 2; i++) {
+    cleanup()
+    render(<App />)
+    expect((await box()).value).toBe('sửa x')
+  }
+  fireEvent.click(await button('Commit to main'))
+  await waitFor(async () => expect((await box()).value).toBe(''))
+  cleanup()
+  render(<App />)
+  expect((await box()).value).toBe('')
+})
+
+test('chưa gõ gì thì tắt app không nhớ: ô đã xóa trắng, hay bật Amend mà chưa sửa', async () => {
+  const box = () => screen.findByLabelText<HTMLTextAreaElement>('Commit message')
+  const amend = () => screen.findByRole('checkbox', { name: 'Amend latest commit' })
+  handlers.last_commit = () => ({ message: 'cuối', pushed: false })
+  render(<App />)
+  fireEvent.click(await amend())
+  await waitFor(async () => expect((await box()).value).toBe('cuối'))
+  cleanup()
+  render(<App />)
+  expect([(await box()).value, (await amend()).getAttribute('aria-checked')]).toEqual(['', 'false'])
+  for (const value of ['a', '']) fireEvent.change(await box(), { target: { value } })
+  cleanup()
+  // Nhớ ô trống thì lần merge sau mất nội dung Git điền sẵn.
+  handlers.status = () => status({ state: 'merge', mergeMsg: "Merge branch 'b'" })
+  render(<App />)
+  expect((await box()).value).toBe("Merge branch 'b'")
+})
+
+test('nội dung commit đang gõ dở còn nguyên sau khi cập nhật', async () => {
   handlers.new_version = () => '0.4.0'
   handlers.update_app = () => new Promise(() => {})
   const message = async () => (await screen.findByLabelText<HTMLTextAreaElement>('Commit message')).value
@@ -1712,12 +1780,9 @@ test('nội dung commit đang gõ dở còn nguyên sau khi cập nhật, và ch
   cleanup()
   render(<App />)
   expect(await message()).toBe('sửa x')
-  cleanup()
-  render(<App />)
-  expect(await message()).toBe('')
 })
 
-test('không cập nhật được thì nội dung đang gõ vẫn ở đó, lần mở sau không hiện lại', async () => {
+test('không cập nhật được thì nội dung đang gõ vẫn ở đó', async () => {
   handlers.new_version = () => '0.4.0'
   handlers.update_app = () => { throw 'UPDATE_FAILED\tmất mạng' }
   render(<App />)
@@ -1725,9 +1790,6 @@ test('không cập nhật được thì nội dung đang gõ vẫn ở đó, l�
   fireEvent.click(await button('Update to 0.4.0'))
   await screen.findByText('Could not update to 0.4.0')
   expect(screen.getByLabelText<HTMLTextAreaElement>('Commit message').value).toBe('sửa x')
-  cleanup()
-  render(<App />)
-  expect((await screen.findByLabelText<HTMLTextAreaElement>('Commit message')).value).toBe('')
 })
 
 test('Check for updates hỏi ngay: chưa có bản mới, có bản mới, hay không hỏi được đều nói rõ', async () => {

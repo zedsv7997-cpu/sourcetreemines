@@ -86,12 +86,8 @@ const readTheme = (): Theme => {
   return v === 'light' || v === 'dark' ? v : 'system'
 }
 
-/** Nội dung commit gõ dở lúc bấm Update, bản mới mở lên thì nhận lại một lần. */
-const takeDrafts = (): Record<string, Draft | undefined> => {
-  const kept = localStorage.getItem('drafts')
-  localStorage.removeItem('drafts')
-  return kept ? JSON.parse(kept) : {}
-}
+/** Nội dung commit gõ dở của từng repo, tắt app rồi mở lại vẫn còn. */
+const readDrafts = (): Record<string, Draft | undefined> => JSON.parse(localStorage.getItem('drafts') ?? '{}')
 
 const Center = ({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) => (
   <main className="grid h-full place-content-center place-items-center gap-2.5 bg-background p-6 text-center">
@@ -132,10 +128,30 @@ export function App() {
   const [stashId, setStashId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<Ask | null>(null)
   const [menu, setMenu] = useState<MenuState | null>(null)
-  const [drafts, setDrafts] = useState(takeDrafts)
+  const [drafts, setDrafts] = useState(readDrafts)
+  /** Đang hỏi có tắt app không. Để riêng, vì hộp khác đang mở mà không tắt nữa thì hộp đó phải còn nguyên. */
+  const [leaving, setLeaving] = useState(false)
   const [theme, setTheme] = useState<Theme>(readTheme)
   const [version, setVersion] = useState('')
   const [newer, setNewer] = useState<string | null>(null)
+
+  useEffect(() => {
+    // Ô trống, hay nội dung cũ do Amend điền mà chưa sửa, thì không phải gõ dở.
+    const typed = Object.entries(drafts).filter(([, d]) => d?.text.trim() && d.text !== d.message)
+    localStorage.setItem('drafts', JSON.stringify(Object.fromEntries(typed)))
+  }, [drafts])
+
+  useEffect(() => {
+    const w = getCurrentWindow()
+    const off = w.onCloseRequested(e => {
+      e.preventDefault()
+      setLeaving(true)
+      // Đóng từ thanh taskbar thì cửa sổ có khi đang thu nhỏ hoặc nằm sau, không thấy được câu hỏi.
+      w.unminimize()
+      w.setFocus()
+    })
+    return () => { off.then(f => f()) }
+  }, [])
 
   useEffect(() => {
     const root = document.documentElement
@@ -420,11 +436,7 @@ export function App() {
     }
   })
 
-  const update = (version: string) => work(true, t.jobs.update(version), async () => {
-    localStorage.setItem('drafts', JSON.stringify(drafts))
-    // Cài được thì app tắt ngay trong lúc chờ, không chạy tới dòng xóa.
-    try { await api.updateApp() } finally { localStorage.removeItem('drafts') }
-  }, { quiet: true, stoppable: false })
+  const update = (version: string) => work(true, t.jobs.update(version), api.updateApp, { quiet: true, stoppable: false })
 
   const checkUpdate = async () => {
     // Bấm nhiều lần vẫn chỉ một thông báo.
@@ -743,6 +755,10 @@ export function App() {
         <RearrangeDialog {...dialog} onClose={close} onRun={todo => run(t.jobs.rearrange(dialog.branch), () => api.rearrange(repo!, todo))} />
       )}
       {dialog?.kind === 'confirm' && <ConfirmDialog confirm={dialog.confirm} onClose={close} />}
+      {leaving && (
+        <ConfirmDialog onClose={() => setLeaving(false)}
+          confirm={{ title: t.exitTitle, note: busy ? t.exitBusy : t.exitHelp, action: t.exit, safe: !busy, run: () => { getCurrentWindow().destroy() } }} />
+      )}
       <Toaster position="bottom-right" containerAriaLabel={t.notices} />
     </TextMenu>
   )
