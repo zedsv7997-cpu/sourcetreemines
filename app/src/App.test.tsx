@@ -914,6 +914,28 @@ test('rebase interactive: vướng commit merge thì không mở, còn thay đ�
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+test('nội dung commit quá dài: nói rõ là chỉ hiện một phần, và không ghi lại phần đó', async () => {
+  chain()
+  handlers.log = () => [commit('c3', ['c2']), commit('c2', ['c1'], { body: 'thân c2', cut: true }), commit('c1', ['c0']), commit('c0')]
+  render(<App />)
+  fireEvent.click(await button('Recent commit messages'))
+  await screen.findByRole('menuitem', { name: 'tiêu đề c3' })
+  expect(screen.queryByRole('menuitem', { name: 'tiêu đề c2' })).toBeNull()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+
+  fireEvent.click(await screen.findByText('History'))
+  fireEvent.click(await screen.findByText('tiêu đề c3', { selector: 'span' }))
+  expect(screen.queryByText(/only part of it is shown/)).toBeNull()
+  fireEvent.click(await screen.findByText('tiêu đề c2', { selector: 'span' }))
+  await screen.findByText('This commit is too long, so only part of it is shown.')
+  await menu('tiêu đề c1', 'Interactive rebase from here…')
+  expect((await screen.findByRole('alert')).textContent).toContain('is too long for this app to edit')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  // Những commit mới hơn nó thì vẫn làm được.
+  await menu('tiêu đề c3', 'Interactive rebase from here…')
+  await screen.findByRole('dialog')
+})
+
 test('nút cuối dòng ở Lịch sử, và chuyển nhánh nhanh ở thanh bên đều dùng được không cần chuột phải', async () => {
   handlers.branches = () => [branch('main', 'aaaa', { current: true }), branch('feat', 'bbbb')]
   handlers.log = () => [commit('bbbb', ['aaaa']), commit('aaaa', [], { refs: [{ name: 'main', kind: 'head' }] })]

@@ -10,8 +10,8 @@ export interface Status {
   rebasing: string | null; step: [number, number] | null
 }
 export interface RefLabel { name: string; kind: 'head' | 'branch' | 'remote' | 'tag' }
-/** `date`: số giây từ 1970, ở stash cũng vậy. */
-export interface Commit { id: string; parents: string[]; author: string; email: string; date: number; refs: RefLabel[]; subject: string; body: string }
+/** `date`: số giây từ 1970, ở stash cũng vậy. `cut`: chữ quá dài nên chỉ có một phần, đừng ghi lại vào Git. */
+export interface Commit { id: string; parents: string[]; author: string; email: string; date: number; refs: RefLabel[]; subject: string; body: string; cut?: boolean }
 /** Tên remote, hoặc thẳng một địa chỉ, và tên nhánh ở đó. */
 export type Place = [remote: string, branch: string]
 /** `upstream` là nơi nhánh lấy về, `target` là nơi nó gửi lên. */

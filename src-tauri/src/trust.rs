@@ -219,6 +219,8 @@ fn risky(key: &str, value: &str, remotes: &[&str]) -> bool {
     match (section, last) {
         // LFS cũng tới thư mục ghi ở đây. Nó giải mã địa chỉ, như %2F, nên chỉ xem đầu địa chỉ có phải `//` không là chưa đủ.
         ("remote", "url" | "pushurl" | "lfsurl" | "lfspushurl") | ("lfs", "url" | "pushurl") => folder(value),
+        // LFS tự xóa file cũ trong thư mục `tmp` ở đây, kể cả khi app chỉ xem trạng thái.
+        ("lfs", "storage") => true,
         ("branch", "remote" | "pushremote") | ("remote", "pushdefault") => {
             value != "." && !remotes.contains(&value) && !on_github(value)
         }
@@ -331,13 +333,21 @@ fn far_settings(file: &Path, depth: u8, list: &mut Vec<String>) -> Result<(), St
 }
 
 /// Kho của các submodule trong thư mục `dir`, là .git/modules: (đường dẫn, tên để hiện). Tên submodule có thể có dấu gạch chéo.
-fn stores(dir: &Path, shown: &str) -> Vec<(PathBuf, String)> {
-    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
-    let store = |entry: fs::DirEntry| {
-        let (path, shown) = (entry.path(), format!("{shown}/{}", entry.file_name().to_string_lossy()));
-        if path.is_file() || path.join("HEAD").exists() { vec![(path, shown)] } else { stores(&path, &shown) }
-    };
-    entries.flat_map(store).collect()
+/// Thư mục trong file nén lồng sâu được tới mức gọi đệ quy thì tràn ngăn xếp, còn đi hết thì mất hàng chục giây ở mỗi lệnh. Không
+/// có repo thật nào như vậy nên từ chối.
+fn stores(dir: &Path, shown: &str) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut list = Vec::new();
+    let mut dirs = vec![(dir.to_path_buf(), shown.to_string())];
+    while let Some((dir, shown)) = dirs.pop() {
+        if shown.matches('/').count() > 50 {
+            return Err(format!("BAD_NAME\t{shown}"));
+        }
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let (path, shown) = (entry.path(), format!("{shown}/{}", entry.file_name().to_string_lossy()));
+            if path.is_file() || path.join("HEAD").exists() { &mut list } else { &mut dirs }.push((path, shown));
+        }
+    }
+    Ok(list)
 }
 
 /// Cây của những commit sẽ xuống đĩa khi làm tiếp, bỏ qua hay hủy việc đang dở.
@@ -406,6 +416,12 @@ fn found(repo: &Path, at: &str, known: &[String]) -> Result<Vec<String>, String>
     // `git status` cũng đọc file này, và theo đường nối tới bất cứ đâu.
     if repo.join(".gitmodules").is_symlink() {
         list.push(format!("{at}.gitmodules (symlink)"));
+    }
+    // LFS tự xóa file cũ trong thư mục tạm của nó, nên là đường nối thì mất file ở nơi khác. `lfs` đã là đường nối thì không hỏi tới
+    // bên trong, vì có khi nó dẫn sang máy khác.
+    if let Some(place) = ["lfs", "lfs/tmp"].iter().find(|place| common.join(place).is_symlink()) {
+        let to = fs::read_link(common.join(place)).unwrap_or_default();
+        list.push(format!("{at}.git/{place} = {}", to.display()));
     }
     // Có mà không đọc được thì chưa biết trong đó có gì, còn Git tới lúc cần sẽ tự đi lấy về.
     let lost = missing.iter().filter(|name| ["HEAD^{tree}", "MERGE_AUTOSTASH^{tree}"].contains(&name.as_str())).count();
@@ -480,7 +496,7 @@ fn found(repo: &Path, at: &str, known: &[String]) -> Result<Vec<String>, String>
         near(to).then(|| fs::canonicalize(dir.join(to)).ok())?
     };
     let open: Vec<_> = subs.iter().filter_map(real).collect();
-    for (path, shown) in stores(&own.join("modules"), ".git/modules") {
+    for (path, shown) in stores(&own.join("modules"), ".git/modules")? {
         if path.is_file() {
             // Git cũng đi theo dòng `gitdir:` trong đó.
             list.push(format!("{at}{shown} = {}", text(path)));

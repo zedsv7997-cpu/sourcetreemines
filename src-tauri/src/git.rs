@@ -1,10 +1,10 @@
 //! Chạy git.exe trên máy, không hiện cửa sổ console.
 
 use std::{
-    io::{Read, Write},
+    io::{BufReader, Read, Write},
     os::windows::process::CommandExt,
     path::Path,
-    process::{Command, Stdio},
+    process::{ChildStdout, Command, Stdio},
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -47,6 +47,13 @@ pub struct Out {
     pub stderr: String,
     /// Kết quả dài hơn giới hạn nên đã bị cắt.
     pub cut: bool,
+}
+
+impl Out {
+    /// Nguyên văn lời của Git, Git không nói gì thì là mã thoát.
+    pub fn error(self) -> String {
+        if self.stderr.is_empty() { format!("EXIT\t{}", self.code) } else { self.stderr }
+    }
 }
 
 pub struct Cmd<'a> {
@@ -114,7 +121,18 @@ impl<'a> Cmd<'a> {
         self
     }
 
-    pub fn run(mut self) -> Result<Out, String> {
+    pub fn run(self) -> Result<Out, String> {
+        let limit = self.limit;
+        let mut stdout = Vec::new();
+        let out = self.stream(|from| {
+            let _ = from.take(limit as u64).read_to_end(&mut stdout);
+            stdout.len() == limit && matches!(from.read(&mut [0]), Ok(1))
+        })?;
+        Ok(Out { stdout, ..out })
+    }
+
+    /// Như `run`, nhưng `read` tự đọc dần kết quả nên `stdout` để trống. Nó trả lời true là không cần phần còn lại, và Git bị dừng.
+    pub fn stream(mut self, read: impl FnOnce(&mut BufReader<ChildStdout>) -> bool) -> Result<Out, String> {
         let stdin = if self.stdin.is_some() { Stdio::piped() } else { Stdio::null() };
         let spawned = self.cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
         let mut child = spawned.map_err(|e| match e.kind() {
@@ -127,9 +145,9 @@ impl<'a> Cmd<'a> {
         }
 
         let input = self.stdin.take().zip(child.stdin.take());
-        let mut stdout = child.stdout.take().unwrap();
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let mut stderr = child.stderr.take().unwrap();
-        let (out, err, cut) = thread::scope(|s| {
+        let (err, cut) = thread::scope(|s| {
             if let Some((data, mut pipe)) = input {
                 s.spawn(move || pipe.write_all(&data));
             }
@@ -138,14 +156,12 @@ impl<'a> Cmd<'a> {
                 let _ = stderr.read_to_end(&mut buf);
                 buf
             });
-            let mut buf = Vec::new();
-            let _ = stdout.by_ref().take(self.limit as u64).read_to_end(&mut buf);
-            let cut = buf.len() == self.limit && matches!(stdout.read(&mut [0]), Ok(1));
+            let cut = read(&mut stdout);
             drop(stdout);
             if cut {
                 let _ = child.kill();
             }
-            (buf, err.join().unwrap(), cut)
+            (err.join().unwrap(), cut)
         });
 
         let status = child.wait();
@@ -157,7 +173,7 @@ impl<'a> Cmd<'a> {
         }
         Ok(Out {
             code: status.map_err(|e| e.to_string())?.code().unwrap_or(-1),
-            stdout: out,
+            stdout: Vec::new(),
             stderr: String::from_utf8_lossy(&err).trim().to_string(),
             cut,
         })

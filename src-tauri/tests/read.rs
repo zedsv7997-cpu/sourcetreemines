@@ -319,6 +319,119 @@ fn an_author_name_cannot_forge_the_other_fields() {
     assert_eq!(c.refs, [RefLabel { name: "main".into(), kind: "head" }]);
 }
 
+/// Một commit nén còn vài trăm KB có thể mang nội dung hàng trăm MB: đưa hết lên giao diện thì app treo mỗi lần mở kho.
+#[test]
+fn a_huge_message_is_cut_and_said_so() {
+    const MOST: usize = 64 * 1024;
+    const NAME: usize = 4 * 1024;
+    let r = Repo::new();
+    let before = r.commit("a.txt", "1", "trước\n\nthân bài");
+    let author = "X <x@y> 1200000000 +0000";
+    let read = || log(&r.path, 1, LogView::ALL).unwrap().remove(0);
+    let small = |c: &Commit| c.subject.len() + c.body.len() <= MOST && c.author.len() <= NAME && c.email.len() <= NAME;
+
+    // Cắt ở đâu cũng không làm vỡ một chữ có dấu.
+    for start in ["", "a", "ab"] {
+        r.raw_commit(author, "", &format!("dài\n\n{start}{}", "ệ".repeat(1 << 20)));
+        let c = read();
+        assert!(c.cut && small(&c) && c.body.len() > MOST - 200, "{}", c.body.len());
+        assert_eq!((c.subject.as_str(), c.body.trim_start_matches(start).trim_matches('ệ')), ("dài", ""));
+    }
+    let long = "A".repeat(1 << 20);
+    for (author, message, shown) in [
+        (author.to_string(), format!("{long}\n\nthân"), (&long[..MOST], "")),
+        (format!("{long} <x@y> 1200000000 +0000"), "tên dài\n\nthân".into(), ("tên dài", "thân")),
+        (format!("X <{long}> 1200000000 +0000"), "email dài\n\nthân".into(), ("email dài", "thân")),
+    ] {
+        let id = r.raw_commit(&author, "", &message);
+        let c = read();
+        assert!(c.cut && small(&c));
+        // Những phần đứng sau phần bị cắt vẫn đúng chỗ.
+        assert!((c.subject.as_str(), c.body.as_str()) == shown);
+        assert_eq!((c.id, c.date), (id, 1_200_000_000));
+        assert_eq!(c.refs, [RefLabel { name: "main".into(), kind: "head" }]);
+    }
+    // Những commit khác vẫn nguyên, và tìm được qua các commit dài.
+    let all = log(&r.path, 500, LogView::ALL).unwrap();
+    let old = all.last().unwrap();
+    assert_eq!((all.len(), &old.id, old.body.as_str(), old.cut), (7, &before, "thân bài", false));
+    assert_eq!(search(&r.path, LogView::ALL, "thân bài", 9).unwrap()[0].id, before);
+}
+
+/// Mỗi commit đều trong giới hạn mà cả trang vẫn có thể rất nặng. Commit ngắn thì luôn nguyên vẹn.
+#[test]
+fn a_page_of_long_messages_stays_small() {
+    let r = Repo::new();
+    let who = |name: &str| format!("{name} X <x@y> 1200000000 +0000\n");
+    let commit = |message: String| format!("commit refs/heads/main\n{}data {}\n{message}\n", who("committer"), message.len());
+    let mut all = commit("ngắn\n\nthân bài".into());
+    for _ in 0..200 {
+        all += &commit(format!("dài\n\n{}", "A".repeat(60_000)));
+    }
+    git(&r.path).args(["fast-import", "--quiet"]).stdin(all.into_bytes()).ok().unwrap();
+    let page = log(&r.path, 500, LogView::ALL).unwrap();
+    let size: usize = page.iter().map(|c| c.subject.len() + c.body.len()).sum();
+    assert!(page.len() == 201 && size < 6 << 20, "{size}");
+    assert_eq!((page[0].body.len(), page[0].cut, page[199].cut), (60_000, false, true));
+    assert_eq!((page[200].body.as_str(), page[200].cut), ("thân bài", false));
+}
+
+/// Git chép nội dung commit sang hai chỗ này, và app đọc cả hai mỗi lần làm mới.
+#[test]
+fn a_huge_message_copied_by_git_is_not_sent_either() {
+    let r = Repo::conflict();
+    r.git(&["switch", "-q", "b"]);
+    r.write("a.txt", "từ b lần nữa\n");
+    r.git(&["add", "-A"]);
+    let id = r.raw_commit("X <x@y> 1200000000 +0000", "", &"A".repeat(1 << 20));
+    r.write("a.txt", "đang sửa\n");
+    r.git(&["stash", "push", "-q"]);
+    let stash = stashes(&r.path).unwrap().remove(0);
+    assert!(stash.message.starts_with("WIP on b: ") && stash.message.len() <= 4096, "{}", stash.message.len());
+
+    r.git(&["switch", "-q", "main"]);
+    assert_ne!(git(&r.path).args(["cherry-pick", &id]).run().unwrap().code, 0);
+    let s = status(&r.path).unwrap();
+    // Đang merge thì ô ghi commit lấy nội dung này rồi ghi lại, nên không đưa ra một phần.
+    assert_eq!((s.state.as_deref(), s.merge_msg.map(|text| text.len())), (Some("cherry-pick"), None));
+}
+
+/// Danh sách commit cha cũng bị cắt được, nhưng không được sinh ra mã của một commit không có thật.
+#[test]
+fn a_cut_list_of_parents_holds_only_real_ones() {
+    let r = Repo::new();
+    let parent = r.commit("a.txt", "1", "một");
+    let (tree, who) = (r.git(&["write-tree"]), "X <x@y> 1200000000 +0000");
+    let parents = format!("parent {parent}\n").repeat(200);
+    let text = format!("tree {tree}\n{parents}author {who}\ncommitter {who}\n\ngộp\n");
+    let write = git(&r.path).args(["hash-object", "-t", "commit", "-w", "--stdin", "--literally"]);
+    let id = write.stdin(text.into_bytes()).ok().unwrap();
+    r.git(&["update-ref", "HEAD", id.trim()]);
+    let c = log(&r.path, 1, LogView::ALL).unwrap().remove(0);
+    assert!(c.cut && c.parents.len() > 90 && c.parents.iter().all(|id| *id == parent), "{:?}", c.parents.last());
+}
+
+/// Vừa đúng giới hạn thì không mất chữ nào.
+#[test]
+fn a_long_message_that_fits_is_whole() {
+    let r = Repo::new();
+    r.commit("a.txt", "1", "một");
+    let body = "ệ".repeat(20_000);
+    r.raw_commit("X <x@y> 1200000000 +0000", "", &format!("dài\n\n{body}"));
+    let c = log(&r.path, 1, LogView::ALL).unwrap().remove(0);
+    assert_eq!((c.body, c.cut), (body.clone(), false));
+    assert_eq!(last_commit(&r.path).unwrap().message, format!("dài\n\n{body}"));
+}
+
+/// Amend ghi lại đúng nội dung này, nên thiếu một phần thì thà không đưa ra.
+#[test]
+fn amending_never_starts_from_part_of_a_message() {
+    let r = Repo::new();
+    r.commit("a.txt", "1", "một");
+    r.raw_commit("X <x@y> 1200000000 +0000", "", &"A".repeat(1 << 20));
+    assert_eq!(last_commit(&r.path).unwrap_err(), "LONG_MESSAGE");
+}
+
 /// `log.showSignature` in thêm lời của gpg vào giữa kết quả, và chạy chương trình ghi trong gpg.program.
 #[test]
 fn signed_commits_do_not_spill_gpg_output() {
@@ -386,6 +499,19 @@ fn blame_tells_who_wrote_each_line() {
         blamed(&r, "tên mới.txt", None),
         ["-|Not Committed Yet|không", "đầu|Người Thử|một", "đầu|Người Thử|author Kẻ Gian", "sửa ba|Người Khác|BA"]
     );
+}
+
+/// Git chỉ ghi tên một lần, còn app chép nó vào từng dòng: tên 1 MB với 2.000 dòng là 2 GB.
+#[test]
+fn blame_does_not_repeat_a_huge_name() {
+    let r = Repo::new();
+    r.commit("a.txt", "1", "một");
+    r.write("a.txt", &"x\n".repeat(2000));
+    r.git(&["add", "-A"]);
+    r.raw_commit(&format!("{} <x@y> 1200000000 +0000", "ệ".repeat(100_000)), "", "tên dài");
+    let b = blame(&r.path, "a.txt", None).unwrap();
+    assert_eq!((b.lines.len(), b.cut), (2000, false));
+    assert!(b.lines.iter().all(|l| l.author.starts_with("ệệ") && l.author.len() <= 200), "{}", b.lines[0].author.len());
 }
 
 #[test]

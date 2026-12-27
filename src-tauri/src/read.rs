@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
+    io::{BufRead, Read},
     path::{Component, Path, PathBuf},
     thread,
 };
@@ -17,6 +18,12 @@ const DIFF_BYTES: usize = 5 * 1024 * 1024;
 const DIFF_LINES: usize = 5000;
 const LINE_CHARS: usize = 2000;
 const IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// Nội dung của mỗi commit. Nén lại thì một commit vài trăm KB mang được hàng trăm MB, đủ làm app treo mỗi lần mở repo.
+const MESSAGE_BYTES: usize = 64 * 1024;
+/// Phần vượt quá `NAME_BYTES` của mọi nội dung trong một lần đọc. Hết thì những commit dài sau đó chỉ còn chừng ấy.
+const LONG_BYTES: usize = 4 * 1024 * 1024;
+/// Tên, email và danh sách commit cha cũng do người gửi commit đặt. Giới hạn riêng để không lấn mất ngày và nội dung.
+const NAME_BYTES: usize = 4 * 1024;
 /// Cấu hình diff riêng của người dùng (bỏ tiền tố, đổi số dòng ngữ cảnh…) sẽ làm `git apply` không đọc được.
 pub const DIFF: [&str; 7] =
     ["--no-ext-diff", "--no-textconv", "--no-color", "-U3", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short"];
@@ -68,6 +75,8 @@ pub struct Commit {
     pub refs: Vec<RefLabel>,
     pub subject: String,
     pub body: String,
+    /// Phần chữ quá dài nên đã bị cắt, đừng ghi nó lại vào Git.
+    pub cut: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -241,7 +250,8 @@ pub fn status(repo: &Path) -> Result<Status, String> {
     if s.state.is_some() {
         let msg = fs::read(dir.join("MERGE_MSG")).unwrap_or_default();
         let msg = String::from_utf8_lossy(&msg).lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>().join("\n");
-        s.merge_msg = Some(msg.trim().to_string());
+        // Giao diện ghi lại đúng nội dung này, nên quá dài thì bỏ trống chứ không cắt.
+        s.merge_msg = Some(msg.trim().to_string()).filter(|msg| msg.len() <= MESSAGE_BYTES);
         let text = |file: &str| fs::read_to_string(dir.join(file)).ok().map(|t| t.trim().to_string());
         let number = |file: &str| text(file)?.parse().ok();
         // Đếm commit, không đếm lệnh "exec" mà `ops::rearrange` chèn vào.
@@ -292,21 +302,62 @@ impl LogView {
 /// Các trường cách nhau bằng NUL, vì mọi ký tự khác người gửi commit đều đặt được trong tên mình và lấn sang trường sau.
 const COMMIT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%D%x00%s%x00%b";
 
-/// Những commit mà `git log` liệt kê với các tham số này và được `keep` chọn, theo các trường của `COMMIT`.
-fn commits(repo: &Path, args: &[&str], keep: impl Fn(&[&str]) -> bool) -> Result<Vec<Commit>, String> {
-    let out = read(repo).args(["log", "-z", "--decorate=full", COMMIT]).args(args).ok()?;
-    let fields: Vec<_> = out.split('\0').collect();
-    let commit = |f: &[&str; 8]| Commit {
-        id: f[0].into(),
-        parents: f[1].split_whitespace().map(String::from).collect(),
-        author: f[2].into(),
-        email: f[3].into(),
-        date: f[4].parse().unwrap_or(0),
-        refs: f[5].split(", ").filter_map(label).collect(),
-        subject: f[6].into(),
-        body: f[7].trim_end().into(),
+/// Trường kế tiếp, chỉ giữ `max` byte đầu, và có phải cắt bớt không. Hết rồi thì không có.
+fn field(from: &mut impl BufRead, max: usize) -> Option<(String, bool)> {
+    let mut text = Vec::new();
+    from.take(max.saturating_add(1) as u64).read_until(0, &mut text).ok().filter(|read| *read > 0)?;
+    if text.pop_if(|last| *last == 0).is_none() {
+        from.skip_until(0).ok()?;
+    }
+    let mut text = String::from_utf8_lossy(&text).into_owned();
+    let cut = text.len() > max;
+    text.truncate(text.floor_char_boundary(max));
+    Some((text, cut))
+}
+
+/// Commit kế tiếp, theo các trường của `COMMIT`. Nội dung giữ `most` byte đầu.
+fn next_commit(from: &mut impl BufRead, most: usize) -> Option<Commit> {
+    let mut cut = false;
+    let mut next = |max| {
+        let (text, more) = field(from, max)?;
+        cut |= more;
+        Some(text)
     };
-    Ok(fields.as_chunks().0.iter().filter(|f| keep(*f)).map(commit).collect())
+    let [id, parents, author, email, date] = [(); 5].map(|()| next(NAME_BYTES));
+    // Nhãn là của chính repo chứ không nằm trong commit, và cắt giữa chừng thì thành tên của nhãn khác.
+    let refs = next(usize::MAX)?;
+    let subject = next(most)?;
+    let body = next(most - subject.len())?;
+    let id = id?;
+    Some(Commit {
+        // Mã cuối có thể bị cắt dở.
+        parents: parents?.split_whitespace().filter(|parent| parent.len() == id.len()).map(String::from).collect(),
+        id,
+        author: author?,
+        email: email?,
+        date: date?.parse().unwrap_or(0),
+        refs: refs.split(", ").filter_map(label).collect(),
+        subject,
+        body: body.trim_end().into(),
+        cut,
+    })
+}
+
+/// `count` commit đầu tiên mà `git log` liệt kê với các tham số này và được `keep` chọn.
+fn commits(repo: &Path, args: &[&str], count: usize, keep: impl Fn(&Commit) -> bool) -> Result<Vec<Commit>, String> {
+    let (mut list, mut spare) = (Vec::new(), LONG_BYTES);
+    let out = read(repo).args(["log", "-z", "--decorate=full", COMMIT]).args(args).stream(|from| {
+        while list.len() < count
+            && let Some(commit) = next_commit(from, MESSAGE_BYTES.min(NAME_BYTES + spare))
+        {
+            if keep(&commit) {
+                spare = spare.saturating_sub((commit.subject.len() + commit.body.len()).saturating_sub(NAME_BYTES));
+                list.push(commit);
+            }
+        }
+        list.len() == count
+    })?;
+    if out.code == 0 || out.cut { Ok(list) } else { Err(out.error()) }
 }
 
 fn view_args(view: LogView) -> Vec<&'static str> {
@@ -323,22 +374,20 @@ fn view_args(view: LogView) -> Vec<&'static str> {
 /// `count` commit mới nhất.
 pub fn log(repo: &Path, count: usize, view: LogView) -> Result<Vec<Commit>, String> {
     let max = format!("--max-count={count}");
-    commits(repo, &[&[max.as_str()], &view_args(view)[..]].concat(), |_| true)
+    commits(repo, &[&[max.as_str()], &view_args(view)[..]].concat(), usize::MAX, |_| true)
 }
 
 /// Tìm trong cả lịch sử chứ không chỉ phần đã tải: theo nội dung, người viết hoặc đầu mã commit. Lấy `count` kết quả mới nhất.
 pub fn search(repo: &Path, view: LogView, text: &str, count: usize) -> Result<Vec<Commit>, String> {
     let text = text.to_lowercase();
-    let keep = |f: &[&str]| f[0].starts_with(&text) || [2, 3, 6, 7].iter().any(|i| f[*i].to_lowercase().contains(&text));
-    let mut found = commits(repo, &view_args(view), keep)?;
-    found.truncate(count);
-    Ok(found)
+    let has = |c: &Commit| [&c.author, &c.email, &c.subject, &c.body].iter().any(|part| part.to_lowercase().contains(&text));
+    commits(repo, &view_args(view), count, |c| c.id.starts_with(&text) || has(c))
 }
 
 /// Commit có trên nhánh remote này mà nhánh đang đứng không có: gửi đè là chúng bị thay.
 pub fn replaced(repo: &Path, name: &str) -> Result<Vec<Commit>, String> {
     // Chưa từng gửi lên thì chưa có nhánh đó, và chẳng có gì bị thay.
-    commits(repo, &["--ignore-missing", &format!("refs/remotes/{name}"), "--not", "HEAD", "--"], |_| true)
+    commits(repo, &["--ignore-missing", &format!("refs/remotes/{name}"), "--not", "HEAD", "--"], usize::MAX, |_| true)
 }
 
 /// Tên và email mà commit tới sẽ mang, để hiện trên ô ghi commit. Chưa đặt thì rỗng.
@@ -447,7 +496,10 @@ pub fn stashes(repo: &Path) -> Result<Vec<Stash>, String> {
     let out = read(repo).args(["log", "-g", "-z", "--format=%H%x1f%at%x1f%gs", "--glob=refs/stas[h]", "--"]).ok()?;
     let stash = |(index, rec): (usize, &str)| {
         let mut f = rec.splitn(3, '\x1f').map(String::from);
-        Some(Stash { index, id: f.next()?, date: f.next()?.parse().unwrap_or(0), message: f.next()? })
+        let (id, date, mut message) = (f.next()?, f.next()?.parse().unwrap_or(0), f.next()?);
+        // Không đặt tên thì Git lấy tiêu đề của commit đang đứng.
+        message.truncate(message.floor_char_boundary(NAME_BYTES));
+        Some(Stash { index, id, date, message })
     };
     Ok(out.split('\0').filter(|r| !r.is_empty()).enumerate().filter_map(stash).collect())
 }
@@ -616,14 +668,23 @@ pub fn blame(repo: &Path, path: &str, id: Option<&str>) -> Result<Blame, String>
             });
             id = "";
         } else if let Some(author) = line.strip_prefix("author ") {
-            authors.insert(id, author);
+            // Tên này được chép vào từng dòng.
+            authors.insert(id, &author[..author.floor_char_boundary(200)]);
         }
     }
     Ok(blame)
 }
 
 pub fn last_commit(repo: &Path) -> Result<LastCommit, String> {
-    let message = read(repo).args(["log", "-1", "--format=%B"]).ok()?.trim_end().to_string();
+    let out = read(repo).args(["log", "-1", "--format=%B"]).limit(MESSAGE_BYTES).run()?;
+    // Amend ghi lại đúng nội dung này, nên không đưa ra một phần.
+    if out.cut {
+        return Err("LONG_MESSAGE".into());
+    }
+    if out.code != 0 {
+        return Err(out.error());
+    }
+    let message = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
     let on_remote = read(repo).args(["branch", "-r", "--contains", "HEAD", "--format=%(refname)"]).ok()?;
     Ok(LastCommit { message, pushed: !on_remote.trim().is_empty() })
 }

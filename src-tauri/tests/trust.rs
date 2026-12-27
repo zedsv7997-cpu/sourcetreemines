@@ -5,6 +5,7 @@ use common::{Repo, junction, pull_main};
 use std::{
     collections::BTreeMap,
     fs,
+    path::PathBuf,
     time::{Duration, Instant},
 };
 use treemine_lib::{flow, git, git::Running, ops, patches, read, repos, submodules, trust::*};
@@ -116,6 +117,7 @@ fn settings_that_run_programs_are_listed() {
         "http.delegation",
         "format.signatureFile",
         "promisor.acceptFromServerUrl",
+        "lfs.storage",
     ] {
         r.git(&["config", key, "bay"]);
         let found = risks_of(&r);
@@ -902,6 +904,51 @@ fn traps_left_in_a_closed_submodule_are_listed() {
             format!(".git/modules/nhom/b: {trap}"),
         ]
     );
+}
+
+/// File nén chứa được thư mục lồng sâu hơn nhiều so với đường dẫn Windows vẫn dùng.
+#[test]
+fn folders_nested_very_deep_do_not_crash_the_app() {
+    let r = Repo::with_remote();
+    // Tên submodule là đường dẫn nên có thể dài, chừng này thì vẫn thường.
+    let name = "a/".repeat(20) + "b";
+    closed_submodule(&r, &name);
+    r.git(&["config", "--file", &format!(".git/modules/{name}/config"), "core.fsmonitor", "bay"]);
+    assert_eq!(risks_of(&r), [format!(".git/modules/{name}: core.fsmonitor = bay")]);
+    // Tạo từ trong ra ngoài, để không phải viết ra đường dẫn dài.
+    let (deep, outer) = (r.path.join("sau"), r.path.join("ngoai"));
+    fs::create_dir(&deep).unwrap();
+    for _ in 0..600 {
+        fs::create_dir(&outer).unwrap();
+        fs::rename(&deep, outer.join("d")).unwrap();
+        fs::rename(&outer, &deep).unwrap();
+    }
+    fs::rename(&deep, r.path.join(".git/modules/sau")).unwrap();
+    let error = risks(&r.path, &BTreeMap::new()).unwrap_err();
+    assert!(error.starts_with("BAD_NAME\t.git/modules/sau/d/d/"), "{error}");
+}
+
+/// LFS xóa file cũ trong thư mục tạm của nó, là đường nối thì xóa ở nơi được nối tới.
+#[test]
+fn lfs_folders_that_lead_elsewhere_are_listed() {
+    let r = Repo::with_remote();
+    closed_submodule(&r, "a");
+    let other = tempfile::tempdir().unwrap();
+    let name = other.path().file_name().unwrap().to_str().unwrap();
+    for (store, at) in [(".git", ""), (".git/modules/a", ".git/modules/a: ")] {
+        fs::create_dir_all(r.path.join(store).join("lfs/tmp")).unwrap();
+        assert_eq!(risks_of(&r), [""; 0]);
+        for place in ["lfs/tmp", "lfs"] {
+            // `mklink` hiểu dấu / là tùy chọn.
+            let link: PathBuf = r.path.join(store).join(place).components().collect();
+            fs::remove_dir(&link).unwrap();
+            junction(&link, other.path());
+            let found = risks_of(&r);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].starts_with(&format!("{at}.git/{place} = ")) && found[0].ends_with(name), "{found:?}");
+            fs::remove_dir(&link).unwrap();
+        }
+    }
 }
 
 #[test]

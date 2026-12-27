@@ -162,6 +162,7 @@ export const t = {
 
   // nội dung thay đổi
   noNewline: 'No newline at end of file', cut: 'This change is too long, so only part of it is shown.',
+  commitCut: 'This commit is too long, so only part of it is shown.',
   blameList: 'Lines of the file', blameCut: 'This file is too long, so only part of it is shown.', noLines: 'This file has no lines of text.',
   before: 'Before', after: 'After', badImage: 'This image cannot be shown.', awayImage: 'Git LFS keeps this image, and it is not on this computer yet.',
   binary: 'Binary file, its changes cannot be shown.', newEmpty: 'New file, still empty.', deletedEmpty: 'An empty file was deleted.',
@@ -344,6 +345,7 @@ export const t = {
     LINKED: (path: string) => `${path} is a link, or is in a folder that is a link, to another place on the disk, so the app leaves it alone.`,
     GONE: (path: string) => `${path} is no longer on the disk. Press F5 to look again.`,
     BIG_IMAGE: () => 'This image is larger than 20 MB, so it is not shown.',
+    LONG_MESSAGE: () => 'This commit, or one after it, is too long for this app to edit without losing part of it. Use Git in a terminal instead.',
     CANT_DISCARD: (path: string) => `Could not discard ${path}. Press F5 and try again.`,
     CHANGED: (path: string) => `${path} has changed. Look at it again, then retry.`,
     NO_STATE: () => 'Nothing is in progress any more.',

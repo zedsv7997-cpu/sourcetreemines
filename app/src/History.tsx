@@ -271,6 +271,7 @@ export function History({ repo, commits, more, names, selected, jump, view, work
           {commit.refs.length > 0 && <Field name={t.labels}>{commit.refs.map(refName).join(', ')}</Field>}
           <p className="mt-3">{commit.subject}</p>
           {commit.body && <p className="mt-2 whitespace-pre-wrap">{commit.body}</p>}
+          {commit.cut && <p className="mt-2 text-warn">{t.commitCut}</p>}
         </Detail>
       )}
     </Split>

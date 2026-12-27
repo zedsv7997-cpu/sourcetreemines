@@ -129,6 +129,7 @@ export function actions(data: Data, run: Run, online: Run, ask: (a: Ask) => void
     if (list.at(-1) !== c) return { label: t.rearrangeBlocked, disabled: true }
     return {
       label: t.rearrange, run: () => status.files.some(f => !f.untracked) ? fail('DIRTY', t.jobs.rearrange(here!).failed)
+        : list.some(c => c.cut) ? fail('LONG_MESSAGE', t.jobs.rearrange(here!).failed)
         : ask({ kind: 'rearrange', branch: here!, commits: list, unpushed: status.upstream ? status.ahead : list.length }),
     }
   }

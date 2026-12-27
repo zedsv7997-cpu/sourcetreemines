@@ -563,7 +563,7 @@ export function App() {
   useKeys([...menus.flatMap(([, items]) => items.filter(i => i !== '-' && !i.items)), ...(act?.flowMenu ?? [])])
 
   const changes = (bare: boolean) => loaded && act && status && repo && (
-    <Changes key={repo} repo={repo} status={status} draft={draft} focusCommit={focusCommit} identity={loaded.identity} target={loaded.branches.find(b => b.current)?.target?.join('/') ?? status.upstream} recent={loaded.commits.slice(0, 10)} bare={bare}
+    <Changes key={repo} repo={repo} status={status} draft={draft} focusCommit={focusCommit} identity={loaded.identity} target={loaded.branches.find(b => b.current)?.target?.join('/') ?? status.upstream} recent={loaded.commits.slice(0, 10).filter(c => !c.cut)} bare={bare}
       onDraft={setDraft} onAmend={setAmend} onStage={act.stage} onUnstage={act.unstage} onMenu={openMenu} menuOf={act.fileMenu}
       onHunk={act.hunk} onStep={act.resume} onCommit={commit} onEdit={p => api.openFile(repo, p).catch(fail)} />
   )
