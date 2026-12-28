@@ -62,7 +62,7 @@ fn no_links(repo: &Path) -> Done {
 /// Các mẫu tên đang theo dõi, ghi trong .gitattributes ở gốc kho.
 pub fn patterns(repo: &Path) -> Result<Vec<String>, String> {
     no_links(repo)?;
-    let out = git(repo).read_only().args(["lfs", "track"]).ok()?;
+    let out = git(repo).read_only().console().args(["lfs", "track"]).ok()?;
     let tracked = out.lines().take_while(|line| *line != "Listing excluded patterns");
     let pattern = |line: &str| {
         let pattern = line.trim_start().strip_suffix(" (.gitattributes)")?;

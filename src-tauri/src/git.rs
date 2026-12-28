@@ -119,6 +119,12 @@ impl<'a> Cmd<'a> {
         self.env("GIT_OPTIONAL_LOCKS", "0").env("GCM_INTERACTIVE", "never")
     }
 
+    /// Có lại console ẩn, cho lệnh mở nhiều chương trình con như Git LFS: dùng chung một cái thì chúng khỏi dựng mỗi cái một cái.
+    pub fn console(mut self) -> Self {
+        self.cmd.creation_flags(CREATE_NO_WINDOW);
+        self
+    }
+
     /// Lệnh đưa commit xuống đĩa, và lệnh xem trước chúng: chỉ đọc chính commit. Không thì Git tin file commit-graph hơn, mà file
     /// đó trong repo tải về có thể ghi một cây khác với cây app đã xem.
     pub fn no_graph(self) -> Self {
