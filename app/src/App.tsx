@@ -6,11 +6,11 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { actions } from './actions'
-import { api, type LogView, PAGE, type Account, type Branch, type Commit, type Flow, type FlowKind, type Remote, type Repos, type Stash, type Status, type Submodule, type Tag } from './api'
+import { api, type LogView, PAGE, type Account, type Branch, type Commit, type Exposed, type Flow, type FlowKind, type Remote, type Repos, type Stash, type Status, type Submodule, type Tag } from './api'
 import { BlameDialog } from './Blame'
 import { Changes, type Draft } from './Changes'
 import {
-  AccountDialog, BranchDialog, ConfirmDialog, FetchDialog, GuideDialog, IgnoreDialog, PullDialog, PushDialog, RemoteDialog, ResetDialog, SignInDialog, StashDialog, TagDialog,
+  AccountDialog, BranchDialog, ConfirmDialog, EmailsDialog, FetchDialog, GuideDialog, IgnoreDialog, NicknameDialog, PullDialog, PushDialog, RemoteDialog, ResetDialog, SignInDialog, StashDialog, TagDialog,
   type Confirm,
 } from './Dialogs'
 import { branchColors, line, lineName } from './graph'
@@ -38,6 +38,10 @@ export interface Data {
 
 export type Ask =
   | { kind: 'account'; then?: () => void; gone?: string | null }
+  /** Tài khoản `name` chưa có nickname nên việc vừa bấm chưa chạy. */
+  | { kind: 'nickname'; name: string; then: () => void }
+  /** Commit sắp gửi còn mang email thật nên chưa gửi gì. */
+  | { kind: 'emails'; found: Exposed; then: () => void }
   /** Bắt buộc đăng nhập. `gitlab`: repo đang mở cần đúng tài khoản GitLab. */
   | { kind: 'signIn'; gitlab?: boolean; then?: () => void }
   /** `old`: sửa remote này. `then`: việc đang chờ có remote. */
@@ -336,6 +340,13 @@ export function App() {
       if (!quiet) toast.success(data && done ? done(data) : job.done)
       return true
     }
+    // Phần Rust không tạo commit khi chưa có nickname, không gửi commit còn mang email thật: hỏi xong thì làm lại đúng việc này,
+    // ai đang chờ nó thì chờ tiếp.
+    const [code, detail] = String(error).split('\t')
+    if (['NO_ACCOUNT', 'NO_NICKNAME', 'EXPOSED'].includes(code)) return new Promise<boolean>(resolve => {
+      const then = () => resolve(work(network, job, action, { quiet, done, stoppable, to, files }))
+      setDialog(code === 'NO_ACCOUNT' ? { kind: 'account', then } : code === 'NO_NICKNAME' ? { kind: 'nickname', name: detail, then } : { kind: 'emails', found: JSON.parse(detail), then })
+    })
     // Dừng giữa chừng thì phần Thay đổi có thanh chỉ cách đi tiếp. Dừng vì xung đột hoặc vì không còn gì
     // để thêm thì thanh đó nói rõ hơn câu của Git.
     const stopped = data?.status.state
@@ -606,7 +617,7 @@ export function App() {
       '-', { label: t.createPatch, disabled: off || (empty && !status?.files.length), run: () => setDialog({ kind: 'createPatch' }) }, { label: t.applyPatch, disabled: off, run: () => setDialog({ kind: 'applyPatch' }) },
       '-', { label: t.openRemote, disabled: off, run: () => openRemote() }, { label: t.openTerminal, keys: 'Shift+Alt+T', disabled: off, run: () => openTerminal() }, { label: t.openFolder, disabled: off, run: () => openFolder() },
     ]],
-    [t.menuTools, [...settingsMenu, ...(loaded?.account.needed ? ['-' as const, { label: t.account, run: chooseAccount }] : [])]],
+    [t.menuTools, [...settingsMenu, ...(loaded?.account.needed || loaded?.account.username ? ['-' as const, { label: t.account, run: chooseAccount }] : [])]],
     [t.menuHelp, [{ label: t.guideBtn, run: guide }, { label: t.checkUpdate, run: checkUpdate }]],
   ]
   // Mục Merge chỉ mở ra danh sách nhánh, phím của nó do nút Merge trên thanh công cụ lo.
@@ -692,6 +703,12 @@ export function App() {
       {dialog?.kind === 'account' && repo && (
         <AccountDialog repo={repo} current={loaded?.account.username ?? null} gone={dialog.gone} onClose={() => { close(); refresh() }}
           onDone={() => { close(); setError(null); if (dialog.then) dialog.then(); else refresh() }} />
+      )}
+      {dialog?.kind === 'nickname' && (
+        <NicknameDialog account={dialog.name} onClose={() => { close(); refresh() }} onDone={() => { close(); dialog.then() }} />
+      )}
+      {dialog?.kind === 'emails' && loaded && (
+        <EmailsDialog repo={loaded.repo} found={dialog.found} onClose={() => { close(); refresh() }} onDone={() => { close(); dialog.then() }} />
       )}
       {dialog?.kind === 'signIn' && (
         <SignInDialog gitlab={dialog.gitlab} onClose={() => { close(); refresh() }}

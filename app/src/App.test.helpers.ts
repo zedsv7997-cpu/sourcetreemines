@@ -69,7 +69,7 @@ beforeEach(() => {
     account: () => ({ needed: true, username: 'toi' }),
     diff_file: () => ({ text: '', cut: false, hunks: [] }),
     diff_commit: () => ({ text: '', cut: false, hunks: [] }),
-    list_accounts: () => [{ name: 'toi', signedIn: true }, { name: 'khac', signedIn: true }],
+    list_accounts: () => [{ name: 'toi', signedIn: true, nickname: 'cáo' }, { name: 'khac', signedIn: true, nickname: 'sóc' }],
     missing_account: () => null,
     any_signed_in: () => true,
     risks: () => [], identity: () => 'toi <toi@example.com>',

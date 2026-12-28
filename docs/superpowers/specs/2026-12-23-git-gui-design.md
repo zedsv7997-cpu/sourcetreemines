@@ -110,7 +110,7 @@ Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Sáng/tối
 
 **App chỉ biết tài khoản người dùng tự thêm [Bạn chốt].** Bản đầu tự liệt kê mọi tài khoản Windows đang giữ, người dùng thấy như app tự ý thêm. Không chọn cách xóa đăng nhập khỏi Windows vì Git ở terminal và SourceTree dùng chung.
 
-1. Danh sách tài khoản nằm trong `repos.json`, chỉ có tên, lúc đầu trống. Mở repo: nếu URL không chứa sẵn tên tài khoản, và `credential.https://github.com.username` chưa có hoặc là tên chưa thêm vào app, hiện "Chọn tài khoản". Bấm Fetch/Pull/Push sẽ mở hộp chọn trước.
+1. Danh sách tài khoản nằm trong `repos.json`, chỉ có tên và nickname, lúc đầu trống. Mở repo: nếu URL không chứa sẵn tên tài khoản, và `credential.https://github.com.username` chưa có hoặc là tên chưa thêm vào app, hiện "Chọn tài khoản". Bấm Fetch/Pull/Push sẽ mở hộp chọn trước.
 2. Thêm tài khoản: đăng nhập trên trình duyệt (`git credential-manager github login --web`), hoặc bấm "Lấy từ Windows" rồi chọn (`git credential-manager github list`). Đăng nhập trúng tài khoản Windows đã có thì app mời chọn nó, không tự thêm. Gỡ thì chỉ gỡ tên khỏi app.
 3. Chọn xong, app thử `git -c credential.https://github.com.username=<tên> ls-remote <remote>` ở chế độ không hỏi. **Thành công mới lưu**; thất bại thì hiện lỗi và để chọn lại.
 4. Lưu bằng `git config --local credential.https://github.com.username <tên>`, nên terminal cũng dùng đúng tài khoản.
@@ -119,6 +119,17 @@ Dùng shadcn (kiểu Mira, nền Base UI) **[Bạn chốt shadcn]**. Sáng/tối
 7. Mọi lệnh mạng chạy với `credential.https://github.com.interactive=never`, gitlab.com cũng vậy: máy chủ từ chối đăng nhập đã lưu thì báo lỗi một lần, không bật cửa sổ hỏi. Máy chủ khác vẫn hỏi như thường.
 
 8. **GitLab:** Git Credential Manager không có lệnh đăng nhập và liệt kê cho GitLab, và lưu mọi tài khoản đăng nhập bằng trình duyệt dưới một tên chung (`oauth2`). Nên cả máy chỉ có một tài khoản GitLab, repo không phải chọn. Đăng nhập là `git credential fill | git credential approve`, kiểm tra là `git credential fill >/dev/null`, chạy trong một alias tạm để token không đi qua app. Repo có cả remote GitHub lẫn GitLab thì cần cả hai. URL ghi sẵn tên người dùng GitLab (`https://ten@gitlab.com/…`) chưa dùng được với cách này, app báo lỗi chứ không hỏi lặp lại.
+
+**Nickname bắt buộc cho mỗi tài khoản GitHub [Bạn chốt]**, vì ai cũng đọc được tên và email trong commit đã push, và Gmail thật đã từng bị lộ như vậy.
+
+1. Thêm tài khoản xong là hỏi nickname. Bỏ qua thì tài khoản vẫn trong danh sách nhưng chưa chọn được. Nickname không được là địa chỉ email.
+2. Email đi cùng là địa chỉ ẩn của GitHub, `<số>+<tên>@users.noreply.github.com`; số hỏi từ `api.github.com/users/<tên>`, không cần đăng nhập. Tài khoản do công ty quản lý không có trang công khai thì bỏ phần số.
+3. Cả hai nằm trong `repos.json` và được ghi vào `user.name`, `user.email` của từng repo lúc đặt nickname, chọn tài khoản hoặc clone, nên commit ở terminal cũng mang theo.
+4. Lệnh nào tạo commit hoặc đưa commit lên thì phần Rust xem lại trước khi chạy (kiểu `Signed` trong lib.rs). Thiếu tài khoản hay nickname thì không chạy, giao diện hỏi xong rồi chạy lại đúng lệnh đó.
+5. Remote GitHub dùng SSH, kể cả tên máy chủ tự đặt như `github-work`, cũng phải chọn tài khoản để biết là nickname nào, nhưng không thử kết nối. GitLab và máy chủ khác thì không áp dụng.
+6. **Chốt lúc push [Bạn chốt: phải hết lộ hẳn]:** trước khi gửi, app đọc các commit chưa có ở remote nào và các thẻ sắp gửi (emails.rs). Còn email thật ở người viết, người ghi, người đặt thẻ hay dòng `Signed-off-by` thì không gửi, hiện danh sách để người dùng đánh dấu cái nào là của mình. Đây là chỗ bắt được commit làm trước khi có nickname, commit ở repo lúc chưa có remote, và commit cũ được amend hay rebase.
+7. Cái được đánh dấu thì viết lại mọi commit chưa gửi ở mọi nhánh: đổi thẳng trong nội dung commit nên cây tệp, ngày giờ và index giữ nguyên, chỉ mã commit đổi và chữ ký cũ bị bỏ. Cái không đánh dấu là của người khác, app nhớ để khỏi hỏi lại.
+8. Commit đã nằm trên GitHub thì app không đụng tới, vì sửa phải ghi đè lịch sử chung.
 
 Token do Git Credential Manager giữ trong kho mật khẩu Windows. App không đọc, không ghi, không hiện token.
 
@@ -145,7 +156,8 @@ src-tauri/src/  Rust
   lfs.rs        Git LFS
   flow.rs       Git-flow
   accounts.rs   mục 6
-  repos.rs      danh sách repo, tài khoản, repo đã tin (file JSON, không có mật khẩu hay token)
+  emails.rs     dò và đổi email thật trong commit chưa gửi
+  repos.rs      danh sách repo, tài khoản, nickname, repo đã tin (file JSON, không có mật khẩu hay token)
   trust.rs      tìm cài đặt và hook đáng ngờ trong repo, chặn mọi lệnh khi chưa được tin
   watch.rs      báo khi file trong repo đổi
   lib.rs        các lệnh giao diện được gọi

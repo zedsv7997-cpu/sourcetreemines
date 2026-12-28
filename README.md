@@ -38,9 +38,15 @@ Not available yet: listing your repos on GitHub, subtrees, pull requests, schedu
 
 A fresh install has no accounts, and you need to sign in to at least one GitHub or GitLab account before you can add a repo. Add and remove accounts under New tab, Remote. You sign in through the browser, or take a GitHub account that Windows already has. You can use several GitHub accounts but only one GitLab account (gitlab.com). Removing an account from the app does not sign it out of Windows or other apps.
 
+Each GitHub account needs a nickname before you can use it, because everyone can read the name and email in the commits you push. The app writes the nickname to each repo's config, together with the address GitHub gives the account to hide its email (`…@users.noreply.github.com`), so commits made with `git` in a terminal carry them too. Change the nickname with the pencil under New tab, Remote. In a GitHub repo that has no account or nickname yet, the app asks before it commits. This includes repos that use SSH.
+
+Before every push to GitHub, the app looks for real email addresses in the commits and tags you are about to send, such as commits you made before you had a nickname. If it finds any, it sends nothing and lists them. Tick the ones that are yours, and the app replaces them in every commit you have not pushed. Your files stay the same, only the commit IDs change.
+
+The app does not change commits that are already on GitHub, and it cannot check a push made with `git` in a terminal. For those, turn on 'Block command line pushes that expose my email' under Settings, Emails on GitHub.
+
 Before every pull or push, the app checks that the repo's account is still signed in on this computer. If it is, the app goes ahead without asking. If not, it tells you which account to sign in to again, and Git never opens a sign-in window of its own.
 
-The app stores no passwords or tokens. Git Credential Manager, which comes with Git for Windows, keeps them in the Windows credential store. The app only writes the account name to each repo's config, so `git` in a terminal uses the right account too.
+The app stores no passwords or tokens. Git Credential Manager, which comes with Git for Windows, keeps them in the Windows credential store. The app only writes the account name and nickname to each repo's config, so `git` in a terminal uses the right account too.
 
 ## Security
 
@@ -53,6 +59,7 @@ The app stores no passwords or tokens. Git Credential Manager, which comes with 
 - Commits by others can contain files with names like `\\server\folder`, or a `.lfsconfig` that points to such a computer. When Git writes them to disk, Windows sends your sign-in to that computer. The app checks before it clones, pulls, checks out, merges, applies a patch or restores a stash, and stops with an explanation if it finds one. Git in a terminal does not stop this.
 - The app refuses to clone or add a repo address that contains a password or token, because Git would save it on disk as plain text.
 - Each time it opens, and when you click Check for updates, the app reads the number of the newest version from GitHub. It sends nothing about you or your repos. It installs nothing until you click Update, and it downloads only from this repo, over HTTPS.
+- When you set a nickname, the app asks GitHub for the public ID number of the account, which is part of the hidden address. It sends only the account name.
 
 ## Install
 

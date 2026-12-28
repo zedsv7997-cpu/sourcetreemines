@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { cn } from '@/lib/utils'
 import { api, GITLAB, type Status } from './api'
-import { Accounts, AddAccountDialog, Check, useAccounts, type Start as Work } from './Dialogs'
+import { Accounts, AddAccountDialog, Check, named, Naming, useAccounts, type Start as Work } from './Dialogs'
 import { t } from './text'
 import { BranchLabel, folder, List, SearchBox } from './ui'
 
@@ -76,21 +76,23 @@ const PAGE = 'h-full overflow-y-auto bg-background px-14 pt-13 pb-6'
 export function RemotePage({ busy, start }: { busy: boolean; start: Work }) {
   const accounts = useAccounts(start)
   const [adding, setAdding] = useState(false)
+  const added = () => { setAdding(false); accounts.reload() }
   return (
     <main className={PAGE}>
       <Title>{t.remoteAccounts}</Title>
       <ul className="mt-6 -ml-3.5 w-89" aria-label={t.remoteAccounts}>
         {!accounts.list && <li className="pl-3.5 text-muted-foreground">{t.loadingAccounts}</li>}
         {accounts.list?.length === 0 && <li className="pl-3.5 text-muted-foreground">{t.noAccountYet}</li>}
-        {accounts.list?.map(({ name, signedIn }) => {
-          const label = name === GITLAB ? 'GitLab' : name
+        {accounts.list?.map(account => {
+          const { name, signedIn, nickname } = account, label = name === GITLAB ? 'GitLab' : name
           return (
             <li key={name} className="mb-0.5 flex h-13.5 items-center gap-2.5 pr-3 pl-3.5 hover:bg-hover">
               <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-soft text-[14px] font-semibold text-primary uppercase" aria-hidden>{label[0]}</span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[14px] font-semibold">{label}</p>
-                <p className="text-[13px] text-muted-foreground">{name === GITLAB ? GITLAB : 'GitHub'}{!signedIn && <span className="text-warn"> · {t.signedOut}</span>}</p>
+                <p className="text-[13px] text-muted-foreground">{name === GITLAB ? GITLAB : 'GitHub'}{nickname && ` · ${nickname}`}{!named(account) && <span className="text-warn"> · {t.noNickname}</span>}{!signedIn && <span className="text-warn"> · {t.signedOut}</span>}</p>
               </div>
+              {name !== GITLAB && <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t.nicknameFor(label)} title={t.nicknameFor(label)} onClick={() => accounts.setNaming(account)}><Pencil /></Button>}
               <Button variant="ghost" size="icon-sm" disabled={busy} aria-label={t.removeNamed(label)} title={t.removeNamed(label)} onClick={() => accounts.remove(name)}><X /></Button>
             </li>
           )
@@ -99,7 +101,8 @@ export function RemotePage({ busy, start }: { busy: boolean; start: Work }) {
       <button type="button" className="group mt-5 -ml-1.5 flex items-center gap-2.5 text-[13px] text-muted-foreground hover:text-foreground" onClick={() => setAdding(true)}>
         <span className="grid size-8 place-items-center border border-input bg-muted text-foreground group-hover:bg-accent"><Plus className="size-4" aria-hidden /></span>{t.addAccount}
       </button>
-      {adding && <AddAccountDialog onClose={() => setAdding(false)} onDone={() => { setAdding(false); accounts.reload() }} />}
+      {adding && <AddAccountDialog onClose={added} onDone={added} />}
+      <Naming of={accounts} />
     </main>
   )
 }

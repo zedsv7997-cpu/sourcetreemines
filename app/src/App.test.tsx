@@ -2,7 +2,7 @@ import { emit } from '@tauri-apps/api/event'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import { App } from './App'
-import { WHEN, bar, branch, button, called, calls, commit, file, fill, handlers, menu, page, settings, status, through } from './App.test.helpers'
+import { WHEN, bar, branch, button, called, calls, commit, dialog, file, fill, handlers, menu, page, settings, status, through } from './App.test.helpers'
 
 test('đổi repo nhanh không hiện dữ liệu cũ', async () => {
   let release = () => {}
@@ -72,7 +72,9 @@ const noneYet = (...windows: string[]) => {
   handlers.missing_account = () => used ? null : 'github'
   handlers.any_signed_in = () => added.length > 0
   handlers.set_account = () => { used = true; return null }
-  handlers.list_accounts = () => added.map(name => ({ name, signedIn: true }))
+  const nicknames: Record<string, string> = {}
+  handlers.list_accounts = () => added.map(name => ({ name, signedIn: true, nickname: nicknames[name] ?? null }))
+  handlers.set_nickname = ({ name, nickname }) => { nicknames[name] = nickname; return null }
   handlers.windows_accounts = () => windows
   handlers.add_account = ({ name }) => add(name)
   handlers.remove_account = ({ name }) => { added = added.filter(n => n !== name); return null }
@@ -89,12 +91,21 @@ test('mới cài thì chưa có tài khoản nào, không tự lấy tài khoả
   expect(called('add_account')).toEqual([])
 })
 
-test('đăng nhập tài khoản mới xong thì chọn sẵn nó, rồi gửi lên tiếp', async () => {
+/** Điền hộp đặt nickname của tài khoản đó. */
+const nickname = async (account: string, name: string) => {
+  const box = await dialog(`Choose a nickname for ${account}`)
+  fireEvent.change(box.getByLabelText('Nickname'), { target: { value: name } })
+  fireEvent.click(box.getByRole('button', { name: 'Save nickname' }))
+}
+
+test('đăng nhập tài khoản mới xong thì phải đặt nickname, chọn sẵn nó, rồi gửi lên tiếp', async () => {
   const add = noneYet()
   handlers.login = () => { add('moi'); return ['moi'] }
   render(<App />)
   await through('Push')
   fireEvent.click(await button('Sign in to GitHub…'))
+  await nickname('moi', ' cáo nhỏ ')
+  await waitFor(() => expect(called('set_nickname').map(c => c.args)).toEqual([{ name: 'moi', nickname: 'cáo nhỏ' }]))
   await waitFor(async () => expect((await button('Use this account')).disabled).toBe(false))
   fireEvent.click(await button('Use this account'))
   await waitFor(() => expect(called('push_to').length).toBe(1))
@@ -117,10 +128,102 @@ test('chỉ thêm tài khoản của Windows khi bấm thêm', async () => {
   fireEvent.click(await button('Choose account'))
   fireEvent.click(await button('Take from Windows…'))
   fireEvent.click(await button('Add hai'))
+  await nickname('hai', 'sóc')
   await screen.findByRole('radio', { name: 'hai' })
   expect(called('add_account').map(c => c.args)).toEqual([{ name: 'hai' }])
   await button('Add mot')
   expect(screen.queryByRole('button', { name: 'Add hai' })).toBeNull()
+})
+
+test('không đặt nickname thì tài khoản có trong danh sách nhưng chưa chọn được', async () => {
+  const add = noneYet()
+  handlers.login = () => { add('moi'); return ['moi'] }
+  render(<App />)
+  fireEvent.click(await button('Choose account'))
+  fireEvent.click(await button('Sign in to GitHub…'))
+  const box = await dialog('Choose a nickname for moi')
+  expect(box.getByRole<HTMLButtonElement>('button', { name: 'Save nickname' }).disabled).toBe(true)
+  fireEvent.click(box.getByRole('button', { name: 'Cancel' }))
+  await screen.findByText('no nickname yet')
+  expect(screen.getByRole('radio', { name: /moi/ }).getAttribute('aria-disabled')).toBe('true')
+  expect((await button('Use this account')).disabled).toBe(true)
+  fireEvent.click(await button('Set nickname for moi'))
+  await nickname('moi', 'cáo')
+  await waitFor(async () => expect((await button('Use this account')).disabled).toBe(false))
+  expect(called('set_account')).toEqual([])
+})
+
+test('nickname không được nhận: báo ngay trong hộp, không mất chữ đã gõ', async () => {
+  noneYet('mot')
+  handlers.set_nickname = () => { throw 'BAD_NICKNAME' }
+  render(<App />)
+  fireEvent.click(await button('Choose account'))
+  fireEvent.click(await button('Take from Windows…'))
+  fireEvent.click(await button('Add mot'))
+  await nickname('mot', 'toi@gmail.com')
+  const box = await dialog('Choose a nickname for mot')
+  expect((await box.findByRole('alert')).textContent).toContain('not an email address')
+  expect(box.getByLabelText<HTMLInputElement>('Nickname').value).toBe('toi@gmail.com')
+})
+
+test('commit khi tài khoản cũ chưa có nickname: hỏi, đặt xong thì commit và gửi lên luôn', async () => {
+  handlers.status = () => status({ upstream: 'origin/main', files: [file('x.txt', { index: 'M', worktree: ' ' })] })
+  handlers.commit = () => { if (!called('set_nickname').length) throw 'NO_NICKNAME\ttoi'; return null }
+  render(<App />)
+  const text = await screen.findByLabelText<HTMLTextAreaElement>('Commit message')
+  fireEvent.change(text, { target: { value: 'sửa x' } })
+  fireEvent.click(await screen.findByText(/Push changes immediately/))
+  fireEvent.click(await button('Commit to main'))
+  await dialog('Choose a nickname for toi')
+  expect(text.value).toBe('sửa x')
+  await nickname('toi', 'cáo')
+  await waitFor(() => expect(called('push').length).toBe(1))
+  expect(called('commit').length).toBe(2)
+  expect(text.value).toBe('')
+})
+
+test('commit ở kho GitHub chưa chọn tài khoản: chọn xong mới commit', async () => {
+  handlers.account = () => ({ needed: true, username: null })
+  handlers.status = () => status({ files: [file('x.txt', { index: 'M', worktree: ' ' })] })
+  handlers.commit = () => { if (!called('set_account').length) throw 'NO_ACCOUNT'; return null }
+  render(<App />)
+  fireEvent.change(await screen.findByLabelText('Commit message'), { target: { value: 'sửa x' } })
+  fireEvent.click(await button('Commit to main'))
+  fireEvent.click(await screen.findByText('khac'))
+  fireEvent.click(await button('Use this account'))
+  await waitFor(() => expect(called('commit').length).toBe(2))
+  expect(called('set_account')[0].args).toEqual({ repo: 'C:/a', username: 'khac' })
+})
+
+test('push khi commit còn mang email thật: chưa gửi gì, đổi email của mình rồi mới gửi', async () => {
+  const found = { refs: ['refs/heads/main'], emails: [
+    { name: 'Bạn Tôi', email: 'ban@example.com', count: 1, mine: false }, { name: 'Tôi', email: 'toi@gmail.com', count: 3, mine: true },
+  ] }
+  handlers.push_to = () => { if (!called('hide_emails').length) throw `EXPOSED\t${JSON.stringify(found)}`; return null }
+  render(<App />)
+  await through('Push')
+  const box = await dialog('These commits show an email address')
+  const boxes = box.getAllByRole('checkbox')
+  expect(boxes.map(b => b.getAttribute('aria-checked'))).toEqual(['false', 'true'])
+  box.getByText('Tôi <toi@gmail.com>')
+  box.getByText('3 commits')
+  expect(called('hide_emails')).toEqual([])
+  fireEvent.click(box.getByRole('button', { name: 'Replace and push' }))
+  await waitFor(() => expect(called('push_to').length).toBe(2))
+  expect(called('hide_emails').map(c => c.args)).toEqual([{ repo: 'C:/a', refs: ['refs/heads/main'], hide: ['toi@gmail.com'], keep: ['ban@example.com'] }])
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+test('đóng hộp hỏi email thì không đổi và không gửi gì', async () => {
+  handlers.push_to = () => { throw `EXPOSED\t${JSON.stringify({ refs: [], emails: [{ name: 'Tôi', email: 'toi@gmail.com', count: 1, mine: true }] })}` }
+  render(<App />)
+  await through('Push')
+  const box = await dialog('These commits show an email address')
+  fireEvent.click(box.getByRole('checkbox'))
+  box.getByRole('button', { name: 'Push as it is' })
+  fireEvent.click(box.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect([called('push_to').length, called('hide_emails').length]).toEqual([1, 0])
 })
 
 test('gỡ tài khoản khỏi danh sách', async () => {
@@ -135,7 +238,7 @@ test('gỡ tài khoản khỏi danh sách', async () => {
 test('gửi lên khi tài khoản hết đăng nhập: không gọi Git, đăng nhập lại xong thì gửi tiếp', async () => {
   let signedIn = false
   handlers.missing_account = () => signedIn ? null : 'github'
-  handlers.list_accounts = () => [{ name: 'toi', signedIn }]
+  handlers.list_accounts = () => [{ name: 'toi', signedIn, nickname: 'cáo' }]
   handlers.login = () => { signedIn = true; return ['toi'] }
   render(<App />)
   await through('Push')
@@ -1183,6 +1286,9 @@ test('thêm tab khi chưa có tài khoản: phải đăng nhập trước, xong 
   await screen.findByText('Sign in before adding a repo')
   expect(picked()).toEqual([])
   fireEvent.click(await button('Sign in to GitHub…'))
+  await dialog('Choose a nickname for moi')
+  expect(picked()).toEqual([])
+  await nickname('moi', 'cáo')
   await waitFor(() => expect(called('open_repo').map(c => c.args)).toEqual([{ path: 'C:/c' }]))
   expect(screen.queryByRole('dialog')).toBeNull()
 })
@@ -1253,7 +1359,7 @@ test('kho GitLab: gửi lên thì đòi tài khoản GitLab, đăng nhập xong 
 })
 
 test('kho GitHub không chọn được tài khoản GitLab nhưng vẫn gỡ được', async () => {
-  handlers.list_accounts = () => [{ name: 'toi', signedIn: true }, { name: 'gitlab.com', signedIn: true }]
+  handlers.list_accounts = () => [{ name: 'toi', signedIn: true, nickname: 'cáo' }, { name: 'gitlab.com', signedIn: true, nickname: null }]
   render(<App />)
   fireEvent.click(await button('toi'))
   await button('Remove GitLab from the list')
@@ -1384,7 +1490,9 @@ test('Clone kho GitHub: phải chọn tài khoản rồi mới bấm được', 
 test('Remote: xem các tài khoản, thêm bằng nút dấu cộng, gỡ bằng dấu X', async () => {
   fresh()
   let names = ['toi']
-  handlers.list_accounts = () => names.map(name => ({ name, signedIn: name !== 'toi' }))
+  const nicknames: Record<string, string> = { toi: 'cáo' }
+  handlers.list_accounts = () => names.map(name => ({ name, signedIn: name !== 'toi', nickname: nicknames[name] ?? null }))
+  handlers.set_nickname = ({ name, nickname }) => { nicknames[name] = nickname; return null }
   handlers.login = () => { names = [...names, 'moi']; return ['moi'] }
   handlers.login_gitlab = () => { names = [...names, 'gitlab.com']; return null }
   handlers.remove_account = ({ name }) => { names = names.filter(n => n !== name); return null }
@@ -1393,19 +1501,26 @@ test('Remote: xem các tài khoản, thêm bằng nút dấu cộng, gỡ bằng
   fireEvent.click(await button('remote account'))
   const list = within(await screen.findByRole('list', { name: 'Remote accounts' }))
   const rows = () => list.getAllByRole('listitem').map(li => li.querySelector('div')?.textContent)
-  await waitFor(() => expect(rows()).toEqual(['toiGitHub · signed out']))
+  await waitFor(() => expect(rows()).toEqual(['toiGitHub · cáo · signed out']))
   fireEvent.click(await button('Add an account…'))
   fireEvent.click(await button('Sign in to GitHub…'))
-  await waitFor(() => expect(rows()).toEqual(['toiGitHub · signed out', 'moiGitHub']))
+  await nickname('moi', 'sóc')
+  await waitFor(() => expect(rows()).toEqual(['toiGitHub · cáo · signed out', 'moiGitHub · sóc']))
   expect(screen.queryByRole('dialog')).toBeNull()
   fireEvent.click(await button('Add an account…'))
   await fill('Hosting Service', 'GitLab')
   expect(screen.queryByRole('button', { name: 'Sign in to GitHub…' })).toBeNull()
   fireEvent.click(await button('Sign in to GitLab…'))
-  await waitFor(() => expect(rows()).toEqual(['toiGitHub · signed out', 'moiGitHub', 'GitLabgitlab.com']))
+  await waitFor(() => expect(rows()).toEqual(['toiGitHub · cáo · signed out', 'moiGitHub · sóc', 'GitLabgitlab.com']))
   await waitFor(async () => expect((await button('Remove toi from the list')).disabled).toBe(false))
   fireEvent.click(await button('Remove toi from the list'))
-  await waitFor(() => expect(rows()).toEqual(['moiGitHub', 'GitLabgitlab.com']))
+  await waitFor(() => expect(rows()).toEqual(['moiGitHub · sóc', 'GitLabgitlab.com']))
+  await waitFor(async () => expect((await button('Set nickname for moi')).disabled).toBe(false))
+  expect(screen.queryByRole('button', { name: 'Set nickname for GitLab' })).toBeNull()
+  fireEvent.click(await button('Set nickname for moi'))
+  expect((await dialog('Choose a nickname for moi')).getByLabelText<HTMLInputElement>('Nickname').value).toBe('sóc')
+  await nickname('moi', 'thỏ')
+  await waitFor(() => expect(rows()).toEqual(['moiGitHub · thỏ', 'GitLabgitlab.com']))
 })
 
 test('dòng Uncommitted changes ở History: chọn thì xem và stage được tệp', async () => {

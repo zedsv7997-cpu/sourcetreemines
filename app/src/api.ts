@@ -47,7 +47,10 @@ export interface Account { needed: boolean; username: string | null; gitlab: boo
 /** Tên của tài khoản GitLab trong danh sách, cả máy chỉ có một. */
 export const GITLAB = 'gitlab.com'
 /** Tài khoản đã thêm vào app. `signedIn`: Windows còn giữ đăng nhập của nó. */
-export interface AddedAccount { name: string; signedIn: boolean }
+/** Email thật trong những gì sắp gửi. `refs`: các nhánh và thẻ đang gửi. `mine`: có vẻ là của người dùng. */
+export interface Exposed { refs: string[]; emails: { name: string; email: string; count: number; mine: boolean }[] }
+/** `nickname`: tên mà commit của tài khoản GitHub mang. Chưa đặt thì chưa dùng được. */
+export interface AddedAccount { name: string; signedIn: boolean; nickname: string | null }
 /** `closed`: những kho trong `repos` đã đóng tab. */
 export interface Repos { repos: string[]; closed: string[]; last: string | null }
 export type ResetMode = 'soft' | 'mixed' | 'hard'
@@ -159,6 +162,7 @@ export const api = {
   editRemote: (repo: string, name: string, to: string, url: string | null) => invoke<void>('edit_remote', { repo, name, new: to, url }),
   deleteRemote: (repo: string, name: string) => invoke<void>('delete_remote', { repo, name }),
   pushTag: (repo: string, name: string) => invoke<void>('push_tag', { repo, name }),
+  hideEmails: (repo: string, refs: string[], hide: string[], keep: string[]) => invoke<void>('hide_emails', { repo, refs, hide, keep }),
   deleteRemoteBranch: (repo: string, name: string) => invoke<void>('delete_remote_branch', { repo, name }),
   clone: (url: string, dest: string, account: string | null) => invoke<void>('clone_repo', { url, dest, account }),
   /** Đưa submodule tới commit mà kho này ghi, chưa có trên máy thì lấy về. `path` rỗng là mọi submodule. */
@@ -185,6 +189,7 @@ export const api = {
   windowsAccounts: () => invoke<string[]>('windows_accounts'),
   addAccount: (name: string) => invoke<void>('add_account', { name }),
   removeAccount: (name: string) => invoke<void>('remove_account', { name }),
+  setNickname: (name: string, nickname: string) => invoke<void>('set_nickname', { name, nickname }),
   login: () => invoke<string[]>('login'),
   loginGitlab: () => invoke<void>('login_gitlab'),
   setAccount: (repo: string, username: string) => invoke<void>('set_account', { repo, username }),

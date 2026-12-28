@@ -1,12 +1,32 @@
-//! Danh sách repo và tài khoản đã thêm vào app. Chỉ có đường dẫn và tên tài khoản.
+//! Danh sách repo và tài khoản đã thêm vào app. Chỉ có đường dẫn, tên tài khoản và nickname.
 
 use crate::git::CANCELLED;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, env, fs, io::ErrorKind, path::Path, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fmt, fs,
+    io::ErrorKind,
+    path::Path,
+    sync::Mutex,
+};
 use windows_sys::Win32::{
     Foundation::HWND,
     UI::Shell::{FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW},
 };
+
+/// Tên và email mà commit của một tài khoản GitHub mang, thay cho tên và email thật.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub struct Nickname {
+    pub name: String,
+    pub email: String,
+}
+
+/// Như Git ghi trong commit.
+impl fmt::Display for Nickname {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{} <{}>", self.name, self.email)
+    }
+}
 
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq)]
 pub struct Repos {
@@ -17,6 +37,12 @@ pub struct Repos {
     pub last: Option<String>,
     #[serde(default)]
     pub accounts: Vec<String>,
+    /// Theo tên tài khoản viết thường, vì GitHub không phân biệt hoa thường.
+    #[serde(default)]
+    pub nicknames: BTreeMap<String, Nickname>,
+    /// Email mà người dùng đã nói là của người khác, để lúc push khỏi hỏi lại.
+    #[serde(default)]
+    pub others: BTreeSet<String>,
     /// Repo có cài đặt chạy chương trình mà người dùng đã tin, kèm mã của đúng những cài đặt đó (trust.rs).
     /// Tên trong file khác bản cũ, vì bản cũ ghi cả nội dung cài đặt: đọc rồi ghi lại là phần đó mất đi.
     #[serde(default, rename = "trustedIds")]

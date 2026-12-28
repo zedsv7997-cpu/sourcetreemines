@@ -29,7 +29,85 @@ fn on(url: &str) -> Repo {
     r
 }
 
-/// Cả file chỉ có một test, vì kho đăng nhập tạm được chọn bằng biến môi trường của cả tiến trình.
+/// Email và tên của commit mới nhất: của người viết rồi của người ghi.
+fn signed(r: &Repo) -> String {
+    r.git(&["log", "-1", "--format=%an <%ae> %cn <%ce>"]).trim().into()
+}
+
+/// Commit của repo GitHub mang nickname, không mang email thật đặt trong Git, dù commit bằng app hay bằng Git ở terminal.
+#[test]
+fn commits_carry_the_nickname() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("repos.json");
+    let load = || repos::load(&file).unwrap();
+    let nick = |name: &str| repos::Nickname { name: name.into(), email: "7+Thu-Mot@users.noreply.github.com".into() };
+    let save = |r: &Repo| repos::update(&file, |list| list.open(&r.path.to_string_lossy())).unwrap();
+    let r = on("https://github.com/a/b.git");
+    save(&r);
+
+    // Chưa chọn tài khoản, rồi chưa có nickname: không cho commit.
+    assert_eq!(ensure_nickname(&r.path, &load()).unwrap_err(), "NO_ACCOUNT");
+    repos::update(&file, |list| list.accounts.push("Thu-Mot".into())).unwrap();
+    r.git(&["config", KEY, "Thu-Mot"]);
+    assert_eq!(ensure_nickname(&r.path, &load()).unwrap_err(), "NO_NICKNAME\tThu-Mot");
+
+    // Đặt xong là repo trong danh sách mang nó ngay, kể cả khi commit ở terminal. Repo không dùng GitHub thì giữ nguyên.
+    let other = on("https://example.com/a/b.git");
+    save(&other);
+    set_nickname(&file, "Thu-Mot", nick("Cáo Nhỏ")).unwrap();
+    let hidden = "Cáo Nhỏ <7+Thu-Mot@users.noreply.github.com>";
+    r.git(&["commit", "-q", "--allow-empty", "-m", "terminal"]);
+    assert_eq!(signed(&r), format!("{hidden} {hidden}"));
+    other.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+    ensure_nickname(&other.path, &load()).unwrap();
+    assert_eq!(signed(&other), "Người Thử <t@example.com> Người Thử <t@example.com>");
+
+    // Ai đó đặt lại email thật cho repo: lần commit sau của app sửa lại.
+    r.git(&["config", "user.email", "that@gmail.com"]);
+    ensure_nickname(&r.path, &load()).unwrap();
+    r.git(&["commit", "-q", "--allow-empty", "-m", "app"]);
+    assert_eq!(signed(&r), format!("{hidden} {hidden}"));
+
+    // Tên ghi trong URL, khác hoa thường.
+    let config = |r: &Repo| config(&r.path).unwrap();
+    assert_eq!(signer(&config(&on("https://thu-mot@github.com/a/b.git")), &load()).unwrap(), Some(&nick("Cáo Nhỏ")));
+
+    // SSH, tên máy chủ tự đặt cho SSH, và URL chứa token: phải chọn tài khoản để biết là ai, không cần thử kết nối SSH.
+    let token = format!("https://ghp_{}@github.com/a/b.git", "a".repeat(40));
+    for url in ["git@github.com:a/b.git", "git@github-work:a/b.git", "ssh://git@github.com-work/a/b.git", &token] {
+        let r = on(url);
+        assert_eq!(signer(&config(&r), &load()), Err("NO_ACCOUNT".into()), "{url}");
+        if url == token {
+            r.git(&["config", KEY, "Thu-Mot"]);
+        } else {
+            set_account(&r.path, "Thu-Mot", &Running::default()).unwrap();
+            assert_eq!(account(&config(&r), &load().accounts).username.as_deref(), Some("Thu-Mot"));
+            assert_eq!(missing(&r.path, &[]).unwrap(), None);
+        }
+        assert_eq!(signer(&config(&r), &load()).unwrap(), Some(&nick("Cáo Nhỏ")), "{url}");
+    }
+    assert_eq!(signer(&config(&on("git@gitlab.com:a/b.git")), &load()), Ok(None));
+    assert_eq!(set_account(&other.path, "Thu-Mot", &Running::default()).unwrap_err(), "NOT_GITHUB");
+
+    // Gỡ tài khoản thì quên luôn nickname, thêm lại phải đặt lại.
+    remove(&file, "Thu-Mot").unwrap();
+    assert!(load().nicknames.is_empty());
+}
+
+#[test]
+fn a_nickname_is_never_an_email() {
+    for good in ["zed", "Cáo Nhỏ", "名前", "a.b"] {
+        assert_eq!(check_nickname(good), Ok(()), "{good}");
+    }
+    for bad in ["", "  ", "...", "toi@gmail.com", "a <b>", "a\nb"] {
+        assert_eq!(check_nickname(bad), Err("BAD_NICKNAME".into()), "{bad:?}");
+    }
+    let user = br#"{"login":"octocat","id":583231,"email":"that@gmail.com"}"#;
+    assert_eq!(hidden_email("octocat", user).unwrap(), "583231+octocat@users.noreply.github.com");
+    assert!(hidden_email("octocat", b"{}").unwrap_err().starts_with("NICKNAME_FAILED"));
+}
+
+/// Chỉ một test được đổi biến môi trường, vì kho đăng nhập tạm được chọn bằng biến môi trường của cả tiến trình.
 #[test]
 fn none_one_many_and_gone() {
     let dir = tempfile::tempdir().unwrap();
@@ -44,7 +122,7 @@ fn none_one_many_and_gone() {
 
     let file = dir.path().join("repos.json");
     let added = || repos::load(&file).unwrap().accounts;
-    let listed = || list(&added()).unwrap().into_iter().map(|a| (a.name, a.signed_in)).collect::<Vec<_>>();
+    let listed = || list(&repos::load(&file).unwrap()).unwrap().into_iter().map(|a| (a.name, a.signed_in)).collect::<Vec<_>>();
     let r = on("https://github.com/a/b.git");
 
     // Chưa có tài khoản nào.

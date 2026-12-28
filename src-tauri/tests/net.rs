@@ -238,6 +238,8 @@ fn repos_roundtrip() {
         closed: vec!["C:/dự án".into()],
         last: Some("C:/dự án".into()),
         accounts: vec!["ten-toi".into()],
+        nicknames: [("ten-toi".into(), repos::Nickname { name: "Cáo".into(), email: "1+ten-toi@x".into() })].into(),
+        others: ["ban@example.com".into()].into(),
         trusted: [("C:/a".into(), vec!["x = y".into()])].into(),
     };
     repos::save(&file, &list).unwrap();

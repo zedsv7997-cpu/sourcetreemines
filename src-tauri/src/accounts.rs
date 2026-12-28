@@ -5,8 +5,9 @@
 use crate::{
     git::{Cmd, Running, git, git_global},
     ops,
-    read::{Config, config, value},
-    repos,
+    read::{Config, config, identity, value},
+    repos::{self, Nickname, Repos},
+    trust, update,
 };
 use serde::Serialize;
 use std::path::Path;
@@ -38,6 +39,8 @@ pub struct Added {
     pub name: String,
     /// Windows còn giữ đăng nhập của nó.
     pub signed_in: bool,
+    /// Chỉ tài khoản GitHub mới cần.
+    pub nickname: Option<String>,
 }
 
 /// Tên GitHub dài tối đa 39 ký tự, nên token (từ 40 ký tự) không lọt qua.
@@ -63,6 +66,17 @@ pub fn host(url: &str) -> &str {
 /// URL trỏ tới GitHub, cả dạng https://github.com/… lẫn dạng git@github.com:….
 pub fn on_github(url: &str) -> bool {
     ["github.com", "ssh.github.com"].iter().any(|h| host(url).eq_ignore_ascii_case(h))
+}
+
+/// Có remote gửi lên GitHub, bằng https hay SSH. Người có nhiều khóa SSH thường đặt tên riêng cho máy chủ trong ~/.ssh/config,
+/// như `github-work` hay `github.com-work`.
+fn uses_github(config: &Config) -> bool {
+    let alias = |url: &str| {
+        let host = host(url).to_ascii_lowercase();
+        host.starts_with("github.com-") || (host.contains("github") && !host.contains('.'))
+    };
+    let remote = |key: &str| key.starts_with("remote.") && (key.ends_with(".url") || key.ends_with(".pushurl"));
+    config.iter().any(|(key, url)| remote(key) && (on_github(url) || alias(url)))
 }
 
 /// Các remote https của máy chủ `at` trong đó: (tên remote, phần tài khoản ghi sẵn trong URL).
@@ -91,19 +105,26 @@ fn has(names: &[String], name: &str) -> bool {
 }
 
 /// Tên ghi trong cấu hình mà người dùng chưa thêm vào app thì coi như chưa chọn.
+fn saved(config: &Config, added: &[String]) -> Option<String> {
+    value(config, KEY).filter(|name| has(added, name)).map(String::from)
+}
+
 pub fn account(config: &Config, added: &[String]) -> Account {
     let remotes = remotes_at("github.com", config);
     if remotes.is_empty() {
         let gitlab = needs_gitlab(config);
-        let username = (gitlab && has(added, GITLAB)).then(|| "GitLab".into());
+        let username = match gitlab {
+            true => has(added, GITLAB).then(|| "GitLab".into()),
+            // SSH đăng nhập bằng khóa, tài khoản chỉ để biết commit mang nickname nào.
+            false => saved(config, added).filter(|_| uses_github(config)),
+        };
         return Account { needed: gitlab, username, gitlab };
     }
     let in_url = remotes.into_iter().find_map(|(_, user)| user).map(|user| match check_username(&user) {
         Ok(()) => user,
         Err(_) => "(URL)".into(),
     });
-    let saved = value(config, KEY).filter(|name| has(added, name)).map(String::from);
-    Account { needed: true, username: in_url.or(saved), gitlab: false }
+    Account { needed: true, username: in_url.or_else(|| saved(config, added)), gitlab: false }
 }
 
 /// Mọi tài khoản GitHub mà Windows đang giữ đăng nhập.
@@ -120,10 +141,12 @@ fn gitlab_signed_in() -> Result<bool, String> {
     Ok(ask.stdin(ASK_GITLAB.into()).run()?.code == 0)
 }
 
-pub fn list(added: &[String]) -> Result<Vec<Added>, String> {
+pub fn list(list: &Repos) -> Result<Vec<Added>, String> {
+    let added = &list.accounts;
     let windows = if added.iter().any(|n| n != GITLAB) { in_windows()? } else { vec![] };
     let signed_in = |n: &String| if n == GITLAB { gitlab_signed_in() } else { Ok(has(&windows, n)) };
-    added.iter().map(|n| Ok(Added { name: n.clone(), signed_in: signed_in(n)? })).collect()
+    let nickname = |n: &String| list.nicknames.get(&n.to_ascii_lowercase()).map(|nick| nick.name.clone());
+    added.iter().map(|n| Ok(Added { name: n.clone(), signed_in: signed_in(n)?, nickname: nickname(n) })).collect()
 }
 
 /// Có ít nhất một tài khoản dùng được, là điều kiện để thêm repo.
@@ -152,7 +175,7 @@ pub fn missing(repo: &Path, added: &[String]) -> Result<Option<&'static str>, St
 }
 
 fn remember(file: &Path, name: &str) -> Result<(), String> {
-    let add = |list: &mut repos::Repos| {
+    let add = |list: &mut Repos| {
         if !has(&list.accounts, name) {
             list.accounts.push(name.into());
         }
@@ -170,7 +193,11 @@ pub fn add(file: &Path, name: &str) -> Result<(), String> {
 
 /// Chỉ gỡ khỏi app, Windows vẫn giữ đăng nhập cho các app khác.
 pub fn remove(file: &Path, name: &str) -> Result<(), String> {
-    repos::update(file, |list| list.accounts.retain(|n| n != name)).map(drop)
+    let drop_it = |list: &mut Repos| {
+        list.accounts.retain(|n| n != name);
+        list.nicknames.remove(&name.to_ascii_lowercase());
+    };
+    repos::update(file, drop_it).map(drop)
 }
 
 /// Đăng nhập trên trình duyệt rồi thêm vào app. Trả về các tên mới; trống nếu Windows đã có sẵn tài khoản đó.
@@ -196,13 +223,88 @@ pub fn login_gitlab(file: &Path, r: &Running) -> Result<(), String> {
 /// Thử kết nối trước, được mới lưu vào cấu hình của repo.
 pub fn set_account(repo: &Path, username: &str, r: &Running) -> Result<(), String> {
     check_username(username)?;
-    let remotes = remotes_at("github.com", &config(repo)?);
-    let remote = remotes.iter().find(|(n, _)| n == "origin").or(remotes.first());
-    let (remote, _) = remote.ok_or("NOT_GITHUB")?;
-    git(repo)
-        .args(["-c", &format!("{KEY}={username}"), "ls-remote", "--heads", "--", remote])
-        .env("GCM_INTERACTIVE", "never")
-        .running(r)
-        .ok()?;
+    let config = config(repo)?;
+    let remotes = remotes_at("github.com", &config);
+    if let Some((remote, _)) = remotes.iter().find(|(n, _)| n == "origin").or(remotes.first()) {
+        git(repo)
+            .args(["-c", &format!("{KEY}={username}"), "ls-remote", "--heads", "--", remote])
+            .env("GCM_INTERACTIVE", "never")
+            .running(r)
+            .ok()?;
+    } else if !uses_github(&config) {
+        return Err("NOT_GITHUB".into());
+    }
     git(repo).args(["config", "--local", "--replace-all", KEY, username]).ok().map(drop)
+}
+
+/// Nickname không được là địa chỉ email, và phải còn chữ sau khi Git bỏ các dấu ở hai đầu.
+pub fn check_nickname(name: &str) -> Result<(), String> {
+    let letter = |c: char| !c.is_whitespace() && !c.is_ascii_punctuation();
+    let ok = name.contains(letter) && !name.contains(['@', '<', '>']) && !name.contains(char::is_control);
+    if ok { Ok(()) } else { Err("BAD_NICKNAME".into()) }
+}
+
+/// Địa chỉ ẩn của tài khoản. GitHub vẫn biết commit là của ai, còn email thật thì không ai thấy.
+/// `user` là câu trả lời của GitHub về tài khoản đó.
+pub fn hidden_email(account: &str, user: &[u8]) -> Result<String, String> {
+    let user: serde_json::Value = serde_json::from_slice(user).map_err(|e| format!("NICKNAME_FAILED\t{e}"))?;
+    let id = user["id"].as_u64().ok_or("NICKNAME_FAILED\t")?;
+    Ok(format!("{id}+{account}@users.noreply.github.com"))
+}
+
+/// Hỏi GitHub số của tài khoản, chỉ gửi đi tên tài khoản.
+pub async fn nickname(account: &str, name: &str) -> Result<Nickname, String> {
+    check_username(account)?;
+    let name = name.trim().to_string();
+    check_nickname(&name)?;
+    let email = match update::get(&format!("https://api.github.com/users/{account}"), 15).await {
+        Ok(user) => hidden_email(account, &user)?,
+        // Tài khoản do công ty quản lý không có trang công khai nên không hỏi được số.
+        Err(e) if e.status().is_some_and(|s| s == 404) => format!("{account}@users.noreply.github.com"),
+        Err(e) => return Err(format!("NICKNAME_FAILED\t{e}")),
+    };
+    Ok(Nickname { name, email })
+}
+
+/// Nhớ nickname rồi ghi luôn vào các repo trong danh sách đang dùng tài khoản đó.
+pub fn set_nickname(file: &Path, account: &str, nickname: Nickname) -> Result<(), String> {
+    let list = repos::update(file, |list| drop(list.nicknames.insert(account.to_ascii_lowercase(), nickname)))?;
+    for repo in list.repos.iter().map(Path::new) {
+        // Repo đã mất thư mục, chưa được tin hoặc chưa chọn tài khoản thì bỏ qua: tới lúc commit app xem lại.
+        if trust::risks(repo, &list.trusted).is_ok_and(|risks| risks.is_empty()) {
+            let _ = write_nickname(repo, &list);
+        }
+    }
+    Ok(())
+}
+
+/// Nickname mà commit ở repo này phải mang, None nếu repo không gửi lên GitHub.
+pub fn signer<'a>(config: &Config, list: &'a Repos) -> Result<Option<&'a Nickname>, String> {
+    if !uses_github(config) {
+        return Ok(None);
+    }
+    let Account { username, gitlab, .. } = account(config, &list.accounts);
+    // URL chứa token thì không rõ là tài khoản nào, nên theo tài khoản đã chọn.
+    let known = username.filter(|name| !gitlab && check_username(name).is_ok());
+    let name = known.or_else(|| saved(config, &list.accounts)).ok_or("NO_ACCOUNT")?;
+    list.nicknames.get(&name.to_ascii_lowercase()).map(Some).ok_or_else(|| format!("NO_NICKNAME\t{name}"))
+}
+
+fn put(repo: &Path, Nickname { name, email }: &Nickname) -> Result<(), String> {
+    let set = |(key, value)| git(repo).args(["config", "--local", "--replace-all", key, value]).ok().map(drop);
+    [("user.name", name.as_str()), ("user.email", email)].into_iter().try_for_each(set)
+}
+
+/// Ghi vào cấu hình của repo, nên commit bằng Git ở terminal cũng mang nickname.
+pub fn write_nickname(repo: &Path, list: &Repos) -> Result<(), String> {
+    signer(&config(repo)?, list)?.map_or(Ok(()), |nickname| put(repo, nickname))
+}
+
+/// Gọi trước mỗi lệnh tạo commit hoặc đưa commit lên. Repo đang mang đúng nickname thì không ghi gì.
+pub fn ensure_nickname(repo: &Path, list: &Repos) -> Result<(), String> {
+    let config = config(repo)?;
+    match signer(&config, list)? {
+        Some(nickname) if identity(&config) != nickname.to_string() => put(repo, nickname),
+        _ => Ok(()),
+    }
 }

@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod emails;
 pub mod flow;
 pub mod git;
 pub mod lfs;
@@ -17,7 +18,7 @@ use flow::{Finish, Flow};
 use git::Running;
 use lfs::Content;
 use ops::{Fetch, HunkOp, Ignore, Pull, ResetMode, Send, Side, StashOp, Step, Todo};
-use patches::{Apply, Source};
+use patches::{Apply, Mode, Source};
 use read::{Blame, Branch, Commit, CommitFile, DiffText, FileChange, LastCommit, LogView, Remote, Stash, Status, Tag};
 use repos::Repos;
 use std::{
@@ -123,6 +124,35 @@ impl Deref for Trusted {
     }
 }
 
+/// Commit phải mang nickname của tài khoản GitHub. Chưa có thì giao diện nhận lỗi NO_ACCOUNT hoặc NO_NICKNAME, hỏi xong rồi
+/// chạy lại lệnh.
+fn sign(repo: &Trusted) -> Res<()> {
+    accounts::ensure_nickname(repo, &repos::load(&repo.1)?)
+}
+
+/// Commit và thẻ còn mang email thật thì không gửi: giao diện nhận lỗi EXPOSED, hỏi xong rồi chạy lại lệnh.
+fn check_emails(repo: &Trusted, remote: &str, revs: Vec<String>, r: &Running) -> Res<()> {
+    emails::check(repo, &repos::load(&repo.1)?, remote, revs, r)
+}
+
+/// Lệnh tạo commit hoặc đưa commit lên thì nhận kiểu này thay cho Trusted.
+struct Signed(Trusted);
+
+impl<'de> CommandArg<'de, tauri::Wry> for Signed {
+    fn from_command(command: CommandItem<'de, tauri::Wry>) -> Result<Self, InvokeError> {
+        let repo = Trusted::from_command(command)?;
+        sign(&repo)?;
+        Ok(Signed(repo))
+    }
+}
+
+impl Deref for Signed {
+    type Target = Trusted;
+    fn deref(&self) -> &Trusted {
+        &self.0
+    }
+}
+
 #[tauri::command(async)]
 fn risks(app: AppHandle, repo: PathBuf) -> Res<Vec<String>> {
     trust::risks(&repo, &repos::load(&repos_file(&app)?)?.trusted)
@@ -200,8 +230,12 @@ struct Settings {
 #[tauri::command(async)]
 fn settings(app: AppHandle, repo: Trusted) -> Res<Settings> {
     let (branches, config) = read::branches_and_config(&repo)?;
-    let account = accounts::account(&config, &added(&app)?);
-    Ok(Settings { branches, flow: flow::flow(&config), account, identity: read::identity(&config) })
+    let list = repos::load(&repos_file(&app)?)?;
+    let identity = match accounts::signer(&config, &list) {
+        Ok(Some(nickname)) => nickname.to_string(),
+        _ => read::identity(&config),
+    };
+    Ok(Settings { branches, flow: flow::flow(&config), account: accounts::account(&config, &list.accounts), identity })
 }
 
 #[tauri::command(async)]
@@ -344,11 +378,14 @@ fn patch_has_commit(repo: Trusted, file: PathBuf) -> Res<bool> {
 
 #[tauri::command(async)]
 fn apply_patch(app: State<App>, repo: Trusted, file: PathBuf, how: Apply) -> Res<()> {
+    if how.mode == Mode::Commit {
+        sign(&repo)?;
+    }
     app.moves(&repo, &|_| patches::apply(&repo, &file, &how, &|| app.again(&repo)))
 }
 
 #[tauri::command(async)]
-fn commit(app: State<App>, repo: Trusted, message: String, amend: bool) -> Res<()> {
+fn commit(app: State<App>, repo: Signed, message: String, amend: bool) -> Res<()> {
     app.write(|_| ops::commit(&repo, &message, amend))
 }
 
@@ -373,32 +410,36 @@ fn rename_branch(app: State<App>, repo: Trusted, name: String, to: String) -> Re
 }
 
 #[tauri::command(async)]
-fn merge(app: State<App>, repo: Trusted, branch: String) -> Res<()> {
+fn merge(app: State<App>, repo: Signed, branch: String) -> Res<()> {
     app.moves(&repo, &|_| ops::merge(&repo, &branch))
 }
 
 #[tauri::command(async)]
-fn rebase(app: State<App>, repo: Trusted, onto: String) -> Res<()> {
+fn rebase(app: State<App>, repo: Signed, onto: String) -> Res<()> {
     app.moves(&repo, &|_| ops::rebase(&repo, &onto))
 }
 
 #[tauri::command(async)]
-fn rearrange(app: State<App>, repo: Trusted, todo: Vec<Todo>) -> Res<()> {
+fn rearrange(app: State<App>, repo: Signed, todo: Vec<Todo>) -> Res<()> {
     app.moves(&repo, &|_| ops::rearrange(&repo, &todo))
 }
 
 #[tauri::command(async)]
-fn cherry_pick(app: State<App>, repo: Trusted, id: String) -> Res<()> {
+fn cherry_pick(app: State<App>, repo: Signed, id: String) -> Res<()> {
     app.moves(&repo, &|_| ops::cherry_pick(&repo, &id))
 }
 
 #[tauri::command(async)]
-fn revert(app: State<App>, repo: Trusted, id: String) -> Res<()> {
+fn revert(app: State<App>, repo: Signed, id: String) -> Res<()> {
     app.moves(&repo, &|_| ops::revert(&repo, &id))
 }
 
 #[tauri::command(async)]
 fn resume(app: State<App>, repo: Trusted, step: Step) -> Res<()> {
+    // Hủy thì không tạo commit nào.
+    if !matches!(step, Step::Abort) {
+        sign(&repo)?;
+    }
     app.moves(&repo, &|_| ops::resume(&repo, step))
 }
 
@@ -408,7 +449,7 @@ fn delete_branch(app: State<App>, repo: Trusted, name: String) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn create_tag(app: State<App>, repo: Trusted, name: String, id: String, message: String) -> Res<()> {
+fn create_tag(app: State<App>, repo: Signed, name: String, id: String, message: String) -> Res<()> {
     app.write(|_| ops::create_tag(&repo, &name, &id, &message))
 }
 
@@ -442,7 +483,7 @@ fn init_flow(app: State<App>, repo: Trusted, flow: Flow) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn finish_flow(app: State<App>, repo: Trusted, how: Finish) -> Res<()> {
+fn finish_flow(app: State<App>, repo: Signed, how: Finish) -> Res<()> {
     app.moves(&repo, &|_| flow::finish(&repo, &how, &|| app.again(&repo)))
 }
 
@@ -524,18 +565,33 @@ fn fetch(app: State<App>, repo: Trusted, how: Fetch) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn pull(app: State<App>, repo: Trusted, how: Pull) -> Res<()> {
+fn pull(app: State<App>, repo: Signed, how: Pull) -> Res<()> {
     app.moves(&repo, &|r| ops::pull(&repo, &how, r))
 }
 
 #[tauri::command(async)]
-fn push(app: State<App>, repo: Trusted, force: bool) -> Res<()> {
-    app.write(|r| ops::push(&repo, force, r))
+fn push(app: State<App>, repo: Signed, force: bool) -> Res<()> {
+    app.write(|r| {
+        check_emails(&repo, "", vec!["HEAD".into()], r)?;
+        ops::push(&repo, force, r)
+    })
 }
 
 #[tauri::command(async)]
-fn push_to(app: State<App>, repo: Trusted, remote: String, branches: Vec<Send>, tags: bool) -> Res<()> {
-    app.write(|r| ops::push_to(&repo, &remote, &branches, tags, r))
+fn push_to(app: State<App>, repo: Signed, remote: String, branches: Vec<Send>, tags: bool) -> Res<()> {
+    app.write(|r| {
+        let mut revs: Vec<_> = branches.iter().map(|b| format!("refs/heads/{}", b.local)).collect();
+        revs.extend(if tags { emails::tags(&repo)? } else { vec![] });
+        check_emails(&repo, &remote, revs, r)?;
+        ops::push_to(&repo, &remote, &branches, tags, r)
+    })
+}
+
+/// Trả lời cho lỗi EXPOSED: `hide` là của người dùng nên phải đổi, `keep` là của người khác.
+#[tauri::command(async)]
+fn hide_emails(app: State<App>, repo: Signed, refs: Vec<String>, hide: Vec<String>, keep: Vec<String>) -> Res<()> {
+    let list = repos::update(&repo.1, |list| list.others.extend(keep))?;
+    if hide.is_empty() { Ok(()) } else { app.write(|_| emails::hide(&repo, &list, &refs, &hide)) }
 }
 
 #[tauri::command(async)]
@@ -554,8 +610,11 @@ fn delete_remote(app: State<App>, repo: Trusted, name: String) -> Res<()> {
 }
 
 #[tauri::command(async)]
-fn push_tag(app: State<App>, repo: Trusted, name: String) -> Res<()> {
-    app.write(|r| ops::push_tag(&repo, &name, r))
+fn push_tag(app: State<App>, repo: Signed, name: String) -> Res<()> {
+    app.write(|r| {
+        check_emails(&repo, &ops::default_remote(&repo)?, vec![format!("refs/tags/{name}")], r)?;
+        ops::push_tag(&repo, &name, r)
+    })
 }
 
 #[tauri::command(async)]
@@ -564,8 +623,11 @@ fn delete_remote_branch(app: State<App>, repo: Trusted, name: String) -> Res<()>
 }
 
 #[tauri::command(async)]
-fn clone_repo(app: State<App>, url: String, dest: PathBuf, account: Option<String>) -> Res<()> {
-    app.write(|r| ops::clone(&url, &dest, account.as_deref(), r))
+fn clone_repo(handle: AppHandle, app: State<App>, url: String, dest: PathBuf, account: Option<String>) -> Res<()> {
+    app.write(|r| {
+        ops::clone(&url, &dest, account.as_deref(), r)?;
+        account.map_or(Ok(()), |_| accounts::write_nickname(&dest, &repos::load(&repos_file(&handle)?)?))
+    })
 }
 
 /// Không có `path` thì làm mọi submodule.
@@ -610,7 +672,7 @@ fn any_signed_in(app: AppHandle) -> Res<bool> {
 
 #[tauri::command(async)]
 fn list_accounts(app: AppHandle) -> Res<Vec<Added>> {
-    accounts::list(&added(&app)?)
+    accounts::list(&repos::load(&repos_file(&app)?)?)
 }
 
 /// Chỉ gọi khi người dùng muốn lấy tài khoản có sẵn trong Windows.
@@ -629,6 +691,12 @@ fn remove_account(app: AppHandle, name: String) -> Res<()> {
     accounts::remove(&repos_file(&app)?, &name)
 }
 
+#[tauri::command]
+async fn set_nickname(app: AppHandle, name: String, nickname: String) -> Res<()> {
+    let nickname = accounts::nickname(&name, &nickname).await?;
+    app.state::<App>().write(|_| accounts::set_nickname(&repos_file(&app)?, &name, nickname))
+}
+
 #[tauri::command(async)]
 fn login(handle: AppHandle, app: State<App>) -> Res<Vec<String>> {
     app.write(|r| accounts::login(&repos_file(&handle)?, r))
@@ -641,7 +709,10 @@ fn login_gitlab(handle: AppHandle, app: State<App>) -> Res<()> {
 
 #[tauri::command(async)]
 fn set_account(app: State<App>, repo: Trusted, username: String) -> Res<()> {
-    app.write(|r| accounts::set_account(&repo, &username, r))
+    app.write(|r| {
+        accounts::set_account(&repo, &username, r)?;
+        accounts::write_nickname(&repo, &repos::load(&repo.1)?)
+    })
 }
 
 #[tauri::command(async)]
@@ -768,6 +839,7 @@ pub fn run() {
             edit_remote,
             delete_remote,
             push_tag,
+            hide_emails,
             delete_remote_branch,
             clone_repo,
             update_submodule,
@@ -781,6 +853,7 @@ pub fn run() {
             windows_accounts,
             add_account,
             remove_account,
+            set_nickname,
             login,
             login_gitlab,
             set_account,

@@ -9,15 +9,10 @@ fn failed(e: impl Display) -> String {
     format!("UPDATE_FAILED\t{e}")
 }
 
-async fn get(file: &str, seconds: u64) -> Result<Vec<u8>, String> {
-    let client = reqwest::Client::builder()
-        .https_only(true)
-        .user_agent("TreeMine")
-        .timeout(Duration::from_secs(seconds))
-        .build()
-        .map_err(failed)?;
-    let answer = client.get(format!("{RELEASES}/{file}")).send().await.and_then(|r| r.error_for_status()).map_err(failed)?;
-    Ok(answer.bytes().await.map_err(failed)?.into())
+pub async fn get(url: &str, seconds: u64) -> reqwest::Result<Vec<u8>> {
+    let client =
+        reqwest::Client::builder().https_only(true).user_agent("TreeMine").timeout(Duration::from_secs(seconds)).build()?;
+    Ok(client.get(url).send().await?.error_for_status()?.bytes().await?.into())
 }
 
 /// Số phiên bản ghi trong `latest.json`, chỉ khi lớn hơn bản đang chạy.
@@ -28,11 +23,11 @@ pub fn newer(latest: &[u8], current: &Version) -> Result<Option<Version>, String
 }
 
 pub async fn check(current: &Version) -> Result<Option<Version>, String> {
-    newer(&get("latest.json", 15).await?, current)
+    newer(&get(&format!("{RELEASES}/latest.json"), 15).await.map_err(failed)?, current)
 }
 
 pub async fn download(version: &Version) -> Result<Vec<u8>, String> {
-    get(&format!("TreeMine_{version}_x64-setup.exe"), 60).await
+    get(&format!("{RELEASES}/TreeMine_{version}_x64-setup.exe"), 60).await.map_err(failed)
 }
 
 /// Mở được bộ cài thì app tắt ngay ở đây, cài xong bộ cài mở lại app.

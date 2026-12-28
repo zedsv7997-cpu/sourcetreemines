@@ -149,7 +149,7 @@ export const Sidebar = memo(function Sidebar(p: Props) {
         )}
       </div>
 
-      {p.account.needed && (
+      {(p.account.needed || p.account.username) && (
         <button type="button" className={cn('flex h-8 shrink-0 items-center gap-2 border-t px-2.5 text-left hover:bg-hover', !p.account.username && 'bg-warn-soft text-warn')} onClick={p.onAccount}>
           <UserRound className="size-4 shrink-0 stroke-[1.5]" aria-hidden /><span className="truncate">{p.account.username ?? t.chooseAccount}</span>
         </button>

@@ -10,7 +10,7 @@ import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from '@
 import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Spinner } from '@/components/ui/spinner'
-import { api, GITLAB, type AddedAccount, type Branch, type Commit, type Fetch, type Ignore, type Pull, type Remote, type ResetMode, type Send } from './api'
+import { api, GITLAB, type AddedAccount, type Branch, type Commit, type Exposed, type Fetch, type Ignore, type Pull, type Remote, type ResetMode, type Send } from './api'
 import { known, t } from './text'
 import { cn } from '@/lib/utils'
 import { ErrorBody, extensionsOf, plain, rawError } from './ui'
@@ -19,7 +19,8 @@ import { ErrorBody, extensionsOf, plain, rawError } from './ui'
 export function Modal({ title, note, wide, onClose, onSubmit, children }: {
   title: string; note?: string; wide?: boolean | 'full'; onClose: () => void; onSubmit: () => void; children: ReactNode
 }) {
-  const submit = (e: FormEvent) => { e.preventDefault(); onSubmit() }
+  // Hộp mở từ trong một form khác thì React chuyển cả sự kiện này lên form đó.
+  const submit = (e: FormEvent) => { e.preventDefault(); e.stopPropagation(); onSubmit() }
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose() }}>
       <DialogContent showCloseButton={false} className={cn(wide === 'full' ? 'sm:max-w-[94vw]' : wide ? 'sm:max-w-3xl' : 'sm:max-w-md')} render={<form onSubmit={submit} />}>
@@ -89,23 +90,36 @@ export const Close = ({ onClose, disabled }: { onClose: () => void; disabled?: b
 
 export type Start = (...args: Parameters<ReturnType<typeof useWork>['start']>) => void
 
+/** GitLab thì không cần nickname. */
+export const named = (a: AddedAccount) => a.name === GITLAB || !!a.nickname
+
 /** Tài khoản người dùng đã thêm vào app. `windows` là các tài khoản có sẵn trong Windows, chỉ lấy khi người dùng hỏi tới. */
 export function useAccounts(start: Start, current?: string | null, onSignedIn?: () => void) {
   const [list, setList] = useState<AddedAccount[] | null>(null)
   const [windows, setWindows] = useState<string[] | null>(null)
   const [name, setName] = useState('')
+  /** Tài khoản đang được hỏi nickname. */
+  const [naming, setNaming] = useState<AddedAccount | null>(null)
   const load = async (pick?: string | null) => {
     const list = await api.listAccounts()
     setList(list)
-    if (list.some(a => a.name === pick && a.signedIn)) setName(pick!)
+    const picked = list.find(a => a.name === pick)
+    if (picked?.signedIn && named(picked)) setName(picked.name)
+    return picked
   }
   const askWindows = async () => setWindows(await api.windowsAccounts())
-  const added = async (name: string) => { await load(name); onSignedIn?.() }
+  /** Tài khoản GitHub mới thêm phải có nickname rồi mới đi tiếp. */
+  const added = async (name: string) => {
+    const account = await load(name)
+    if (account && !named(account)) setNaming(account)
+    else onSignedIn?.()
+  }
   // Tải ngầm: trang Clone đang cho gõ địa chỉ thì không được khóa ô nhập.
   useEffect(() => { load(current).catch(e => start(t.loadingAccounts, () => Promise.reject(e))) }, [])
   return {
-    list, name, setName,
-    reload: () => start(t.loadingAccounts, () => load()),
+    list, name, setName, naming, setNaming,
+    onNamed: () => { setNaming(null); start(t.loadingAccounts, () => added(naming!.name)) },
+    reload: () => start(t.loadingAccounts, async () => { await load() }),
     windows: windows?.filter(n => !list?.some(a => a.name === n)),
     signIn: () => start(t.signIn, async () => {
       const [name] = await api.login()
@@ -122,6 +136,28 @@ export function useAccounts(start: Start, current?: string | null, onSignedIn?: 
   }
 }
 
+/** Bắt buộc với mỗi tài khoản GitHub: commit mang nickname này và địa chỉ ẩn của GitHub, không mang tên và email thật. */
+export function NicknameDialog({ account, old, onDone, onClose }: { account: string; old?: string | null; onDone: () => void; onClose: () => void }) {
+  const [text, setText] = useState(old ?? '')
+  const { work, failure, start } = useWork()
+  const nickname = text.trim(), ready = nickname && !work
+  const save = async () => {
+    await api.setNickname(account, nickname)
+    onDone()
+  }
+  return (
+    <Modal title={t.nicknameTitle(account)} note={t.nicknameHelp} onClose={() => { if (!work) onClose() }} onSubmit={() => { if (ready) start(t.savingNickname, save) }}>
+      <Field><FieldLabel htmlFor="nickname">{t.nickname}</FieldLabel><Input id="nickname" value={text} disabled={!!work} onChange={e => setText(e.target.value)} /></Field>
+      {work && <p className="flex items-center gap-2 text-muted-foreground"><Spinner className="size-3.5" />{work}</p>}
+      <Err failure={failure} />
+      <DialogFooter><Close onClose={onClose} disabled={!!work} /><Button type="submit" disabled={!ready}>{t.saveNickname}</Button></DialogFooter>
+    </Modal>
+  )
+}
+
+export const Naming = ({ of: a }: { of: ReturnType<typeof useAccounts> }) =>
+  a.naming && <NicknameDialog account={a.naming.name} old={a.naming.nickname} onDone={a.onNamed} onClose={() => a.setNaming(null)} />
+
 /** Các cách thêm tài khoản. `only`: chỉ của nơi đó. */
 const SignIns = ({ of: a, disabled, only }: { of: ReturnType<typeof useAccounts>; disabled: boolean; only?: 'github' | 'gitlab' }) => (
   <>
@@ -136,6 +172,7 @@ const SignIns = ({ of: a, disabled, only }: { of: ReturnType<typeof useAccounts>
       {only !== 'github' && <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={a.signInGitLab}>{t.signInGitLab}</Button>}
       {only !== 'gitlab' && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={a.fromWindows}>{t.fromWindows}</Button>}
     </div>
+    <Naming of={a} />
   </>
 )
 
@@ -148,18 +185,20 @@ export const Accounts = ({ of: a, current, disabled, only }: {
     {a.list?.length === 0 && only !== 'gitlab' && <p>{t.noAccounts}</p>}
     {!!a.list?.length && (
       <RadioGroup className="gap-1.5" aria-label={t.accounts} value={a.name} disabled={disabled} onValueChange={v => a.setName(v as string)}>
-        {a.list.filter(({ name }) => only !== 'gitlab' || name === GITLAB).map(({ name, signedIn }) => {
-          const label = name === GITLAB ? 'GitLab' : name
+        {a.list.filter(({ name }) => only !== 'gitlab' || name === GITLAB).map(account => {
+          const { name, signedIn } = account, label = name === GITLAB ? 'GitLab' : name
           return (
             <div key={name} className="flex items-center gap-1">
               <FieldLabel className="flex-1">
                 <Field orientation="horizontal">
-                  {only === 'github' && name !== GITLAB && <RadioGroupItem value={name} disabled={!signedIn} />}<FieldTitle className="flex-1">{label}</FieldTitle>
+                  {only === 'github' && name !== GITLAB && <RadioGroupItem value={name} disabled={!signedIn || !named(account)} />}<FieldTitle className="flex-1">{label}</FieldTitle>
                   {!signedIn ? <span className="text-warn">{t.signedOut}</span>
+                    : !named(account) ? <span className="text-warn">{t.noNickname}</span>
                     : name === current ? <span className="text-muted-foreground">{t.inUse}</span>
                     : only === 'github' && name === GITLAB && <span className="text-muted-foreground">{t.forGitLab}</span>}
                 </Field>
               </FieldLabel>
+              {!named(account) && <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={t.nicknameFor(label)} onClick={() => a.setNaming(account)}>{t.setNickname}</Button>}
               <Button type="button" variant="ghost" size="icon-sm" disabled={disabled} aria-label={t.removeNamed(label)} title={t.removeNamed(label)} onClick={() => a.remove(name)}><X /></Button>
             </div>
           )
@@ -250,6 +289,32 @@ export function BranchDialog({ from = '', old, onRun, onClose }: { from?: string
 
 export const Check = ({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: (on: boolean) => void; children: ReactNode }) =>
   <label className={cn('flex items-center gap-2', disabled && 'opacity-50')}><Checkbox checked={checked} disabled={disabled} onCheckedChange={onChange} />{children}</label>
+
+/** Commit sắp gửi còn mang email thật. Cái được đánh dấu thì đổi thành nickname, cái còn lại là của người khác. */
+export function EmailsDialog({ repo, found: { refs, emails }, onDone, onClose }: { repo: string; found: Exposed; onDone: () => void; onClose: () => void }) {
+  const [mine, setMine] = useState(() => new Set(emails.filter(e => e.mine).map(e => e.email)))
+  const { work, failure, start } = useWork()
+  const all = emails.map(e => e.email)
+  const save = async () => {
+    await api.hideEmails(repo, refs, all.filter(e => mine.has(e)), all.filter(e => !mine.has(e)))
+    onDone()
+  }
+  const turn = (email: string, on: boolean) => setMine(new Set(all.filter(e => e === email ? on : mine.has(e))))
+  return (
+    <Modal title={t.emailsTitle} note={t.emailsHelp} onClose={() => { if (!work) onClose() }} onSubmit={() => { if (!work) start(t.hidingEmails, save) }}>
+      <div className="flex max-h-60 flex-col gap-2 overflow-y-auto py-2">
+        {emails.map(({ name, email, count }) => (
+          <Check key={email} checked={mine.has(email)} disabled={!!work} onChange={on => turn(email, on)}>
+            <span className="min-w-0 flex-1 break-all">{plain(`${name} <${email}>`.trim())}</span><span className="text-muted-foreground">{t.commitCount(count)}</span>
+          </Check>
+        ))}
+      </div>
+      {work && <p className="flex items-center gap-2 text-muted-foreground"><Spinner className="size-3.5" />{work}</p>}
+      <Err failure={failure} />
+      <DialogFooter><Close onClose={onClose} disabled={!!work} /><Button type="submit" disabled={!!work}>{mine.size ? t.hideAndPush : t.pushAsIs}</Button></DialogFooter>
+    </Modal>
+  )
+}
 
 /** `none`: kho chưa có remote nào. `old`: sửa remote này. Lỗi hiện ngay trong hộp để không mất chữ đã gõ. */
 export function RemoteDialog({ repo, old, none, onDone, onClose }: { repo: string; old?: Remote; none: boolean; onDone: () => void; onClose: () => void }) {
