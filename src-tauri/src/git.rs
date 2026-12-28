@@ -4,7 +4,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{ChildStdout, Command, Stdio},
+    process::{Child, ChildStdout, Command, Stdio},
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -13,6 +13,9 @@ use std::{
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// Không có cả console ẩn, mà dựng nó tốn hơn 10 ms mỗi lần. Chỉ dùng khi gọi thẳng git thật: nó tự lo để chương trình con của
+/// nó không mở cửa sổ, còn vỏ `git` thì không.
+const DETACHED_PROCESS: u32 = 0x8;
 
 /// Lỗi do app tự báo là một mã viết hoa, có thể kèm một tham số sau dấu tab; giao diện dịch sang chữ (text.ts).
 /// Còn lại là nguyên văn của Git. Hai mã này được xử lý riêng: hiện màn hình khác, và bỏ qua.
@@ -110,7 +113,7 @@ impl<'a> Cmd<'a> {
         if let Some(exe) = real() {
             let mut cmd = Command::new(exe);
             cmd.args(self.cmd.get_args()).envs(self.cmd.get_envs().filter_map(|(key, value)| Some((key, value?))));
-            cmd.current_dir(self.cmd.get_current_dir().unwrap()).creation_flags(CREATE_NO_WINDOW);
+            cmd.current_dir(self.cmd.get_current_dir().unwrap()).creation_flags(DETACHED_PROCESS);
             self.cmd = cmd;
         }
         self.env("GIT_OPTIONAL_LOCKS", "0").env("GCM_INTERACTIVE", "never")
@@ -147,11 +150,10 @@ impl<'a> Cmd<'a> {
         Ok(Out { stdout, ..out })
     }
 
-    /// Như `run`, nhưng `read` tự đọc dần kết quả nên `stdout` để trống. Nó trả lời true là không cần phần còn lại, và Git bị dừng.
-    pub fn stream(mut self, read: impl FnOnce(&mut BufReader<ChildStdout>) -> bool) -> Result<Out, String> {
-        let stdin = if self.stdin.is_some() { Stdio::piped() } else { Stdio::null() };
+    /// Mở Git và ghi lại để `cancel` dừng được nó.
+    fn start(&mut self, stdin: Stdio) -> Result<Child, String> {
         let spawned = self.cmd.stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-        let mut child = spawned.map_err(|e| match e.kind() {
+        let child = spawned.map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => GIT_NOT_FOUND.to_string(),
             _ => e.to_string(),
         })?;
@@ -159,7 +161,20 @@ impl<'a> Cmd<'a> {
             r.cancelled.store(false, Ordering::SeqCst);
             *r.pid.lock().unwrap() = Some(child.id());
         }
+        Ok(child)
+    }
 
+    /// Gọi khi Git đã dừng. Dừng vì người dùng bấm Hủy thì báo CANCELLED.
+    fn ended(&self) -> Result<(), String> {
+        let Some(r) = self.running else { return Ok(()) };
+        *r.pid.lock().unwrap() = None;
+        if r.cancelled.load(Ordering::SeqCst) { Err(CANCELLED.into()) } else { Ok(()) }
+    }
+
+    /// Như `run`, nhưng `read` tự đọc dần kết quả nên `stdout` để trống. Nó trả lời true là không cần phần còn lại, và Git bị dừng.
+    pub fn stream(mut self, read: impl FnOnce(&mut BufReader<ChildStdout>) -> bool) -> Result<Out, String> {
+        let stdin = if self.stdin.is_some() { Stdio::piped() } else { Stdio::null() };
+        let mut child = self.start(stdin)?;
         let input = self.stdin.take().zip(child.stdin.take());
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let mut stderr = child.stderr.take().unwrap();
@@ -181,12 +196,7 @@ impl<'a> Cmd<'a> {
         });
 
         let status = child.wait();
-        if let Some(r) = self.running {
-            *r.pid.lock().unwrap() = None;
-            if r.cancelled.load(Ordering::SeqCst) {
-                return Err(CANCELLED.into());
-            }
-        }
+        self.ended()?;
         Ok(Out {
             code: status.map_err(|e| e.to_string())?.code().unwrap_or(-1),
             stdout: Vec::new(),
@@ -201,12 +211,7 @@ impl<'a> Cmd<'a> {
         mut self,
         work: impl FnOnce(&mut dyn FnMut(&str) -> Result<String, String>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let spawned = self.cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-        let mut child = spawned.map_err(|e| e.to_string())?;
-        if let Some(r) = self.running {
-            r.cancelled.store(false, Ordering::SeqCst);
-            *r.pid.lock().unwrap() = Some(child.id());
-        }
+        let mut child = self.start(Stdio::piped())?;
         let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
         let done = work(&mut |line| {
             let mut answer = String::new();
@@ -215,13 +220,9 @@ impl<'a> Cmd<'a> {
             read.ok().filter(|n| *n > 0).map(|_| answer.trim_end().to_string()).ok_or_else(String::new)
         });
         drop(stdin);
-        let out = child.wait_with_output().map_err(|e| e.to_string())?;
-        if let Some(r) = self.running {
-            *r.pid.lock().unwrap() = None;
-            if r.cancelled.load(Ordering::SeqCst) {
-                return Err(CANCELLED.into());
-            }
-        }
+        let out = child.wait_with_output();
+        self.ended()?;
+        let out = out.map_err(|e| e.to_string())?;
         done.map_err(|e| if e.is_empty() { String::from_utf8_lossy(&out.stderr).trim().to_string() } else { e })
     }
 

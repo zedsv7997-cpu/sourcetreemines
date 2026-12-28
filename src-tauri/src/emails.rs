@@ -11,6 +11,7 @@ use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
+    io::{Seek, Write},
     path::Path,
 };
 
@@ -123,8 +124,12 @@ pub fn exposed(repo: &Path, config: &Config, list: &Repos, revs: &[String]) -> R
     let emails: BTreeSet<_> = set("email").into_iter().filter(|e| real(e)).collect();
     let names: BTreeSet<_> = set("name").into_iter().chain(list.nicknames.values().map(|n| n.name.clone())).collect();
 
-    let mut ids = unsent(repo, false, revs)?;
-    ids.extend(refs(repo)?.into_iter().filter(|r| r.kind == "tag" && revs.contains(&r.name)).map(|r| r.id));
+    let refs = if revs.iter().any(|name| is_tag(name)) { refs(repo)? } else { vec![] };
+    let refs: HashMap<_, _> = refs.iter().map(|r| (&r.name, r)).collect();
+    // Đưa mã thay cho tên: mỗi tên Git phải tìm ở nhiều nơi trên đĩa, gửi vài nghìn thẻ thì mất mấy giây.
+    let from: Vec<_> = revs.iter().map(|name| refs.get(name).map_or(name, |r| &r.id).clone()).collect();
+    let mut ids = unsent(repo, false, &from)?;
+    ids.extend(revs.iter().filter_map(|name| refs.get(name)).filter(|r| r.kind == "tag").map(|r| r.id.clone()));
     if ids.is_empty() {
         return Ok(vec![]);
     }
@@ -162,7 +167,8 @@ pub fn check(repo: &Path, list: &Repos, remote: &str, mut revs: Vec<String>, r: 
     // Máy không ghi lại thẻ nào đã gửi. Thẻ đã ở đó rồi thì đổi cũng không gửi lại được, nên phải hỏi remote.
     if !emails.is_empty() && revs.iter().any(|name| is_tag(name)) {
         let there = no_prompt(repo).args(["ls-remote", "--tags", "--refs", "--", remote]).running(r).ok()?;
-        revs.retain(|name| !there.lines().any(|line| line.split_once('\t').is_some_and(|(_, tag)| tag == name)));
+        let there: BTreeSet<_> = there.lines().filter_map(|line| Some(line.split_once('\t')?.1)).collect();
+        revs.retain(|name| !there.contains(name.as_str()));
         emails = exposed(repo, &config, list, &revs)?;
     }
     if emails.is_empty() {
@@ -220,17 +226,20 @@ pub fn hide(repo: &Path, list: &Repos, revs: &[String], emails: &[String], r: &R
         return Err("UNFINISHED".into());
     }
     let refs = refs(repo)?;
-    let sending = |r: &&Ref| is_tag(&r.name) && revs.contains(&r.name);
     // Commit sau chứa mã của commit trước, nên phải ghi lần lượt. Git chỉ nhận nội dung qua file.
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let file = dir.path().join("object");
-    let write = |ask: &mut dyn FnMut(&str) -> Result<String, String>, body: Vec<u8>| {
-        fs::write(&file, body).map_err(|e| e.to_string())?;
+    // Giữ file mở: đóng một file vừa ghi thì Windows quét nó, lâu hơn cả phần việc của Git.
+    let mut out = fs::File::create(&file).map_err(|e| e.to_string())?;
+    let mut write = |ask: &mut dyn FnMut(&str) -> Result<String, String>, body: Vec<u8>| {
+        let size = body.len() as u64;
+        out.rewind().and_then(|()| out.write_all(&body)).and_then(|()| out.set_len(size)).map_err(|e| e.to_string())?;
         ask(&file.to_string_lossy())
     };
     let writer = |kind| git(repo).args(["hash-object", "-t", kind, "-w", "--no-filters", "--stdin-paths"]).running(r);
     let mut new = HashMap::new();
-    let picked: Vec<_> = refs.iter().filter(sending).map(|r| r.name.clone()).collect();
+    let revs: BTreeSet<_> = revs.iter().collect();
+    let picked: Vec<_> = refs.iter().filter(|r| is_tag(&r.name) && revs.contains(&r.name)).map(|r| r.id.clone()).collect();
     let commits = objects(repo, &unsent(repo, true, &picked)?)?;
     writer("commit").talk(|ask| {
         for commit in commits {
@@ -243,12 +252,13 @@ pub fn hide(repo: &Path, list: &Repos, revs: &[String], emails: &[String], r: &R
     })?;
     let tags: Vec<_> = refs.iter().filter(|r| r.kind == "tag").map(|r| r.id.clone()).collect();
     let tags = objects(repo, &tags)?;
+    let picked: BTreeSet<_> = picked.iter().collect();
     writer("tag").talk(|ask| {
         for tag in tags {
             // Thẻ khác có thể đã gửi rồi, chỉ đụng tới khi commit của nó vừa đổi.
             let moved = rewrite(&tag, &new, &[], nickname) != tag.body;
             let body = rewrite(&tag, &new, emails, nickname);
-            if body != tag.body && (moved || refs.iter().filter(sending).any(|r| r.id == tag.id)) {
+            if body != tag.body && (moved || picked.contains(&tag.id)) {
                 new.insert(tag.id, write(ask, body)?);
             }
         }
