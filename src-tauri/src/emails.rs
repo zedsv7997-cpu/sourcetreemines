@@ -10,6 +10,7 @@ use crate::{
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    fs,
     path::Path,
 };
 
@@ -124,6 +125,9 @@ pub fn exposed(repo: &Path, config: &Config, list: &Repos, revs: &[String]) -> R
 
     let mut ids = unsent(repo, false, revs)?;
     ids.extend(refs(repo)?.into_iter().filter(|r| r.kind == "tag" && revs.contains(&r.name)).map(|r| r.id));
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
     let mut found = BTreeMap::<String, Exposed>::new();
     for Object { body, .. } in objects(repo, &ids)? {
         let (head, message) = split(&body);
@@ -208,7 +212,7 @@ fn rewrite(from: &Object, new: &HashMap<String, String>, emails: &[String], nick
 
 /// Đổi `emails` thành nickname trong mọi commit chưa gửi, ở mọi nhánh trên máy và các thẻ trong `revs`.
 /// Tệp trên đĩa và index không đổi, vì cây của từng commit vẫn vậy.
-pub fn hide(repo: &Path, list: &Repos, revs: &[String], emails: &[String]) -> Result<(), String> {
+pub fn hide(repo: &Path, list: &Repos, revs: &[String], emails: &[String], r: &Running) -> Result<(), String> {
     let config = config(repo)?;
     let nickname = signer(&config, list)?.ok_or("NO_ACCOUNT")?;
     // Đang merge hay rebase dở thì Git còn giữ mã của commit cũ.
@@ -217,28 +221,39 @@ pub fn hide(repo: &Path, list: &Repos, revs: &[String], emails: &[String]) -> Re
     }
     let refs = refs(repo)?;
     let sending = |r: &&Ref| is_tag(&r.name) && revs.contains(&r.name);
-    // Gọi thẳng git thật như lệnh chỉ đọc, vì mỗi commit tốn một lần chạy.
-    let write = |kind: &str, body: Vec<u8>| {
-        let id = git(repo).read_only().args(["hash-object", "-t", kind, "-w", "--stdin"]).stdin(body).ok()?;
-        Ok::<_, String>(id.trim().to_string())
+    // Commit sau chứa mã của commit trước, nên phải ghi lần lượt. Git chỉ nhận nội dung qua file.
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let file = dir.path().join("object");
+    let write = |ask: &mut dyn FnMut(&str) -> Result<String, String>, body: Vec<u8>| {
+        fs::write(&file, body).map_err(|e| e.to_string())?;
+        ask(&file.to_string_lossy())
     };
+    let writer = |kind| git(repo).args(["hash-object", "-t", kind, "-w", "--no-filters", "--stdin-paths"]).running(r);
     let mut new = HashMap::new();
     let picked: Vec<_> = refs.iter().filter(sending).map(|r| r.name.clone()).collect();
-    for commit in objects(repo, &unsent(repo, true, &picked)?)? {
-        let body = rewrite(&commit, &new, emails, nickname);
-        if body != commit.body {
-            new.insert(commit.id, write("commit", body)?);
+    let commits = objects(repo, &unsent(repo, true, &picked)?)?;
+    writer("commit").talk(|ask| {
+        for commit in commits {
+            let body = rewrite(&commit, &new, emails, nickname);
+            if body != commit.body {
+                new.insert(commit.id, write(ask, body)?);
+            }
         }
-    }
+        Ok(())
+    })?;
     let tags: Vec<_> = refs.iter().filter(|r| r.kind == "tag").map(|r| r.id.clone()).collect();
-    for tag in objects(repo, &tags)? {
-        // Thẻ khác có thể đã gửi rồi, chỉ đụng tới khi commit của nó vừa đổi.
-        let moved = rewrite(&tag, &new, &[], nickname) != tag.body;
-        let body = rewrite(&tag, &new, emails, nickname);
-        if body != tag.body && (moved || refs.iter().filter(sending).any(|r| r.id == tag.id)) {
-            new.insert(tag.id, write("tag", body)?);
+    let tags = objects(repo, &tags)?;
+    writer("tag").talk(|ask| {
+        for tag in tags {
+            // Thẻ khác có thể đã gửi rồi, chỉ đụng tới khi commit của nó vừa đổi.
+            let moved = rewrite(&tag, &new, &[], nickname) != tag.body;
+            let body = rewrite(&tag, &new, emails, nickname);
+            if body != tag.body && (moved || refs.iter().filter(sending).any(|r| r.id == tag.id)) {
+                new.insert(tag.id, write(ask, body)?);
+            }
         }
-    }
+        Ok(())
+    })?;
     // Đổi cùng lúc: có nhánh vừa bị Git ở nơi khác đổi thì không nhánh nào đổi.
     let updates: String = refs.iter().filter_map(|r| Some(format!("update {} {} {}\n", r.name, new.get(&r.id)?, r.id))).collect();
     git(repo).args(["update-ref", "-m", "TreeMine: hide email", "--stdin"]).stdin(updates.into_bytes()).ok().map(drop)

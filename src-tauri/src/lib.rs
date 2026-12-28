@@ -591,7 +591,7 @@ fn push_to(app: State<App>, repo: Signed, remote: String, branches: Vec<Send>, t
 #[tauri::command(async)]
 fn hide_emails(app: State<App>, repo: Signed, refs: Vec<String>, hide: Vec<String>, keep: Vec<String>) -> Res<()> {
     let list = repos::update(&repo.1, |list| list.others.extend(keep))?;
-    if hide.is_empty() { Ok(()) } else { app.write(|_| emails::hide(&repo, &list, &refs, &hide)) }
+    if hide.is_empty() { Ok(()) } else { app.write(|r| emails::hide(&repo, &list, &refs, &hide, r)) }
 }
 
 #[tauri::command(async)]

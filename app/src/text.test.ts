@@ -41,6 +41,7 @@ test('nhận ra các lỗi hay gặp của Git', () => {
     [' ! [rejected]        main -> main (fetch first)', 'pullFirst'],
     [' ! [rejected]        main -> main (non-fast-forward)', 'pullFirst'],
     [' ! [rejected]        main -> main (stale info)', 'unseen'],
+    ['error: could not lock config file .git/config: File exists', 'locked'],
     [' ! [remote rejected] main -> main (push declined due to email privacy restrictions)\nremote: error: GH007: Your push would publish a private email address.', 'privateEmail'],
     ['remote: error: GH001: Large files detected.', 'tooBig'],
     ['remote: error: GH006: Protected branch update failed for refs/heads/main.', 'protected'],

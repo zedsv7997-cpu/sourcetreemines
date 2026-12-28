@@ -1,7 +1,7 @@
 //! Chạy git.exe trên máy, không hiện cửa sổ console.
 
 use std::{
-    io::{BufReader, Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{ChildStdout, Command, Stdio},
@@ -193,6 +193,36 @@ impl<'a> Cmd<'a> {
             stderr: String::from_utf8_lossy(&err).trim().to_string(),
             cut,
         })
+    }
+
+    /// Giữ một tiến trình cho cả loạt việc, khi phải có kết quả này mới làm được việc sau mà mở riêng cho từng việc thì quá chậm.
+    /// Mỗi lần `work` gọi hàm được đưa là gửi một dòng và nhận lại một dòng.
+    pub fn talk<T>(
+        mut self,
+        work: impl FnOnce(&mut dyn FnMut(&str) -> Result<String, String>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let spawned = self.cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        let mut child = spawned.map_err(|e| e.to_string())?;
+        if let Some(r) = self.running {
+            r.cancelled.store(false, Ordering::SeqCst);
+            *r.pid.lock().unwrap() = Some(child.id());
+        }
+        let (mut stdin, mut stdout) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
+        let done = work(&mut |line| {
+            let mut answer = String::new();
+            let read = writeln!(stdin, "{line}").and_then(|()| stdout.read_line(&mut answer));
+            // Git dừng giữa chừng thì không còn gì để đọc, lý do nằm ở stderr.
+            read.ok().filter(|n| *n > 0).map(|_| answer.trim_end().to_string()).ok_or_else(String::new)
+        });
+        drop(stdin);
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        if let Some(r) = self.running {
+            *r.pid.lock().unwrap() = None;
+            if r.cancelled.load(Ordering::SeqCst) {
+                return Err(CANCELLED.into());
+            }
+        }
+        done.map_err(|e| if e.is_empty() { String::from_utf8_lossy(&out.stderr).trim().to_string() } else { e })
     }
 
     /// Mã thoát khác 0 thì trả nguyên văn thông báo của Git.

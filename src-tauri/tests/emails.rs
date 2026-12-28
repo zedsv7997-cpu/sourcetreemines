@@ -67,7 +67,7 @@ fn unsent_commits_lose_the_real_email_and_keep_everything_else() {
     let error = checked(&r, &list, &["HEAD"]).unwrap_err();
     assert!(error.starts_with("EXPOSED\t{\"refs\":[\"HEAD\"],"), "{error}");
 
-    hide(&r.path, &list, &["HEAD".into()], &[REAL.into()]).unwrap();
+    hide(&r.path, &list, &["HEAD".into()], &[REAL.into()], &Running::default()).unwrap();
     let now = people(&r, &format!("{sent}..main"));
     assert!(!now.contains(REAL), "{now}");
     assert!(now.contains(&format!("Bạn <ban@example.com> {HIDDEN} của bạn")), "{now}");
@@ -103,9 +103,9 @@ fn an_amended_or_first_commit_is_caught_too() {
     r.git(&["switch", "-q", "main"]);
     commit(&r, "y");
     let _ = treemine_lib::git::git(&r.path).args(["merge", "phu"]).run();
-    assert_eq!(hide(&r.path, &list, &[], &[REAL.into()]).unwrap_err(), "UNFINISHED");
+    assert_eq!(hide(&r.path, &list, &[], &[REAL.into()], &Running::default()).unwrap_err(), "UNFINISHED");
     r.git(&["merge", "--abort"]);
-    hide(&r.path, &list, &[], &[REAL.into()]).unwrap();
+    hide(&r.path, &list, &[], &[REAL.into()], &Running::default()).unwrap();
     assert_eq!(checked(&r, &list, &["refs/heads/main", "refs/heads/phu"]), Ok(()));
 
     // Repo không gửi lên GitHub thì để yên.
@@ -130,7 +130,7 @@ fn tags_already_on_the_remote_are_left_alone() {
     r.git(&["tag", "-a", "-m", "mới", "moi"]);
     let error = checked(&r, &list, &["refs/tags/cu", "refs/tags/moi"]).unwrap_err();
     assert!(error.contains("[\"refs/tags/moi\"]"), "{error}");
-    hide(&r.path, &list, &["refs/tags/moi".into()], &[REAL.into()]).unwrap();
+    hide(&r.path, &list, &["refs/tags/moi".into()], &[REAL.into()], &Running::default()).unwrap();
     assert_eq!(checked(&r, &list, &["refs/tags/cu", "refs/tags/moi"]), Ok(()));
     assert_eq!((r.git(&["rev-parse", "cu"]), r.git(&["rev-parse", "moi^{commit}"])), (old, r.git(&["rev-parse", "main"])));
 }
@@ -147,7 +147,7 @@ fn an_old_signature_is_dropped() {
     std::fs::write(&file, signed).unwrap();
     let id = r.git(&["hash-object", "-t", "commit", "-w", file.to_str().unwrap()]);
     r.git(&["update-ref", "refs/heads/main", &id]);
-    hide(&r.path, &list, &[], &[REAL.into()]).unwrap();
+    hide(&r.path, &list, &[], &[REAL.into()], &Running::default()).unwrap();
     let now = r.git(&["cat-file", "commit", "HEAD"]);
     assert!(!now.contains("SIGNATURE") && !now.contains(REAL) && now.ends_with("\n\nmột"), "{now}");
 }

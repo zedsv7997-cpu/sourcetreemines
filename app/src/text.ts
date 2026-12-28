@@ -598,7 +598,7 @@ const KNOWN: [RegExp, keyof typeof t.hints][] = [
   [/refusing to delete the current branch/i, 'defaultBranch'],
   [/could not resolve host|failed to connect|couldn't connect|connection (was reset|timed out|refused|failed)|operation timed out/i, 'offline'],
   [/please tell me who you are|unable to auto-detect email|empty ident name/i, 'whoAreYou'],
-  [/index\.lock|another git process/i, 'locked'],
+  [/index\.lock|another git process|could not lock config file/i, 'locked'],
   [/no tracking information/i, 'noUpstream'],
   [/couldn't find remote ref|no such ref was fetched/i, 'branchGone'],
   [/need to specify how to reconcile/i, 'diverged'],

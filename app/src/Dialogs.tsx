@@ -309,7 +309,7 @@ export function EmailsDialog({ repo, found: { refs, emails }, onDone, onClose }:
           </Check>
         ))}
       </div>
-      {work && <p className="flex items-center gap-2 text-muted-foreground"><Spinner className="size-3.5" />{work}</p>}
+      {work && <Working label={work} />}
       <Err failure={failure} />
       <DialogFooter><Close onClose={onClose} disabled={!!work} /><Button type="submit" disabled={!!work}>{mine.size ? t.hideAndPush : t.pushAsIs}</Button></DialogFooter>
     </Modal>
